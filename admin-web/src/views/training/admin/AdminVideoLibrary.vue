@@ -1,10 +1,13 @@
 <script setup>
 /** 视频库：课程编辑器的素材来源。复用教学视频的上传/转码/版本接口。 */
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../../../api/client'
 import { formatBytes, formatClock, formatDateTime, progressLevel, versionStatusLabel } from '../../../utils/teachingFormat'
 import TrainingIcon from '../components/TrainingIcon.vue'
 import LuyunSelect from '../../../components/ui/LuyunSelect.vue'
+
+// 视频没有业务体积上限，弱网/大文件上传可能远超默认的 10 分钟；给到 6 小时。
+const VIDEO_UPLOAD_TIMEOUT_MS = 6 * 60 * 60 * 1000
 
 const loading = ref(true)
 const error = ref('')
@@ -31,6 +34,11 @@ const form = reactive({ dish_name: '', title: '', summary: '', tags: '', station
 const versionInput = ref(null)
 const versionTarget = ref(0)
 const versionBusy = ref(0)
+const previewVersionId = ref(0)
+const detailOpen = ref(false)
+const isMobile = ref(false)
+const playerBox = ref(null)
+let mobileQuery = null
 const editing = reactive({ dish_name: '', title: '', summary: '', tags: '', station_slugs: [] })
 const saving = ref(false)
 const exporting = ref(null)
@@ -44,6 +52,17 @@ const currentVersion = computed(() => {
   return (row.versions || []).find((v) => Number(v.id) === Number(row.current_version_id)) || null
 })
 const readyVersions = computed(() => (selected.value?.versions || []).filter((v) => v.status === 'ready'))
+const playerVersion = computed(() => {
+  const row = selected.value
+  if (!row) return null
+  const versions = row.versions || []
+  const picked = versions.find((v) => Number(v.id) === Number(previewVersionId.value) && v.status === 'ready')
+  if (picked) return picked
+  if (currentVersion.value?.status === 'ready') return currentVersion.value
+  return versions.find((v) => v.status === 'ready') || null
+})
+const isPreviewingOld = computed(() => Boolean(playerVersion.value && currentVersion.value && Number(playerVersion.value.id) !== Number(currentVersion.value.id)))
+const playerUrl = computed(() => (playerVersion.value ? '/api/teaching/videos/' + selected.value.id + '/stream?v=' + playerVersion.value.id : ''))
 const stationTitle = computed(() => {
   const map = {}
   for (const row of meta.value.stations || []) map[row.slug] = row.title
@@ -102,11 +121,37 @@ async function load() {
 
 function select(row) {
   selectedId.value = row.id
+  previewVersionId.value = Number(row.current_version_id) || 0
   editing.dish_name = row.dish_name || ''
   editing.title = row.title || ''
   editing.summary = row.summary || ''
   editing.tags = (row.tags || []).join('、')
   editing.station_slugs = [...(row.station_slugs || [])]
+}
+
+function openDetail(row) {
+  select(row)
+  if (isMobile.value) detailOpen.value = true
+}
+
+function closeDetail() {
+  detailOpen.value = false
+}
+
+async function previewVersion(version) {
+  if (!version || version.status !== 'ready') return
+  previewVersionId.value = Number(version.id)
+  await nextTick()
+  playerBox.value?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+}
+
+function handleViewport(event) {
+  isMobile.value = event.matches
+  if (!isMobile.value) detailOpen.value = false
+}
+
+function handleKeydown(event) {
+  if (event.key === 'Escape' && detailOpen.value) closeDetail()
 }
 
 function pickFiles(event) {
@@ -129,7 +174,7 @@ async function submitUpload() {
   fd.append('tags', parseTags(form.tags).join(','))
   try {
     const path = files.value.length > 1 ? '/api/teaching/admin/videos/batch' : '/api/teaching/admin/videos/upload'
-    await api.upload(path, fd, (percent) => { uploadPercent.value = percent }, { timeoutMs: 600000 })
+    await api.upload(path, fd, (percent) => { uploadPercent.value = percent }, { timeoutMs: VIDEO_UPLOAD_TIMEOUT_MS })
     uploadNote.value = '已上传并排队转码，转完状态会变成「可播」。'
     files.value = []
     form.title = ''
@@ -155,7 +200,7 @@ async function onVersionFile(event) {
   const fd = new FormData()
   fd.append('file', file)
   try {
-    await api.upload('/api/teaching/admin/videos/' + id + '/versions', fd, null, { timeoutMs: 600000 })
+    await api.upload('/api/teaching/admin/videos/' + id + '/versions', fd, null, { timeoutMs: VIDEO_UPLOAD_TIMEOUT_MS })
     notice.value = '新版本已上传，转码完成后自动切为当前版本'
     await load()
   } catch (err) {
@@ -236,11 +281,25 @@ function pollExport() {
   }, 1500)
 }
 
+watch([detailOpen, isMobile], ([open, mobile]) => {
+  document.body.style.overflow = open && mobile ? 'hidden' : ''
+})
+
 onMounted(async () => {
+  mobileQuery = window.matchMedia('(max-width: 900px)')
+  isMobile.value = mobileQuery.matches
+  mobileQuery.addEventListener?.('change', handleViewport)
+  window.addEventListener('keydown', handleKeydown)
   await load()
   pollTimer = setInterval(() => { if (busy.value) load() }, 6000)
 })
-onBeforeUnmount(() => { clearInterval(pollTimer); clearTimeout(exportTimer) })
+onBeforeUnmount(() => {
+  clearInterval(pollTimer)
+  clearTimeout(exportTimer)
+  mobileQuery?.removeEventListener?.('change', handleViewport)
+  window.removeEventListener('keydown', handleKeydown)
+  document.body.style.overflow = ''
+})
 </script>
 
 <template>
@@ -300,7 +359,7 @@ onBeforeUnmount(() => { clearInterval(pollTimer); clearTimeout(exportTimer) })
           <table class="trn-table trn-lib-table">
             <thead><tr><th>视频</th><th>状态</th><th>版本</th><th>被引用</th><th>更新</th><th></th></tr></thead>
             <tbody>
-              <tr v-for="row in filtered" :key="row.id" :class="{ 'is-selected': Number(selectedId) === Number(row.id) }" @click="select(row)">
+              <tr v-for="row in filtered" :key="row.id" :class="{ 'is-selected': Number(selectedId) === Number(row.id) }" @click="openDetail(row)">
                 <td>
                   <div class="trn-lib-video">
                     <span class="trn-lib-thumb"><img v-if="coverUrl(row)" :src="coverUrl(row)" alt="" /><span v-if="row.version">{{ formatClock(row.version.duration_ms || 0) }}</span></span>
@@ -316,19 +375,48 @@ onBeforeUnmount(() => { clearInterval(pollTimer); clearTimeout(exportTimer) })
                 <td>v{{ row.version?.version_no || 1 }}</td>
                 <td>{{ row.course_count || 0 }} 门</td>
                 <td>{{ formatDateTime(row.updated_at).slice(5) }}</td>
-                <td><button type="button" class="trn-iconbtn" aria-label="查看" @click.stop="select(row)">···</button></td>
+                <td><button type="button" class="trn-iconbtn" aria-label="查看视频详情" @click.stop="openDetail(row)">···</button></td>
               </tr>
             </tbody>
           </table>
         </div>
       </section>
 
-      <aside v-if="selected" class="trn-card trn-lib-detail">
-        <div class="trn-lib-detail-cover">
-          <img v-if="coverUrl(selected)" :src="coverUrl(selected)" alt="" />
-          <span v-if="currentVersion" class="trn-lib-detail-ver">当前 v{{ currentVersion.version_no }}</span>
-          <span v-if="currentVersion" class="trn-lib-detail-dur">{{ formatClock(currentVersion.duration_ms || 0) }}</span>
+      <button v-if="isMobile && detailOpen" type="button" class="trn-lib-backdrop" aria-label="关闭视频详情" @click="closeDetail"></button>
+      <aside
+        v-if="selected && (!isMobile || detailOpen)"
+        class="trn-card trn-lib-detail"
+        :class="{ 'is-modal': isMobile }"
+        :role="isMobile ? 'dialog' : undefined"
+        :aria-modal="isMobile ? 'true' : undefined"
+        aria-label="视频详情"
+        @click.stop
+      >
+        <div v-if="isMobile" class="trn-lib-modal-head">
+          <b>视频详情</b>
+          <button type="button" class="trn-btn is-sm trn-lib-close" @click="closeDetail">关闭</button>
         </div>
+        <div ref="playerBox" class="trn-lib-player">
+          <video
+            v-if="playerVersion"
+            :key="playerVersion.id"
+            class="trn-lib-player-video"
+            controls
+            playsinline
+            preload="metadata"
+            :poster="coverUrl(selected)"
+            :src="playerUrl"
+          ></video>
+          <div v-else class="trn-lib-player-empty">
+            <TrainingIcon name="video" />
+            <span>还没有可播版本，转码完成后就能在这里预览</span>
+          </div>
+          <span v-if="playerVersion" class="trn-lib-detail-ver">{{ isPreviewingOld ? '预览' : '当前' }} v{{ playerVersion.version_no }}</span>
+        </div>
+        <p v-if="isPreviewingOld" class="trn-lib-preview-note">
+          正在预览旧版本，员工端播放当前 v{{ currentVersion?.version_no }}。
+          <button type="button" class="trn-btn is-sm" @click="previewVersion(currentVersion)">回到当前版本</button>
+        </p>
         <h2 class="trn-lib-title">{{ selected.title }}</h2>
         <p class="trn-lib-sub">{{ selected.dish_name }} · {{ (selected.station_slugs || []).map((s) => stationTitle[s] || s).join(' / ') || '未设岗位' }}</p>
         <div class="trn-lib-kpis">
@@ -356,6 +444,7 @@ onBeforeUnmount(() => { clearInterval(pollTimer); clearTimeout(exportTimer) })
               <span class="trn-faint">{{ versionStatusLabel(version.status) }} · {{ formatBytes(version.size_bytes || 0) }} · {{ formatDateTime(version.created_at).slice(0, 10) }}</span>
             </div>
             <div class="trn-row">
+              <button v-if="version.status === 'ready'" type="button" class="trn-btn is-sm" @click="previewVersion(version)">预览</button>
               <button v-if="version.status === 'ready' && Number(version.id) !== Number(selected.current_version_id)" type="button" class="trn-btn is-sm" @click="versionAction(version, 'promote')">设为当前</button>
               <button v-if="version.status === 'failed'" type="button" class="trn-btn is-sm" @click="versionAction(version, 'retry')">重试</button>
               <button v-if="Number(version.id) !== Number(selected.current_version_id)" type="button" class="trn-btn is-sm" @click="versionAction(version, 'delete')">删文件</button>
@@ -382,6 +471,7 @@ onBeforeUnmount(() => { clearInterval(pollTimer); clearTimeout(exportTimer) })
 .trn-version-row { display: flex; justify-content: space-between; gap: 8px; border: 1px solid var(--line); border-radius: 9px; padding: 8px; }
 .trn-version-row b { display: block; font-size: var(--fs-12); }
 .trn-version-row .trn-faint { display: block; font-size: var(--fs-12); margin-top: 2px; }
+.trn-version-row > .trn-row { justify-content: flex-end; flex-wrap: wrap; }
 .is-block { width: 100%; }
 .trn-lib-detail .trn-table-wrap { overflow: visible; }
 @media (max-width: 720px) { .trn-upload-strip { align-items: flex-start; } .trn-upload-main { width: 100%; } .trn-upload-form .trn-input { width: 100%; } }

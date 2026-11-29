@@ -884,7 +884,6 @@
    这一档改成表在上、详情在下，宁可整页变长也不把列藏起来。 */
 @media (min-width:901px) and (max-width:1239px) {
   .trn-lib-layout { grid-template-columns:minmax(0,1fr); }
-  .trn-lib-detail-cover { width:100%; aspect-ratio:auto; height:260px; }
 }
 .trn-lib-tablecard { padding:14px; }
 .trn-lib-table td { padding-top:8px; padding-bottom:8px; }
@@ -901,8 +900,13 @@
 .trn-lib-foot { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:10px; font-size:10px; color:var(--ink-faint); }
 .trn-lib-foot > div { display:flex; gap:6px; }
 .trn-lib-detail { padding:14px; }
-.trn-lib-detail-cover { position:relative; aspect-ratio:16/9; border:var(--edge-w) solid var(--edge); border-radius:14px; overflow:hidden; margin-bottom:12px; background:var(--ink); }
-.trn-lib-detail-cover img { display:block; width:100%; height:100%; object-fit:cover; }
+.trn-lib-player { position:relative; aspect-ratio:16/9; border:var(--edge-w) solid var(--edge); border-radius:14px; overflow:hidden; margin-bottom:12px; background:var(--ink); }
+.trn-lib-player-video { display:block; width:100%; height:100%; object-fit:contain; background:#000; }
+.trn-lib-player-empty { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; height:100%; padding:16px; text-align:center; color:var(--on-ink); font-size:var(--fs-11); }
+.trn-lib-player-empty .icon { width:28px; height:28px; opacity:.8; }
+.trn-lib-preview-note { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; margin:0 0 10px; padding:8px 9px; border:1px solid var(--line); border-radius:9px; background:var(--surface-2); color:var(--ink-dim); font-size:var(--fs-11); }
+.trn-lib-preview-note .trn-btn { min-height:32px; padding:0 9px; font-size:var(--fs-11); }
+.trn-lib-modal-head { display:none; }
 .trn-lib-detail-ver, .trn-lib-detail-dur { position:absolute; padding:2px 7px; border-radius:999px; font-size:9px; font-weight:700; line-height:1.6; }
 .trn-lib-detail-ver { right:8px; top:8px; background:var(--surface-0); color:var(--ink); border:1.4px solid var(--edge); }
 .trn-lib-detail-dur { right:8px; bottom:8px; background:rgba(29,27,58,.82); color:#fff; font-variant-numeric:tabular-nums; }
@@ -1035,6 +1039,11 @@
   .trn-upload-strip .trn-btn { flex:none; min-height:38px; }
   .trn-lib-note { gap:4px 10px; }
   .trn-lib-layout { grid-template-columns:1fr; }
+  .trn-lib-backdrop { position:fixed; inset:0; z-index:calc(var(--z-dialog) + 40); border:0; border-radius:0; background:rgba(29,27,58,.55); padding:0; }
+  .trn-lib-detail.is-modal { position:fixed; left:50%; right:auto; top:max(10px, env(safe-area-inset-top)); bottom:max(10px, env(safe-area-inset-bottom)); z-index:calc(var(--z-dialog) + 41); width:min(560px, calc(100vw - 20px)); max-height:none; overflow-y:auto; overscroll-behavior:contain; margin:0; padding:12px; transform:translateX(-50%); }
+  .trn-lib-modal-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px; }
+  .trn-lib-modal-head b { font-size:var(--fs-13); font-weight:800; }
+  .trn-lib-close { min-height:44px; min-width:64px; }
   .trn-lib-tablecard { padding:12px; }
   .trn-lib-table thead { display:none; }
   .trn-lib-table, .trn-lib-table tbody { display:block; width:100%; }

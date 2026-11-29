@@ -29,6 +29,8 @@ const quizError = ref('')
 const quizBusy = ref(false)
 const readBusy = ref(false)
 
+// 实操视频没有业务体积上限，默认 120 秒只够传照片；带视频时放宽到 6 小时。
+const VIDEO_UPLOAD_TIMEOUT_MS = 6 * 60 * 60 * 1000
 const practicalPhotos = ref([])
 const practicalVideo = ref(null)
 const practicalNote = ref('')
@@ -301,7 +303,7 @@ async function submitPractical() {
     form.append('note', practicalNote.value)
     data.value = await trainingStaffApi.upload('/chapters/' + chapterId.value + '/practical', form, (event) => {
       uploadPercent.value = event.percent || 0
-    })
+    }, { timeoutMs: practicalVideo.value ? VIDEO_UPLOAD_TIMEOUT_MS : undefined })
     practicalPhotos.value = []
     practicalVideo.value = null
     practicalNote.value = ''
