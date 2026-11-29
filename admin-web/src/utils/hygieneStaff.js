@@ -113,7 +113,7 @@ export async function staffRequest(
 /** 上传的整体时长上限：假死网络（连得上但不回包）会让任务永远停在 uploading。 */
 export const STAFF_UPLOAD_TIMEOUT_MS = 120000
 
-export function staffUpload(path, formData, onProgress) {
+export function staffUpload(path, formData, onProgress, timeoutMs = STAFF_UPLOAD_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', path)
@@ -121,7 +121,7 @@ export function staffUpload(path, formData, onProgress) {
     // 没有超时的话，商场 AP 假死时任务会永远停在 uploading，占满并发槽，后面的
     // 照片全排队不动；而这类任务又被"已入队"标记从待办里拿掉了，店员会以为交完了。
     // 超时按网络错误处理（不带 status），会走既有的自动重试。
-    xhr.timeout = STAFF_UPLOAD_TIMEOUT_MS
+    xhr.timeout = timeoutMs
     xhr.ontimeout = () => reject(new Error('上传超时，请到信号好的地方再试'))
     if (typeof onProgress === 'function' && xhr.upload) {
       xhr.upload.onprogress = (event) => {

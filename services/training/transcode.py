@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, Optional
 from services.teaching.transcode import (
     _probe,
     _run_ffmpeg,
-    _scale_filter,
+    build_video_args,
     ffmpeg_available,
 )
 
@@ -132,20 +132,9 @@ class TrainingTranscodeQueue(StoreBase):
                 )
 
             await _run_ffmpeg(
-                [
-                    "-y", "-hide_banner", "-nostats",
-                    "-i", str(original),
-                    "-vf", _scale_filter(int(info["width"]), int(info["height"])),
-                    "-c:v", "libx264",
-                    "-preset", "veryfast",
-                    "-crf", "23",
-                    "-profile:v", "high",
-                    "-c:a", "aac",
-                    "-b:a", "128k",
-                    "-movflags", "+faststart",
-                    "-progress", "pipe:1",
-                    str(partial),
-                ],
+                build_video_args(
+                    original, partial, int(info["width"]), int(info["height"])
+                ),
                 duration_ms=int(info["duration_ms"]),
                 on_progress=progress,
             )

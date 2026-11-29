@@ -16,6 +16,7 @@ usage() {
 不装系统包：Redis 是部署必需项（应用没有 REDIS_URL 起不来），所以本机既没有
 redis-server/redis-cli、env 里又没有非空 REDIS_URL 时，前置检查直接失败退出，
 并按下面的错误提示手工装 Redis 或先写 env 文件。
+ffmpeg/ffprobe（视频转码）不在这里安装，只做检测并提示；缺它不影响应用启动。
 
 一键（curl|bash）请用 Release 资产 install.sh / scripts/curl_install.sh，
 见 docs/RELEASE_AND_DEPLOY.md。
@@ -128,6 +129,8 @@ manual_followups:
   - edit ${ENV_FILE} (fill LUYUN_CRED_KEY etc; GITHUB_RELEASES_TOKEN optional for public repo)
   - Redis is required: keep REDIS_URL in ${ENV_FILE} pointing at a reachable instance
     (install redis-server/redis on this machine, or use an existing instance)
+  - install ffmpeg for teaching / training video transcoding (Docker image already has it):
+    sudo apt-get install -y ffmpeg
   - configure reverse proxy + TLS (deploy/Caddyfile or deploy/nginx.conf)
   - enter POS credentials via /settings
 EOF
@@ -142,9 +145,13 @@ print_manual_followups() {
   2. Keep Redis reachable — it is required, the app cannot start without it:
      redis-server/redis must be running and REDIS_URL must be set in ${ENV_FILE}
      (Bootstrap writes REDIS_URL=${REDIS_URL_DEFAULT} when it finds a local Redis)
-  3. Configure reverse proxy + TLS (Caddy/Nginx; see deploy/Caddyfile or deploy/nginx.conf)
-  4. Start main service: sudo systemctl start luyun.service
-  5. Enter POS credentials in Admin /settings
+  3. Install ffmpeg for teaching / training video transcoding (not a pip package;
+     the Docker image already includes it):
+       sudo apt-get install -y ffmpeg    # RHEL/Fedora: sudo dnf install -y ffmpeg
+     Without it the app still starts, but video upload returns 503.
+  4. Configure reverse proxy + TLS (Caddy/Nginx; see deploy/Caddyfile or deploy/nginx.conf)
+  5. Start main service: sudo systemctl start luyun.service
+  6. Enter POS credentials in Admin /settings
   (If Bootstrap was not run as root: create user luyun, install staged units from
    ${DEPLOY_DIR}/deploy/systemd-staged/ into /etc/systemd/system/, then enable.)
 
@@ -172,6 +179,21 @@ require_tools() {
     fi
   fi
   [[ "$missing" -eq 0 ]] || die "请先安装缺失工具后再运行 Bootstrap Install"
+}
+
+# ffmpeg 只影响教学 / 培训视频的转码（缺失时上传返回 503），不拦 Bootstrap。
+warn_video_tools() {
+  local missing=0 cmd
+  for cmd in ffmpeg ffprobe; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then missing=1; fi
+  done
+  if [[ "$missing" -eq 1 ]]; then
+    cat >&2 <<'EOF'
+==> 警告: 未找到 ffmpeg/ffprobe，菜品教学与培训实操视频的转码不可用。
+    裸机安装: sudo apt-get install -y ffmpeg（RHEL/Fedora: sudo dnf install -y ffmpeg）
+    Docker 镜像已自带，不需要这一步；应用仍可正常启动。
+EOF
+  fi
 }
 
 # 本机是否已有 Redis（redis-server / redis-cli）。找到就打路径，找不到返回 1。
@@ -447,6 +469,7 @@ EOF
 
 # --- main ---
 require_tools
+warn_video_tools
 require_redis
 print_contract
 

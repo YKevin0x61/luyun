@@ -20,8 +20,11 @@ CVE-2024-24762 及其后的全部修复；停在低版本的环境不会因为�
    上传：``/api/hygiene/staff/deep-clean/{item_id}/submit`` 一次要传 before + after
    两张（各 ``MAX_STANDARD_BYTES``），备份恢复还要传整包 ``.luyunbak``
    （整库 pg_dump + 凭据 + 配方 + 卫生照片，几十~几百 MB）。票面建议的统一
-   8MB 会 413 掉前者，故改成「业务 64MiB + 备份导入 512MiB」两级
-   （理由见 ``deploy/Caddyfile`` 注释）。
+   8MB 会 413 掉前者，故普通业务取 64MiB、备份导入取 512MiB。
+   **视频上传是唯一的例外**：教学视频库与培训实操视频按 spec 不设业务体积
+   上限（只做磁盘预检），所以反代必须给这两组精确路径单独开无上限的流式
+   通道，不能套普通 API 的 64MiB，否则大视频必 413；这条通道只允许出现在
+   ``@video_upload`` / 对应的 Nginx 正则 location 里，不能扩大成全局无上限。
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ from services.hygiene.work import MAX_STANDARD_BYTES
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REQUIREMENTS = REPO_ROOT / "requirements.txt"
 CADDYFILE = REPO_ROOT / "deploy" / "Caddyfile"
+NGINXFILE = REPO_ROOT / "deploy" / "nginx.conf"
 
 # go-humanize 的单位（Caddy 的 request_body max_size 用它解析；MB/MiB 不等价）
 _SIZE_UNITS = {
@@ -162,6 +166,46 @@ class ReverseProxyBodyLimitContractTest(unittest.TestCase):
             caddyfile.index("handle @api"),
             "Caddy 的 handle 块按声明顺序匹配、第一个命中的生效，"
             "大体积那条必须排在 @api 之前",
+        )
+
+    def test_video_upload_bypasses_the_generic_api_cap(self):
+        caddyfile = CADDYFILE.read_text(encoding="utf-8")
+        self.assertLess(
+            caddyfile.index("handle @video_upload"),
+            caddyfile.index("handle @api"),
+            "视频上传的 handle 必须排在 @api 之前，否则先命中 64MiB 上限",
+        )
+        block = _handle_block(caddyfile, "@video_upload")
+        self.assertNotIn(
+            "request_body",
+            block,
+            "视频上传不能声明 request_body；Caddy 不设上限才是流式无上限，"
+            "套任何 max_size 都会把大视频挡成 413",
+        )
+
+        nginx = NGINXFILE.read_text(encoding="utf-8")
+        marker = (
+            "location ~ ^/api/(teaching/admin/videos/(upload|batch|[0-9]+/versions)|"
+            "training/chapters/[0-9]+/practical)$ {"
+        )
+        self.assertIn(
+            marker,
+            nginx,
+            "Nginx 必须为教学视频库与培训实操视频开一条精确匹配的独立 location",
+        )
+        start = nginx.index(marker)
+        end = nginx.index("\n    }", start)
+        video_location = nginx[start:end]
+        self.assertIn(
+            "client_max_body_size 0;",
+            video_location,
+            "视频上传的 Nginx location 必须关闭请求体上限（0 = 不限），"
+            "否则仍会被全局 512m 或更小值挡成 413",
+        )
+        self.assertIn(
+            "proxy_request_buffering off;",
+            video_location,
+            "大视频应直接流给 uvicorn，不要在 Nginx 先完整落一遍临时文件",
         )
 
 

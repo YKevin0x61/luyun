@@ -19,7 +19,7 @@ export const trainingStaffApi = {
   post: (path, body) => staffRequest('/api/training' + path, { method: 'POST', body }),
   patch: (path, body) => staffRequest('/api/training' + path, { method: 'PATCH', body }),
   del: (path) => staffRequest('/api/training' + path, { method: 'DELETE' }),
-  upload: (path, formData, onProgress) => staffUpload('/api/training' + path, formData, onProgress),
+  upload: (path, formData, onProgress, options) => staffUpload('/api/training' + path, formData, onProgress, options?.timeoutMs),
 }
 
 export function errorMessage(err) {

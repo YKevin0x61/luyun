@@ -116,6 +116,8 @@ curl -fsSL \
 - 编辑 `deploy/env.production` 填齐 `LUYUN_CRED_KEY` 等非 GitHub 项
 - 配置反向代理 + TLS（见第 3 节 Caddy/Nginx）
 - 启动主服务后，在 Admin `/settings` 填写 POS 凭据
+- 视频转码需要的 ffmpeg（菜品教学 / 培训实操）：`sudo apt-get install -y ffmpeg`。
+  Docker 镜像已自带；裸机缺它不影响应用启动，只影响视频上传与转码
 - DNS / 域名申请
 
 > 日常冷备 timer（`luyun-backup.timer`）也不由 Bootstrap 自动启用；需要时按
@@ -390,6 +392,14 @@ sudo nginx -t && sudo systemctl reload nginx
     不做重定向**（ADR 0092）。反代白名单里留着它们只会让旧地址拿到一个 200 空壳。
 - `/kds/*`、Swagger `/docs`、以及仍由后端 `StaticFiles` / `FileResponse`
   提供的路径 → 按各自配置转发或直出（见 Caddyfile / nginx.conf 注释）。
+- **视频上传不受普通 API 的 64MiB 上限约束。** 教学视频库（`/api/teaching/admin/videos/upload`、
+  `.../videos/batch`、`.../videos/{id}/versions`）与培训实操视频
+  （`/api/training/chapters/{id}/practical`）在 `deploy/Caddyfile` 走
+  `@video_upload`（不声明 `request_body`，流式无上限），在 `deploy/nginx.conf`
+  走独立的正则 `location`（`client_max_body_size 0`，`proxy_request_buffering off`）。
+  业务侧没有视频体积上限，只做磁盘预检；**如果你自己改过反代，务必保留这两条
+  专用通道**，否则大视频会 413。若站点前面还有 Cloudflare 等 CDN，还需在 CDN
+  侧放开单请求上限（Cloudflare 免费/Pro 约 100MB），这一层应用无法绕过。
 
 **员工入口是 `/login`**（登录面板的员工栏；登录后落到 `/workbench/me/today`）。
 旧书签 `/staff/today` 已随这次改造作废 —— 给员工重发一次 `/login` 即可；花名册页上
@@ -802,6 +812,10 @@ sudo apt-get install -y redis-server        # RHEL/Fedora: sudo dnf install -y r
 sudo systemctl enable --now redis-server    # unit 名也可能是 redis
 redis-cli ping                              # 期望 PONG
 
+# 1c) 装 ffmpeg（菜品教学 / 培训实操视频的转码与取时长；缺它上传接口返回 503）
+sudo apt-get install -y ffmpeg
+ffmpeg -version | head -1
+
 # 2) 建库建用户
 sudo -u postgres psql -c "CREATE USER luyun WITH PASSWORD '<强密码>';"
 sudo -u postgres psql -c "CREATE DATABASE luyun OWNER luyun;"
@@ -857,7 +871,9 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env.docker up -d 
 
 **已经跑在 PostgreSQL 上**：先确认 **Redis 已装并在 `deploy/env.production` 里配了
 `REDIS_URL`**（10.1.1）——更新预检会把「没配」判红并阻止应用更新，因为推上去的新代码
-起不来；Redis 只是此刻连不上则只提示、不阻止。其余零额外步骤——管理后台 →
+起不来；Redis 只是此刻连不上则只提示、不阻止。视频功能还要确认门店装了 **ffmpeg**
+（10.3 的 1c）：更新作业的 `syncing_deps` 只同步 `requirements.txt` 里的 Python 包，
+不会安装系统二进制；缺 ffmpeg 时升级仍会成功，但视频上传返回 503。其余零额外步骤——管理后台 →
 「系统更新」→ 版本检测 → 应用更新。升级作业会自动 `pg_dump` 备份、原子切换代码、
 保留 `data/`；`syncing_deps` 阶段会装上新声明的依赖。
 如果门店机器上还没有 Redis，先按 10.1.1 装好（`deploy/enable_postgres.sh` 的

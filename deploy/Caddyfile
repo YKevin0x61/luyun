@@ -40,10 +40,13 @@ your-domain.example.com {
 	# 的体积闸门之前）。
 	# 备份恢复（/api/backup/import/*）传的是整包 .luyunbak（整库 pg_dump + 凭据
 	# + 配方 + 两类卫生照片，几十~几百 MB），单独放宽到 512MiB，对齐
-	# deploy/nginx.conf:53 的 `client_max_body_size 512m`。
-	# Caddy 的 handle 块按声明顺序匹配、第一个命中的生效，所以大体积那条必须
-	# 排在 @api 之前。若你此前显式配置过更小的 `request_body { max_size ... }`，
-	# 请确保其值 ≥ 最大备份体积（否则会 413）。
+	# deploy/nginx.conf 的同名上限。
+	# 视频上传（教学视频库 / 培训实操视频）没有业务体积上限，走下面的
+	# @video_upload，不声明 request_body（即不缓冲、不设限）；这是第三档，
+	# 也是最宽的一档，所以路径必须精确限定。
+	# Caddy 的 handle 块按声明顺序匹配、第一个命中的生效，所以这两条大体积
+	# 通道都必须排在 @api 之前。若你此前显式配置过更小的
+	# `request_body { max_size ... }`，请确保其值 ≥ 最大上传体积（否则会 413）。
 	# 另注意：若域名走了 Cloudflare 等 CDN，上传还受 CDN 自身上限约束
 	# （Cloudflare 免费/Pro 版单请求约 100MB），需在 CDN 侧另行放宽。
 
@@ -53,6 +56,16 @@ your-domain.example.com {
 		request_body {
 			max_size 512MiB
 		}
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# ── 视频上传：教学视频库 / 培训实操视频 ──
+	# 这两类文件没有业务体积上限（培训 spec：只做磁盘预检），所以这里**不写
+	# request_body**，让 Caddy 边收边转、不缓冲、不设上限；否则会被下面 @api 的
+	# 64MiB 挡成 413。路径必须精确限定，不要把普通 API 也放进无上限通道。
+	# 必须排在 @api 之前（handle 按书写顺序匹配，第一个命中的生效）。
+	@video_upload path_regexp video_upload ^/api/(teaching/admin/videos/(upload|batch|[0-9]+/versions)|training/chapters/[0-9]+/practical)$
+	handle @video_upload {
 		reverse_proxy 127.0.0.1:8000
 	}
 

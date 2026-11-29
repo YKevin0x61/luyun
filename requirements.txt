@@ -4,6 +4,11 @@ uvicorn[standard]==0.24.0
 # 依赖必须在这里声明：更新作业只在 requirements 指纹变化时才 pip sync，
 # 漏掉的话店内升级不会安装它们，启动时直接 ImportError。
 # 不钉死版本：这两个包没有 playwright 那种「lib 与外部构建强绑定」的问题。
+#
+# 系统级运行时依赖（不是 pip 包，pip install 不会安装）：
+#   ffmpeg / ffprobe —— 菜品教学视频、培训实操视频的转码与取时长。
+#   Docker 镜像已 apt 安装；裸机见 deploy/README.md §10.3（apt-get install -y ffmpeg），
+#   缺它时应用仍能启动，但视频上传会返回 503。
 asyncpg>=0.29,<1
 # Redis：多 worker 时外置 realtime hub / 日志缓冲 / 爬虫计数器要用。
 redis>=5,<9

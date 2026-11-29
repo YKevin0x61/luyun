@@ -20,6 +20,7 @@ failed 并给重试入口 —— 比维护两个状态源可靠。
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 import shutil
@@ -107,6 +108,35 @@ def _scale_filter(width: int, height: int) -> str:
     return "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p"
 
 
+def build_video_args(
+    original: Path,
+    target: Path,
+    width: int,
+    height: int,
+) -> List[str]:
+    """教学视频与培训实操视频共用的转码参数。
+
+    输出文件以 `.part` 结尾（转完再改名为 video.mp4），ffmpeg 无法从扩展名
+    推断容器格式，所以必须显式 `-f mp4`，否则会报 “Unable to choose an
+    output format”。
+    """
+    return [
+        "-y", "-hide_banner", "-nostats",
+        "-i", str(original),
+        "-vf", _scale_filter(width, height),
+        "-c:v", "libx264",
+        "-preset", PRESET,
+        "-crf", CRF,
+        "-profile:v", "high",
+        "-c:a", "aac",
+        "-b:a", AUDIO_BITRATE,
+        "-movflags", "+faststart",
+        "-progress", "pipe:1",
+        "-f", "mp4",
+        str(target),
+    ]
+
+
 async def _run_ffmpeg(
     args: List[str],
     *,
@@ -148,7 +178,9 @@ async def _run_ffmpeg(
                 pct = max(0, min(99, int(out_ms * 100 / max(1, duration_ms))))
                 if pct >= last + 5:
                     last = pct
-                    on_progress(pct)
+                    result = on_progress(pct)
+                    if inspect.isawaitable(result):
+                        await result
 
     pumps = asyncio.gather(pump_stderr(), pump_progress(), return_exceptions=True)
     try:
@@ -284,20 +316,9 @@ class TranscodeQueue:
                 await store.update_version(version_id, progress=pct)
 
             await _run_ffmpeg(
-                [
-                    "-y", "-hide_banner", "-nostats",
-                    "-i", str(original),
-                    "-vf", _scale_filter(int(info["width"]), int(info["height"])),
-                    "-c:v", "libx264",
-                    "-preset", PRESET,
-                    "-crf", CRF,
-                    "-profile:v", "high",
-                    "-c:a", "aac",
-                    "-b:a", AUDIO_BITRATE,
-                    "-movflags", "+faststart",
-                    "-progress", "pipe:1",
-                    str(partial),
-                ],
+                build_video_args(
+                    original, partial, int(info["width"]), int(info["height"])
+                ),
                 duration_ms=duration_ms,
                 on_progress=progress,
             )
@@ -437,6 +458,7 @@ async def purge_expired_originals(store: TeachingStore) -> int:
 
 __all__ = [
     "TranscodeQueue",
+    "build_video_args",
     "ffmpeg_available",
     "purge_expired_originals",
     "recover_stale",
