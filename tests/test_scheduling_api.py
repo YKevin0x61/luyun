@@ -27,6 +27,7 @@ from services.scheduling.store import (
     BACKFILL_DAYS,
     MAX_BATCH_CELLS,
     MAX_REQUEST_NOTE,
+    SchedulingError,
     SchedulingStore,
 )
 
@@ -297,6 +298,8 @@ def test_admin_can_pin_a_fixed_zone_per_shift(scheduling_http):
             # 票 07：这一行不是「休半天」（那天上整天）。
             "half_rest": False,
             "leave": False,
+            # 销假（2026-11-29）：不在请假里就没有可销的申请。
+            "leave_request": None,
         }
     ]
 
@@ -1139,7 +1142,7 @@ def test_single_day_override_refuses_an_approved_leave(scheduling_http):
     """那天有已批的假：PUT 单日覆盖 / DELETE 撤销都整笔 400（与批量端点的 `leave_approved` 同判据）。
 
     请假批下来就是那条覆盖记录；改班 / 改成休 / 把它删掉都会把那条假换掉，所以三种都拒 ——
-    先撤掉假再改。
+    先销掉那天的假再改（见 `revoke_leave_day`，2026-11-29 起才有这个口子）。
     """
     client, db, accounts = scheduling_http
     employee_id = _employee_id(accounts)
@@ -1152,17 +1155,140 @@ def test_single_day_override_refuses_an_approved_leave(scheduling_http):
     for payload in ({"shift_id": day_id}, {"is_rest": True}):
         response = client.put(base, json=payload)
         assert response.status_code == 400, (payload, response.text)
-        assert response.json()["detail"] == "这天有已批准的假：先撤掉假再改班"
+        assert response.json()["detail"] == "这天有已批准的假：先销掉这天的假再改班"
 
     # 撤销也过同一道闸：删覆盖记录同样等于把那条假抹掉（单格清除以前漏了这条判据）。
     undo = client.delete(base)
     assert undo.status_code == 400, undo.text
-    assert undo.json()["detail"] == "这天有已批准的假：先撤掉假再改班"
+    assert undo.json()["detail"] == "这天有已批准的假：先销掉这天的假再改班"
 
     # 那天仍是批过的假：整笔请求什么都没写。
     day = client.get("/api/scheduling/day", params={"date": "2026-09-25"}).json()
     leavers = [person for person in day["off_people"] if person["id"] == employee_id]
     assert [person["leave"] for person in leavers] == [True]
+
+
+def _person_on(client, day, employee_id):
+    """当天详情里这个人（班次组或「休」组）—— 销假之后那天可能两边都不在。"""
+    body = client.get("/api/scheduling/day", params={"date": day}).json()
+    people = [person for group in body.get("groups", []) for person in group.get("people", [])]
+    people += body.get("off_people", [])
+    return next((person for person in people if person["id"] == employee_id), None)
+
+
+def test_revoke_a_day_from_an_approved_leave(scheduling_http):
+    """销掉已批请假里的某一天：只动那天，其余几天照旧请假；那天从此可以排班。
+
+    这是「批了假，后来又跟人说好那天来上班」唯一的正路 —— 排班写口在 paint_gate 里
+    一律被 leave_approved 拦下，只能从审批这一侧先销掉那天的假（2026-11-29）。
+    """
+    client, db, accounts = scheduling_http
+    employee_id = _employee_id(accounts)
+    store = SchedulingStore(db)
+    request = _run(store.submit_leave(employee_id, "2026-10-05", "2026-10-07"))
+    _run(store.approve_request(request["id"]))
+
+    response = client.post(
+        f"/api/scheduling/requests/{request['id']}/revoke",
+        json={"business_date": "2026-10-06"},
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    # 只销一天 → 申请仍是 approved（另外两天还在请），不是整条撤回。
+    assert body["status"] == "approved"
+    assert body["remaining_days"] == ["2026-10-05", "2026-10-07"]
+    assert body["revoked_days"] == ["2026-10-06"]
+    # 相邻两天仍带着申请 id：月历点开卡片据此显示「销假」入口。
+    for day in ("2026-10-05", "2026-10-07"):
+        person = _person_on(client, day, employee_id)
+        assert person is not None, day
+        assert person["leave"] is True, day
+        assert person["leave_request"]["id"] == request["id"], day
+    # 销掉的那天不再是假，而且**写口通了** —— 整个动作要的正是这一条。
+    gone = _person_on(client, "2026-10-06", employee_id)
+    assert gone is None or gone["leave"] is False
+    painted = client.put(
+        f"/api/scheduling/overrides/{employee_id}/2026-10-06",
+        json={"shift_id": _shift_ids(client)["白班"]},
+    )
+    assert painted.status_code == 200, painted.text
+
+
+def test_revoke_with_a_shift_and_the_employee_can_reapply(scheduling_http, monkeypatch):
+    """销假时顺手排一个班；销过的那天也不再挡着员工重新提假（2026-11-29）。"""
+    client, db, accounts = scheduling_http
+    admin = _admin_cookie(client)
+    employee_id = _employee_id(accounts)
+    store = SchedulingStore(db)
+    ids = _shift_ids(client)
+    assert client.put(
+        f"/api/scheduling/rules/{employee_id}", json={"cycle": [ids["白班"]]}
+    ).status_code == 200
+    request = _run(store.submit_leave(employee_id, "2026-10-05", "2026-10-07"))
+    _run(store.approve_request(request["id"]))
+
+    revoked = client.post(
+        f"/api/scheduling/requests/{request['id']}/revoke",
+        json={"business_date": "2026-10-06", "shift_id": ids["夜班"]},
+    )
+    assert revoked.status_code == 200, revoked.text
+    # 销假顺手选的班次落成那天的手改覆盖（不是规则回填出来的那个）。
+    day = client.get("/api/scheduling/day", params={"date": "2026-10-06"}).json()
+    night = next(group for group in day["groups"] if group["shift"]["name"] == "夜班")
+    assert employee_id in [person["id"] for person in night["people"]]
+
+    # 同一天再销一次：唯一键拦在写之前，不会把第二天的假也顺手销掉。
+    again = client.post(
+        f"/api/scheduling/requests/{request['id']}/revoke",
+        json={"business_date": "2026-10-06"},
+    )
+    assert again.status_code == 400, again.text
+    assert again.json()["detail"] == "这一天已经销过假了：刷新看看现在的排班"
+
+    # 员工那边：那条申请带着 revoked_days（他看得出哪天被销了）。
+    _wire_staff_accounts(monkeypatch, accounts)
+    _staff_cookie(client, accounts)
+    mine = client.get("/api/scheduling/me/requests").json()["requests"]
+    row = next(item for item in mine if item["id"] == request["id"])
+    assert row["revoked_days"] == ["2026-10-06"]
+    # 销过的那天可以重新提假：自己那条已批的假不再挡着（_claimed_leave_days 扣掉了它）。
+    reapplied = client.post(
+        "/api/scheduling/me/requests", json={"start_date": "2026-10-06"}
+    )
+    assert reapplied.status_code == 200, reapplied.text
+    _as_manager(client, admin)
+
+
+def test_revoke_leave_refuses_bad_days_and_pending_requests(scheduling_http):
+    """销假的门槛：没批的不销、区间外的不销、理由太长不悄悄截断、过去的日子不改写。"""
+    client, db, accounts = scheduling_http
+    employee_id = _employee_id(accounts)
+    store = SchedulingStore(db)
+    request = _run(store.submit_leave(employee_id, "2026-10-05", "2026-10-07"))
+    base = f"/api/scheduling/requests/{request['id']}/revoke"
+
+    pending = client.post(base, json={"business_date": "2026-10-06"})
+    assert pending.status_code == 400
+    assert pending.json()["detail"] == "这条申请还没批下来（或已经撤过）：只有已批准的假才需要销假"
+
+    _run(store.approve_request(request["id"]))
+    outside = client.post(base, json={"business_date": "2026-10-08"})
+    assert outside.status_code == 400
+    assert outside.json()["detail"] == "这一天不在这条请假里：请挑请假区间内的一天"
+
+    too_long = client.post(
+        base,
+        json={"business_date": "2026-10-06", "reason": "很" * (MAX_REQUEST_NOTE + 1)},
+    )
+    assert too_long.status_code == 400
+    assert too_long.json()["detail"] == f"销假原因最多 {MAX_REQUEST_NOTE} 个字：请缩短一点"
+
+    # 过去的日子：把钟拨到请假结束之后（现实里「批完过些天再想销」就是这条）。
+    later = SchedulingStore(db, now=lambda: FIXED_NOW + timedelta(days=14))
+    with pytest.raises(SchedulingError) as excinfo:
+        _run(later.revoke_leave_day(request["id"], "2026-10-05"))
+    assert excinfo.value.code == "past_leave_day"
 
 
 # ── 票 14：选区批量落笔（批量端点 + 行序 + 近 30 天可补记）──────────────────

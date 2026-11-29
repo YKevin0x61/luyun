@@ -113,6 +113,20 @@ describe('店长端排班月历（原型 B）', () => {
     expect(view).toMatch(/formatDayLabel\(editing\.day\)/)
   })
 
+  it('批过的假只销一天，销完才排班（2026-11-29）', () => {
+    // 请假是审批产物：paint_gate 对五个写口一律 400「先销掉这天的假再改班」。所以请假那天
+    // 的卡换成另一支 —— 说清原请假是哪几天、那天排什么（默认按轮转规则）、按钮是
+    // 「销掉这天的假」；**只销这一天**，区间里其余几天仍请假。
+    expect(view).toMatch(/v-if="editing\.leave"/)
+    expect(view).toMatch(/editing\.leaveRequest/)
+    expect(view).toMatch(/const leaveSpan = computed/)
+    expect(view).toMatch(/const revokeShift = ref\(''\)/)
+    expect(view).toMatch(/@click="revokeLeave\(\)"/)
+    // 写口在 board（`revokeLeaveDay`）：页面不自己拼 /requests/<id>/revoke 这条路径。
+    expect(view).not.toMatch(/\/api\/scheduling\/requests\//)
+    expect(view).toMatch(/board\.revokeLeaveDay\(/)
+  })
+
   it('月历那天报「几个人休半天」，当天卡里那个人写着「休半天」（票 07）', () => {
     // 月历每格是**人数**，半天休不改人数口径（那天确实上了半天班）——所以多一个计数，
     // 靠它才看得出「这天有人只上半天」。当天卡里逐个点名，跟工作区那个标签同一处。
@@ -166,7 +180,7 @@ describe('店长端排班月历（原型 B）', () => {
     // 票 02：meta 里还多了内容区的两个 opt-out（`ownBottomBar` / `flush`）—— 人事这几页
     // 两项都关着（清单里没标），断的是整份 meta 的形状。
     // staffCap（2026-10-14，2026-10-31 起含考勤表）：人事四页对「勾了人事管理」的员工会话也开（`schedule`）。
-    expect(pageMeta('/workbench/hr/calendar')).toEqual({
+    expect(pageMeta('/workbench/hr/scheduling')).toEqual({
       standalone: true, public: false, audience: 'admin', staffCap: 'schedule',
       workbenchTheme: true, ownBottomBar: false, flush: false,
     })
@@ -177,9 +191,11 @@ describe('店长端排班月历（原型 B）', () => {
     // 票 05：三条排班页按组落在 `/workbench/hr/*`（月历 / 待办 / 班次表各一行，
     // 走人事壳那条工厂）。后端 `SPA_PAGE_ROUTES` 与 `tests/test_spa_page_routes.py`
     // 都从页面清单 / 路由源码里读路径（票 01 起解析面也认无插值模板），子路由因此写绝对路径。
-    expect(router).toMatch(/workbenchHrPage\('\/workbench\/hr\/calendar', 'workbench-hr-calendar'/)
-    expect(router).toMatch(/workbenchHrPage\('\/workbench\/hr\/inbox', 'workbench-hr-inbox'/)
-    expect(router).toMatch(/workbenchHrPage\('\/workbench\/hr\/shifts', 'workbench-hr-shifts'/)
+    expect(router).toMatch(/workbenchHrPage\('\/workbench\/hr\/scheduling', 'workbench-hr-scheduling-calendar'/)
+    expect(router).toContain("path: '/workbench/hr/scheduling/inbox'")
+    expect(router).toContain("name: 'workbench-hr-scheduling-inbox'")
+    expect(router).toContain("path: '/workbench/hr/scheduling/shifts'")
+    expect(router).toContain("name: 'workbench-hr-scheduling-shifts'")
     // 平铺那批旧地址一条都不留（票 05 的收口）。
     expect(router).not.toMatch(/'\/workbench\/inbox'/)
     expect(router).not.toMatch(/'\/workbench\/shifts'/)
@@ -189,7 +205,7 @@ describe('店长端排班月历（原型 B）', () => {
     // 原来是并排两格（「排班」+「卫生」）。合并成一个子系统之后只留一格，高亮覆盖两组。
     expect(navBar).toMatch(/WORKBENCH_TITLE/)
         expect(navBar).toMatch(/route\.path\.startsWith\('\/workbench'\)/)
-    // B1 的小步：进「现场」那一组不再靠壳里那扇单门（它是工作台导航的真子集，
+    // B1 的小步：进「卫生」那一组不再靠壳里那扇单门（它是工作台导航的真子集，
     // 一次只到得了一页，还带着一个看着像下拉的 `›`），由壳渲染的**整排工作台级导航**
     // 接手 —— 同一颗组件（`components/workbench/WorkbenchNav.vue`）三个壳共用，
     // 表在 `utils/workbenchNav.js`，落点常量在 `utils/workbenchCopy.js`。
@@ -211,15 +227,13 @@ describe('店长端排班月历（原型 B）', () => {
     expect(navBar).toMatch(/prefix: '\/workbench'/)
   })
 
-  it('底部那条待处理里接着「请假待办」（票 08）', () => {
-    // 底下原来只有「N 个人还没配规则」那一条。请假是员工在手机上提的、店长在待办页批，
-    // 月历上得有条路走过去 —— 否则没人知道有假等着批（页面上也不许弹窗提醒）。
-    expect(view).toMatch(/class="gPend gTodo"/)
-    expect(view).toMatch(/router\.push\('\/workbench\/hr\/inbox'\)/)
-    expect(view).toContain('请假待办')
-    // v3：三条待处理改成右栏的列表行；请假待办仍是列表行入口（按钮不是链接）。
-    expect(view).toMatch(/<button class="gPend gTodo" type="button"/)
-    expect(view).toMatch(/\.gTodo \{[\s\S]{0,120}?var\(--hy-aqua\)/)
+  it('月历页不再放同级入口，请假待办由页壳的 tab 承担（2026-11-29）', () => {
+    // 月历、待办、班次表现在是「排班」域里的三个 tab：入口只留一处（页壳的 tab 条），
+    // 页头 / 侧栏再放一遍就是同一级导航出现两次。
+    expect(view).not.toMatch(/class="gPend gTodo"/)
+    expect(view).not.toMatch(/router\.push\('\/workbench\/hr\/inbox'\)/)
+    expect(shell).toMatch(/WorkbenchSectionTabs/)
+    expect(shell).toMatch(/HR_SECTION_TABS/)
   })
 
   it('批过的请假自成一组，不跟「休」混（票 08）', () => {
@@ -241,19 +255,27 @@ describe('店长端排班月历（原型 B）', () => {
     // 单日覆盖那条路也校验）：停用班次出现在周期的解析表或固定工作区的选择里，
     // 店长选完只会吃一句 400。页面照同一口径把它们挡在选择之外。
     expect(view).toMatch(/const activeShifts = computed/)
-    // 票 14（ADR 0107）之后是**四处**：月历图例、名单里的固定班次按钮、每人每班次的固定
-    // 工作区下拉、月历当天卡里的班次选择。同一条决策退役了抽屉里的班次按钮与笔刷条的班次
-    // 下拉（两处），换上周表底部那条选区动作条的班次色卡（一处）—— 5 → 4，是有意的改动，
-    // 所以这个数字继续钉住。
-    // 2026-11-01 名单重排：固定工作区那处从「全部启用班次」改成「这个人实际排到的班次」
-    // （`v-for="item in zoneShiftsOf(employee)"`）—— 19 人里绝大多数只有一格班次，三个下拉
-    // 有俩恒为「未配区」，是纯噪音。于是 `activeShifts` 只剩三处，数字跟着降到 3。
-    expect((view.match(/v-for="shift in activeShifts"/g) || []).length).toBe(3)
+    // 票 14（ADR 0107）之后一度是四处；2026-11-30 名单里的固定班次按钮改成下拉
+    // （选项由 `ruleOptions` 生成，不再是一组 `v-for`），只剩月历图例和当天卡两处，
+    // 数字跟着降到 2。
+    expect((view.match(/v-for="shift in activeShifts"/g) || []).length).toBe(2)
     expect(view).toMatch(/v-for="item in zoneShiftsOf\(employee\)"/)
     // 当天卡那个下拉列的是**显示用**那份（他那天可能就是停用的那个班）——
-    // 停用的那条标出来并禁掉。
-    expect(view).toMatch(/v-for="shift in shifts"[\s\S]{0,260}?已停用/)
-    expect(view).toMatch(/:disabled="!shift\.is_active"/)
+    // 停用的那条标出来并禁掉。2026-11-30 起三个下拉换成自绘 LuyunSelect，
+    // 选项由 shiftPickOptions 生成（label 带「（已停用）」、disabled: true）。
+    expect(view).toMatch(/const shiftPickOptions = computed/)
+    expect(view).toContain('（已停用）')
+    expect(view).toMatch(/disabled: !shift\.is_active/)
+    expect(view).toMatch(/:options="revokeShiftOptions"/)
+    expect(view).toMatch(/:options="editShiftOptions"/)
+  })
+
+  it('名单里的规则用下拉框：固定班和清空在选项里，编周期留在旁边', () => {
+    expect(view).toContain(':options="ruleOptions(employee)"')
+    expect(view).toContain("label: `固定${shift.name}`")
+    expect(view).toContain("value: 'clear', label: '清空规则'")
+    expect(view).toMatch(/编周期/)
+    expect(view).not.toContain('gR-shifts')
   })
 
   it('月历上标出「哪天有等着批的」—— 数据来自 /inbox，按天摊开（spec US 11）', () => {
@@ -305,7 +327,7 @@ describe('店长端排班月历（原型 B）', () => {
   })
 })
 
-// C 方向（2026-10-05 用户裁定）：工作台级导航（今天 / 人事 / 现场 / 后勤 / 我的）在手机档
+// C 方向（2026-10-05 用户裁定）：工作台级导航（今天 / 人事 / 卫生 / 后勤 / 我的）在手机档
 // 从顶栏下到底部的拇指区，顶栏因此只剩「‹后台 + 本组四页 + 身份 + 退出」。
 // 手机档的排布是**布局**：jsdom 不做布局、也不解析媒体查询，所以这一组按源码断 ——
 // 同一手法见 `views/workbench/__tests__/shellMobileChrome.test.js` 的 `mobileBlocks`
@@ -397,7 +419,8 @@ describe('目标人数与缺口（0061）', () => {
     expect(view).not.toMatch(/cShort/)
   })
 
-  it('页头有目标人数入口，弹窗按平时 / 周末两组配', () => {
+  it('名单面板有目标人数入口，弹窗按平时 / 周末两组配', () => {
+    expect(view).toMatch(/<h2>名单 · 规则<\/h2>[\s\S]{0,400}gPanel-demand/)
     expect(view).toMatch(/目标人数<\/b>/)
     expect(view).toMatch(/class="gCoverSheet gDemandSheet"/)
     expect(view).toMatch(/平时\$\{shift\.name\}目标人数/)

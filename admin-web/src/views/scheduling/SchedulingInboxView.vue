@@ -47,8 +47,9 @@ const busyId = ref(0)
 // 谁最后发生谁说话（这里只在动作成功后写，出错时 errorText 会顶掉它）。
 const receipt = ref('')
 const rejectTarget = ref(null)
-// 批准也要先问一句：批错了没有撤回按钮，员工已经看到「批了」，复原得去月历把那天
-// 的班次一格一格改回来。驳回本来就有确认，闸要加在同一侧（见下方 `approveMessage`）。
+// 批准也要先问一句：员工已经看到「批了」，事后才来改是麻烦事 —— 真要改，得去月历那天
+// 点开「销掉这天的假」再重排（2026-11-29 起才有这条路；之前根本没有撤回口）。
+// 驳回本来就有确认，闸要加在同一侧（见下方 `approveMessage`）。
 const approveTarget = ref(null)
 
 // 「要提醒的」与「不提醒的」两拨新人（口径见 `utils/leaveRequest.js` 的 `splitRuleless`）。
@@ -160,7 +161,7 @@ async function confirmApprove() {
 }
 
 onMounted(() => {
-  // 名字与清单里 `/workbench/hr/inbox` 那一行同步，后缀走 `workbenchDocumentTitle`（同上）。
+  // 名字与清单里 `/workbench/hr/scheduling/inbox` 那一行同步，后缀走 `workbenchDocumentTitle`（同上）。
   document.title = workbenchDocumentTitle('排班待办')
   load()
 })
@@ -176,7 +177,6 @@ useNudgePull({ id: 'workbench-inbox', topics: ['scheduling'], pull: load })
       <p class="iKicker">人事 · 排班</p>
       <div class="iTitleRow">
         <h1>待办</h1>
-        <button class="btn iAction" type="button" @click="router.push(WORKBENCH_HR_HOME)">回到月历</button>
       </div>
       <div class="iSubRow">
         <p class="iSub">

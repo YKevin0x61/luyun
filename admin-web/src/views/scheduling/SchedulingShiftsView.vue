@@ -20,9 +20,9 @@
 // 视觉沿用 `public/hygiene-admin.css` 的深青墨令牌 —— 那是**共享的样式表**，不是卫生
 // 模块：排班不 import 卫生的 Python 模块、不挂它的菜单，只是同一套验收台配色。
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import ConfirmDialog from '../../components/admin/ConfirmDialog.vue'
-import { WORKBENCH_HR_HOME, workbenchDocumentTitle } from '../../utils/workbenchCopy'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
+import { workbenchDocumentTitle } from '../../utils/workbenchCopy'
 import { api } from '../../api/client'
 // 共享样式表由壳加载（`SchedulingLayout.vue`）：三个子页各加载一份会挂出重复的
 // <link>，壳一层管住就跟卫生管理端一个做法。
@@ -44,8 +44,8 @@ import {
   usageLine,
 } from '../../utils/shiftTable'
 
-
-const router = useRouter()
+// 卫生日常档位的下拉选项：说法只在 util 一份，这里只做形状转换（原 <option> 提出来）。
+const dutySlotOptions = DUTY_SLOT_CHOICES.map((choice) => ({ value: choice.value, label: choice.label }))
 
 const state = ref('loading') // 'loading' | 'ready' | 'error'
 const errorText = ref('')
@@ -304,7 +304,7 @@ async function confirmDelete() {
 }
 
 onMounted(() => {
-  // 名字与清单里 `/workbench/hr/shifts` 那一行同步。原来这里是裸的 `'班次表'`，于是
+  // 名字与清单里 `/workbench/hr/scheduling/shifts` 那一行同步。原来这里是裸的 `'班次表'`，于是
   // 同一组的「排班月历」有「· 工作台」后缀、这一页没有（真机走查 N4）。
   document.title = workbenchDocumentTitle('班次表')
   load()
@@ -317,7 +317,6 @@ onMounted(() => {
       <p class="sKicker">人事 · 排班</p>
       <div class="sTitleRow">
         <h1>班次表</h1>
-        <button class="btn sAction" type="button" @click="router.push(WORKBENCH_HR_HOME)">回到月历</button>
       </div>
       <p class="sSub">改动只影响以后：已经排好的班不动。</p>
     </header>
@@ -417,14 +416,14 @@ onMounted(() => {
                      它的历史排班还要照这档交日常）。选项来自 util，模板里不写死档位说法。 -->
                 <label class="sDuty">
                   <span class="sDutyLab">卫生日常</span>
-                  <select
-                    class="select sDutySel"
-                    :value="dutySlotValue(shift)"
+                  <LuyunSelect
+                    class="sDutySel"
+                    :model-value="dutySlotValue(shift)"
+                    :options="dutySlotOptions"
                     :disabled="busy"
-                    @change="setDutySlot(shift, $event.target.value)"
-                  >
-                    <option v-for="choice in DUTY_SLOT_CHOICES" :key="choice.value" :value="choice.value">{{ choice.label }}</option>
-                  </select>
+                    aria-label="卫生日常档位"
+                    @update:model-value="setDutySlot(shift, $event)"
+                  />
                 </label>
                 <span class="sActs">
                   <button
@@ -598,9 +597,10 @@ onMounted(() => {
 .sDutyLab {
   flex: none; font-size: 8.5px; letter-spacing: .06em; color: var(--ink-faint);
 }
-.sDutySel {
-  min-height: var(--tap); padding-top: 2px; padding-bottom: 2px;
-  font-family: var(--font-sans); font-size: 11px; color: var(--ink);
+.sDuty > .sDutySel { flex: 1 1 auto; width: auto; min-width: 0; }
+.sDutySel :deep(.luyun-select-trigger) {
+  min-height: var(--tap); padding: 2px 8px;
+  font-family: var(--font-sans); font-size: 11px; font-weight: 600; color: var(--ink);
   background: var(--surface-2); border: var(--edge-w, 2px) solid var(--edge);
   border-radius: var(--r-1);
 }
@@ -650,7 +650,8 @@ onMounted(() => {
     gap: 8px; padding-top: 2px;
   }
   .sDutyLab { font-size: 9px; letter-spacing: .1em; }
-  .sDutySel { width: 100%; font-size: 12.5px; }
+  .sDuty > .sDutySel { width: 100%; }
+  .sDutySel :deep(.luyun-select-trigger) { font-size: 12.5px; }
   /* 动作条：五个等宽格。删除仍然是最后一格（danger 边框），等宽后不再紧贴「停用」。 */
   .sActs {
     grid-area: acts;

@@ -94,7 +94,7 @@ export function requestLine(request) {
   if (request.kind === 'swap') {
     return `换班 · ${when} · ${swapStatusText(request)}${deciderSuffix(request)}`
   }
-  return `${kindText(request.kind)} · ${when} · ${statusText(request.status)}${deciderSuffix(request)}`
+  return `${kindText(request.kind)} · ${when} · ${statusText(request.status)}${deciderSuffix(request)}${revokedSuffix(request)}`
 }
 
 /** 结果那一行后面那句：**驳回原因**或**谁批的**（0044，2026-11-02 审查的发现 3 / 4）。
@@ -111,6 +111,20 @@ function deciderSuffix(request) {
   const decided = request && (request.status === REQUEST_STATUS.approved ||
     request.status === REQUEST_STATUS.rejected)
   return name && decided ? `（${name}）` : ''
+}
+
+/** 已批的假里有几天被店长销掉了（2026-11-29）：那天起按上班算，员工得知道。
+ *
+ *  只认 `revoked_days`（`my_requests` 补的；接口没这个字段时是 undefined）——
+ *  老数据 / 老接口就什么都不加，不凭 `status` 编一段出来。
+ *  员工看到的是「批了」，可那天他已经被排上班了，不写这一句他按请假不来就是旷工。
+ */
+function revokedSuffix(request) {
+  const days = (request && request.revoked_days) || []
+  if (!days.length) return ''
+  const shown = days.slice(0, 3).map(shortDay).filter(Boolean)
+  if (!shown.length) return ''
+  return `（${shown.join('、')}${days.length > 3 ? ' 等' : ''} 已销假，那天按上班算）`
 }
 
 /** 换班那条现在卡在谁那里（票 09 的验收 7）——「等对方」必须点名，光说「等对方同意」不够。

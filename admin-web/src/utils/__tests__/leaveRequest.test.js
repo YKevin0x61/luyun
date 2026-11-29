@@ -153,6 +153,19 @@ describe('自己那条申请的时间线（票 08 验收 4）', () => {
     )
   })
 
+  it('已批的假里有一两天被销掉，就得说清是哪天（2026-11-29）', () => {
+    expect(
+      requestLine({ ...PENDING, status: 'approved', revoked_days: ['2026-09-25'] }),
+    ).toBe('请假 · 9/25 周五 起 9/26 周六 · 批了（9/25 已销假，那天按上班算）')
+    // 老接口 / 没有销假：一个字都不加。
+    expect(requestLine({ ...PENDING, status: 'approved', revoked_days: [] })).toBe(
+      '请假 · 9/25 周五 起 9/26 周六 · 批了',
+    )
+    expect(requestLine({ ...PENDING, status: 'approved' })).toBe(
+      '请假 · 9/25 周五 起 9/26 周六 · 批了',
+    )
+  })
+
   it('换班那条走自己的五个说法，且点名卡在谁那里（票 09 验收 7）', () => {
     expect(requestLine(SWAP)).toBe('换班 · 9/25 周五 · 等 李四 同意')
     expect(requestLine({ ...SWAP, status: 'pending_manager' })).toBe(

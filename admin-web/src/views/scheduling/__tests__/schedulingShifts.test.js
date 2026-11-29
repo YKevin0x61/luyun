@@ -133,9 +133,11 @@ describe('店长端班次表（票 11）', () => {
 
   it('每条班次的卫生档位都看得出、也改得动（票 10）：清空发的是空串', () => {
     // 一条班次挂卫生的哪一档日常检查（`duty_slot`）。三选一的选项和文案只有 util 一份，
-    // 页面只 v-for —— 模板里不写死档位说法（后端的 400 那句话也在说同一套词）。
-    expect(view).toMatch(/v-for="choice in DUTY_SLOT_CHOICES"/)
-    expect(view).toMatch(/:value="dutySlotValue\(shift\)"/)
+    // 页面从 DUTY_SLOT_CHOICES 生成自绘下拉的 options —— 模板里不写死档位说法
+    // （后端的 400 那句话也在说同一套词）。
+    expect(view).toMatch(/const dutySlotOptions = DUTY_SLOT_CHOICES\.map/)
+    expect(view).toMatch(/:options="dutySlotOptions"/)
+    expect(view).toMatch(/:model-value="dutySlotValue\(shift\)"/)
     expect(view).toMatch(/dutySlotText\(data\.shift\)/)
     expect(copy).toMatch(/export const DUTY_SLOT_CHOICES/)
     expect(copy).toMatch(/value: 'day'/)
@@ -145,7 +147,7 @@ describe('店长端班次表（票 11）', () => {
     // （整页没有拿 `is_active` 当 `v-if` 的地方 —— 停用只改标签和颜色）。
     expect(view).toMatch(/class="sDuty"/)
     expect(view).not.toMatch(/v-if="[^"]*is_active/)
-    expect(view).toMatch(/@change="setDutySlot\(shift, \$event\.target\.value\)"/)
+    expect(view).toMatch(/@update:model-value="setDutySlot\(shift, \$event\)"/)
     // 新动作落在改名那条已有的路由上，body 里只带 `duty_slot`。
     expect(view).toMatch(
       /api\.put\(`\/api\/scheduling\/shifts\/\$\{shift\.id\}`, \{\s*duty_slot: dutySlotPayload\(value\)/,
@@ -169,20 +171,23 @@ describe('店长端班次表（票 11）', () => {
   })
 
   it('在管理端有一扇自己的门（前端与后端都登记）', () => {
-    expect(router).toMatch(/workbenchHrPage\('\/workbench\/hr\/shifts', 'workbench-hr-shifts'/)
+    expect(router).toContain("path: '/workbench/hr/scheduling/shifts'")
+    expect(router).toContain("name: 'workbench-hr-scheduling-shifts'")
     expect(router).toMatch(/views\/scheduling\/SchedulingShiftsView\.vue/)
     // 管理端的门：不带 `HYGIENE_STAFF_META` 那套员工 meta（没有 staffAuth）。
     expect(router).not.toMatch(/scheduling-shifts[\s\S]{0,200}?staffAuth/)
     // 直连/反代硬导航那条路要认得这个地址（服务端 SPA 白名单）。
-    expect(mainPy).toMatch(/SPA_PAGE_ROUTES = \([\s\S]*?"\/workbench\/hr\/shifts"/)
+    expect(mainPy).toMatch(/SPA_PAGE_ROUTES = \([\s\S]*?"\/workbench\/hr\/scheduling\/shifts"/)
     // 顶栏那条「排班」按前缀亮：进了班次表，导航上还在排班这一档。
     expect(navBar).toMatch(/prefix: '\/workbench'/)
   })
 
-  it('月历页上有一条路走得到这一页（不然没人知道班次能改）', () => {
-    expect(calendar).toMatch(/router\.push\('\/workbench\/hr\/shifts'\)/)
-    expect(calendar).toMatch(/<b>班次表<\/b>/)
-    // 待办那根条的入口没被这次改动碰掉。
-    expect(calendar).toMatch(/class="gPend gTodo"/)
+  it('入口在页壳的「班次表」tab 上，月历页里不再各放一条', () => {
+    expect(calendar).not.toMatch(/router\.push\('\/workbench\/hr\/shifts'\)/)
+    expect(calendar).not.toMatch(/<b>班次表<\/b>/)
+    // 待办与班次表都由页壳的 tab 提供，月历页不再保留同级入口。
+    expect(calendar).not.toMatch(/class="gPend gTodo"/)
+    expect(shell).toMatch(/WorkbenchSectionTabs/)
+    expect(shell).toMatch(/HR_SECTION_TABS/)
   })
 })

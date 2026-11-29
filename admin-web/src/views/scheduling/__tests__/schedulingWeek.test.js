@@ -725,9 +725,12 @@ describe('排班笔：悬浮球（2026-10-29）', () => {
 
 // 2026-10-29 用户指出「右边太多空位了，浪费」：页头在窄屏（648 之类的小窗）只挤在左边。
 describe('页头利用整行（2026-10-29）', () => {
-  it('标题行两端：排班在左、班次表在右', () => {
-    expect(view).toMatch(/\.gHeadActions \{ margin-left: auto; display: flex/)
-    expect(view).toMatch(/\.gHeadActions \{ margin-left: auto; \}/)
+  it('标题行只留标题：班次表入口已收到页壳 tab（2026-11-30）', () => {
+    // 2026-11-30 用户裁定：页内不再保留「班次表」按钮（gHeadActions 删除），
+    // 入口由页壳 tab 承担；标题行仍占 grid 的 title 区、页头不被挤在左边。
+    expect(view).not.toMatch(/gHeadActions/)
+    expect(view).toMatch(/\.gTitleRow \{ grid-area: title; display: flex/)
+    expect(view).toMatch(/\.gHead \{[\s\S]{0,160}?grid-template-columns: minmax\(0, 1fr\) auto/)
   })
 
   it('日期行两端：日期 / 人数在左、今天在右', () => {

@@ -35,7 +35,11 @@ from services.scheduling.store import (
 from services.wecom_outbox import parse_params, resolve_targets, wecom_outbox
 from services.wecom_push_service import week_start_of, weekly_schedule_title, wecom_push_service
 from services.wecom_push_topics import TOPIC_WEEKLY_SCHEDULE, PushTrigger
-from services.wecom_request_notice import notify_leave_decision, notify_leave_request
+from services.wecom_request_notice import (
+    notify_leave_decision,
+    notify_leave_request,
+    notify_leave_revoked,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +78,7 @@ _ERROR_DETAILS = {
     "rest_with_details": "「改成休」的那天不能再带班次或工作区：请把这两项留空",
     # 单日覆盖撞上**已批的假**（2026-10-18）：与批量端点 `skipped: leave_approved` 同一条
     # 判据、同一个词，这里整笔拒绝 —— 改成班 / 改成休都会把那条批过的假换掉。
-    "leave_approved": "这天有已批准的假：先撤掉假再改班",
+    "leave_approved": "这天有已批准的假：先销掉这天的假再改班",
     # 批量落笔（票 14）：只有这四种是**整批拒绝**的（其余「这一格刷不了」一律跳过并点名 ——
     # 部分成功是那张票的预期语义）。带 `{}` 的那条由服务层填 `MAX_BATCH_CELLS`。
     "batch_too_large": "一次最多刷 {} 格：请缩小选区再试",
@@ -124,6 +128,18 @@ _ERROR_DETAILS = {
     ),
     # 驳回理由跟事由同一个上限（员工端要原样显示，长到刷屏就读不下去了）。
     "decision_note_too_long": "驳回理由最多 {} 个字：请缩短一点",
+    # 销假（2026-11-29）：批过的假又跟员工说好了那天来上班。**按天**销 —— 只把那一天
+    # 的假拿掉，区间里其余天照旧；每条都说清是哪一步不对，别让人对着「参数不合法」猜。
+    "not_leave_request": "这条申请不是请假：只有请假能销掉某一天",
+    "request_not_approved": "这条申请还没批下来（或已经撤过）：只有已批准的假才需要销假",
+    "day_not_in_request": "这一天不在这条请假里：请挑请假区间内的一天",
+    # 跟销假这扇门的窗口一致：过去的日子不改写（ADR 0108 的老口径），别让店长
+    # 以为点了就能改历史。
+    "past_leave_day": "已经过去的日子不能销假：今天和以后才改得动",
+    "leave_day_revoked": "这一天已经销过假了：刷新看看现在的排班",
+    "not_on_leave": "这天已经不是请假了：可能刚被改过，刷新看看",
+    # 跟驳回理由同一个上限（都写进申请的 decision_note 给人看）。
+    "revoke_reason_too_long": "销假原因最多 {} 个字：请缩短一点",
     # 换班（票 09）：找谁换、哪天换、那天有没有班换，各说各的。跟请假一样，字段整个没给
     # （`{}`）也落到服务层那道闸上，不变成 pydantic 的英文 422。
     "swap_with_self": "换班得找别人：不能跟自己换",
@@ -226,6 +242,19 @@ class RejectRequest(BaseModel):
     写了就给员工看到 —— 驳回是唯一不可回退的动作，一句原因能省一次重提。
     """
 
+    reason: Optional[str] = None
+
+
+class RevokeLeaveDayRequest(BaseModel):
+    """销掉已批请假里的**某一天**（2026-11-29）。
+
+    `business_date` 必填：销假是按天的（整条撤回不是这个动作）。`shift_id` 选填 ——
+    给了就直接把那天改回这个班，省得销完再去月历点一次；不给就按轮转规则回填，
+    跟「撤销覆盖，回到规则」一个口径。`reason` 选填，写进申请的 `decision_note`。
+    """
+
+    business_date: str
+    shift_id: Optional[int] = None
     reason: Optional[str] = None
 
 
@@ -1379,4 +1408,46 @@ async def reject_request(
     # 只会来问人，下一笔还会照原样提上来。
     if result.get("kind") == KIND_LEAVE:
         await notify_leave_decision(db, result, approved=False, note=reason or "")
+    return result
+
+
+@router.post("/requests/{request_id}/revoke")
+async def revoke_leave_day(
+    request_id: int,
+    payload: RevokeLeaveDayRequest,
+    db=Depends(get_db),
+    actor: WorkbenchActor = Depends(_schedule_edit),
+) -> dict:
+    """销掉已批请假里的某一天：请假批了，人又说好那天来上班（2026-11-29）。
+
+    走的不是排班写口：批假那天在 `paint_gate` 里是硬闸（`leave_approved`），五个写口
+    一律拒 —— 审批记录与排班事实不能各说各话。这扇门是审批侧的反向动作：先撤掉那天的
+    假，再按店长选的方式落笔（给了 `shift_id` 就直接改成那个班，不给就回轮转规则）。
+
+    **只动这一天**：区间里其余天照旧请假；只有「今天与以后的天都销掉了」时那条申请
+    才走到 `cancelled`（响应里的 `status` 说清是哪种，界面对外说法别装成整条撤回）。
+    `reason` 超长按 400 拦（跟驳回理由同一句口径），不悄悄截断。
+    """
+    reason = (payload.reason or "").strip() or None
+    if reason is not None and len(reason) > MAX_REQUEST_NOTE:
+        raise HTTPException(
+            status_code=400,
+            detail=_ERROR_DETAILS["revoke_reason_too_long"].format(MAX_REQUEST_NOTE),
+        )
+    store = SchedulingStore(db)
+    try:
+        result = await store.revoke_leave_day(
+            request_id,
+            payload.business_date,
+            decided_by=None if actor.kind == "admin" else actor.employee_id,
+            reason=reason,
+            shift_id=payload.shift_id,
+        )
+    except SchedulingError as exc:
+        raise _SCHEDULING_ERRORS.http(exc) from exc
+    # 申请人要知道那天变了（他可能已经照「请假」安排了别的事）。
+    await _scheduling_nudge("leave_revoked", result.get("employee_id"))
+    # 群里也知会一声：撤销是「假没了、那天要上班」，跟被驳不是一件事，得单独一句。
+    if result.get("kind") == KIND_LEAVE:
+        await notify_leave_revoked(db, result, note=reason or "")
     return result

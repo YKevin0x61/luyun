@@ -1198,8 +1198,9 @@ class SchedulingStoreTest(unittest.IsolatedAsyncioTestCase):
     async def test_week_grid_puts_managers_on_top_of_their_shift(self):
         """行序（票 14）：同一个片里管理层排在最上面，其余按注册先后。
 
-        `admin_caps` 非空就是管理层 —— 与花名册那个「管理员」派生标签同一判据
-        （这次连一个班次 id 都没多给，判据只在那一组开关上）。
+        管理层 = `admin_caps` 里有**任一项不是 `purchase`**（`is_manager`）—— 与花名册
+        那个「管理员」派生标签同一判据（这次连一个班次 id 都没多给，判据只在那一组
+        开关上）。
         """
         worker = await self._employee("13800138001", "李四")
         manager = await self._employee("13800138002", "王五")
@@ -1214,6 +1215,52 @@ class SchedulingStoreTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["name"] for row in grid["employees"]], ["王五", "李四"])
         self.assertEqual(
             [row["has_rule"] for row in grid["employees"]], [True, True]
+        )
+
+    async def test_week_grid_does_not_treat_purchase_only_as_manager(self):
+        """行序（2026-11-29）：只有 `purchase` 的人不算管理层，排不进置顶那一拨。
+
+        厨房采购是员工岗位能力（ADR 0158），真机上几乎人人勾着它 —— 判据若写成
+        `bool(admin_caps)`，"管理层"整列都成立、整周回到注册先后，用户看到的就是
+        彭灼洪、张织纷、马有华、梁如汉这种穿插顺序。
+        """
+        shopper = await self._employee("13800138001", "李四")
+        manager = await self._employee("13800138002", "王五")
+        day = await self._shift_id("白班")
+        await self.store.set_rule(shopper["id"], [day])
+        await self.store.set_rule(manager["id"], [day])
+        await self.accounts.set_admin_caps(shopper["id"], ["purchase"])
+        await self.accounts.set_admin_caps(manager["id"], ["fix"])
+
+        grid = await self.store.week_grid(TODAY)
+
+        # 先注册的那位只有采购权，不该因为"开关非空"就排到真正的管理层前面。
+        self.assertEqual([row["name"] for row in grid["employees"]], ["王五", "李四"])
+
+    async def test_week_grid_puts_ruleless_managers_on_top_of_the_tail_block(self):
+        """没配轮转的那一块沉底，但块内管理层仍排最上面（2026-11-29 修订）。
+
+        店里不配轮转、整周的班靠周表的笔一格一格刷 —— 这时**全员**都没规则，早先
+        沉底那一块按注册先后排死，花名册勾了管理能力也不上来，于是「同班次的、管理员
+        排在上面」在真机上周永远是注册顺序（用户 2026-11-29 报的现象）。沉底块仍然是
+        整块沉底：有规则的人排在它前面这一条不变。
+        """
+        worker = await self._employee("13800138001", "李四")
+        manager = await self._employee("13800138002", "王五")
+        scheduled = await self._employee("13800138003", "赵六")
+        day = await self._shift_id("白班")
+        await self.store.set_rule(scheduled["id"], [day])
+        await self.accounts.set_admin_caps(manager["id"], ["roster"])
+
+        grid = await self.store.week_grid(TODAY)
+
+        # 有规则的人（赵六）整体在前；剩下两个没规则的里面，后注册的管理层（王五）
+        # 排在先注册的员工（李四）前面，而不是按 id 排。
+        self.assertEqual(
+            [row["name"] for row in grid["employees"]], ["赵六", "王五", "李四"]
+        )
+        self.assertEqual(
+            [row["has_rule"] for row in grid["employees"]], [True, False, False]
         )
 
     async def test_a_resigned_employee_leaves_every_read_side_at_once(self):
@@ -1788,6 +1835,8 @@ class SchedulingStoreTest(unittest.IsolatedAsyncioTestCase):
                     "half_rest": False,
                     # 票 08：那天在上班，`leave` 是「批了请假的没班」那个标记。
                     "leave": False,
+                    # 销假（2026-11-29）：没请假就没有可销的申请。
+                    "leave_request": None,
                 }
             ],
         )
@@ -4203,6 +4252,9 @@ class SchedulingLayeringTest(unittest.TestCase):
             "/api/scheduling/inbox",
             "/api/scheduling/inbox/{request_id}/approve",
             "/api/scheduling/inbox/{request_id}/reject",
+            # 2026-11-29：按天销掉已批的假（「批了假，后来又说好那天来上班」）。
+            # 请假的批 / 驳在店长这扇门，销假也归这里 —— 员工没有单方面撤假的入口。
+            "/api/scheduling/requests/{request_id}/revoke",
             # 0061：目标人数（平时 / 周末两套默认 + 按天覆盖）。GET 与 PUT 同路径，
             # 这里是路径集合，所以每个路径只列一次。配目标是店长的事，员工只被提示。
             "/api/scheduling/demand/defaults",

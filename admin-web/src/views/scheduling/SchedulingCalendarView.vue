@@ -6,12 +6,13 @@
 // 视觉沿用 `public/hygiene-admin.css` 的深青墨令牌 —— 那是**共享的样式表**，不是卫生
 // 模块：排班不 import 卫生的 Python 模块、不挂它的菜单，只是同一套验收台配色。
 // 票 02 做「配固定班次」、票 03 加工作区、票 04 加轮转周期编辑、票 07 加单日覆盖
-// （点当天卡里的一个人就地改那一天）、票 08 加底下那根「请假待办」的条
-// （批假在 `/workbench/hr/inbox` 那一页：这一页只管排班怎么铺）；班次表的增删改在票 11。
+// （点当天卡里的一个人就地改那一天）。批假在 `/workbench/hr/scheduling/inbox` 那一页，
+// 入口由页壳的 tab 提供；班次表的增删改在票 11。
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ConfirmDialog from '../../components/admin/ConfirmDialog.vue'
 import LuyunDatePicker from '../../components/ui/LuyunDatePicker.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
 import { api } from '../../api/client'
 // 共享样式表由壳加载（`SchedulingLayout.vue`）：三个子页各加载一份会挂出重复的
 // <link>，壳一层管住就跟卫生管理端一个做法。
@@ -151,9 +152,44 @@ const busyEmployeeId = ref(null)
 // 而保存/撤销必须写回他点开的那一天 —— 读实时的 `selectedDate` 会把改动写到隔壁那天去。
 // `undoable` 是当天整天的：过去的日子记录撤了也不重写历史（服务层只删记录），
 // 那种情况不给「撤销」按钮，改成一句实话。
-const editing = ref(null) // { id, name, day, overridden, undoable } | null
+const editing = ref(null) // { id, name, day, overridden, undoable, leave, leaveRequest } | null
 const editShift = ref('') // 班次 id 的字符串，或 'rest'（那天休）
 const editZone = ref('') // 工作区 id 的字符串；'' = 跟这个班次的固定区
+// 销假（2026-11-29）：请假那天的班次。'' = 按轮转规则排回去（不另改班次）。
+const revokeShift = ref('')
+
+// 日编辑三个下拉 + 名单固定区下拉的选项（原 <option> 模板提出来）。
+// 停用班次仍在列表里（他那天可能就是停用班次），标「（已停用）」并禁选。
+const shiftPickOptions = computed(() => shifts.value.map((shift) => ({
+  value: String(shift.id),
+  label: shift.is_active ? shift.name : `${shift.name}（已停用）`,
+  disabled: !shift.is_active,
+})))
+const revokeShiftOptions = computed(() => [
+  { value: '', label: '按轮转规则' },
+  ...shiftPickOptions.value,
+])
+const editShiftOptions = computed(() => [
+  { value: 'rest', label: '休' },
+  ...shiftPickOptions.value,
+])
+const editZoneOptions = computed(() => [
+  { value: '', label: '跟固定区' },
+  ...zones.value.map((zone) => ({ value: String(zone.id), label: zone.name })),
+])
+const zoneDefaultOptions = computed(() => [
+  { value: '', label: '未配区' },
+  ...zones.value.map((zone) => ({ value: zone.id, label: zone.name })),
+])
+// 销假卡上那句「原请假 X 至 Y」：单天就不重复写同一天。
+const leaveSpan = computed(() => {
+  const request = editing.value && editing.value.leaveRequest
+  if (!request) return ''
+  const first = request.start_date || ''
+  const last = request.end_date || first
+  if (!first) return ''
+  return first === last ? first : `${first} 至 ${last}`
+})
 
 const today = computed(() => (calendar.value && calendar.value.today) || '')
 const shiftById = computed(() => {
@@ -730,7 +766,7 @@ const weekFilteredOut = computed(() => weekEmployees.value.length - weekRows.val
 // 存假那条算式（`_leave_terms` + `_with_manual_balance`）拆成两份就一定会漂，
 // 员工手机上的「存假卡」与店长这张周表必须是同一个数。
 //
-// 为什么读得到：考勤表与排班三页**同一道门**（`_require_scheduler`），所以能打开
+// 为什么读得到：考勤表与排班四页**同一道门**（`_require_scheduler`），所以能打开
 // 这一页的人就一定能读那张表，不需要新接口、也不需要放开权限。
 // 为什么是当月：那条接口刻意没有月份参数（考勤表页只算当月），周表跟着这个口径；
 // 跨月的周（10/26–11/1）两边的格子都在，但数字仍是服务器「今天」那个月 ——
@@ -1663,10 +1699,49 @@ function zoneSummary(employee) {
   return parts.length ? parts.join(' · ') : '固定区未配'
 }
 
-/** 这颗「固定X班」按钮是不是他现在的规则（规则只有一格且就是它）：选中态给按钮，省得猜。 */
-function isFixedShift(employee, shiftId) {
+/** 名单规则下拉的选项：还在用的班次 + 清空；编周期是旁边的独立动作。 */
+function ruleOptions(employee) {
+  const options = activeShifts.value.map((shift) => ({
+    value: String(shift.id),
+    label: `固定${shift.name}`,
+  }))
+  if (employee.rule) options.push({ value: 'clear', label: '清空规则' })
+  return options
+}
+
+/** 下拉当前值：只有「固定某个班」才是一个可选中的值，周期走旁边的编周期。 */
+function ruleSelectValue(employee) {
   const cycle = (employee && employee.rule && employee.rule.cycle) || []
-  return cycle.length === 1 && Number(cycle[0]) === Number(shiftId)
+  if (cycle.length !== 1 || cycle[0] === null || cycle[0] === undefined) return ''
+  return String(cycle[0])
+}
+
+/** 下拉的占位：没配 / 规则坏了 / 固定班停了 / 轮转周期，四种状态分别说清。 */
+function rulePlaceholder(employee) {
+  const rule = employee && employee.rule
+  if (!rule) return '未配规则'
+  if (rule.invalid) return '规则坏了，重选'
+  const cycle = Array.isArray(rule.cycle) ? rule.cycle : []
+  if (!cycle.length) return '未配规则'
+  if (cycle.length > 1) return '轮转周期'
+  if (cycle[0] === null || cycle[0] === undefined) return '固定休'
+  const shift = shiftById.value[cycle[0]]
+  if (!shift) return '固定班次已删'
+  const usable = activeShifts.value.some((item) => Number(item.id) === Number(cycle[0]))
+  return usable ? `固定${shift.name}` : `固定${shift.name}（已停用）`
+}
+
+/** 选固定班次直接写规则；选「清空规则」走原来的 DELETE。 */
+async function pickRule(employee, value) {
+  if (value === 'clear') {
+    if (cycleOpenId.value === employee.id) closeCycle()
+    await clearRule(employee)
+    return
+  }
+  const shiftId = Number(value)
+  if (!Number.isInteger(shiftId)) return
+  if (cycleOpenId.value === employee.id) closeCycle()
+  await setFixedShift(employee, shiftId)
 }
 
 // 每人每班次一个固定区（票 03）：白班在案板的人就一直排案板。没配 = 空串，
@@ -1711,8 +1786,13 @@ async function openDayEdit(person, shiftId) {
     overridden: !!person.overridden,
     // 过去的日子：记录还在，但撤销不重写历史 —— 那种情况不摆「撤销」按钮。
     undoable: !!dayDetail.value && dayDetail.value.undoable !== false,
+    // 这天是不是**已批的假**：是的话弹的不是「改班次」而是「销掉这天的假」
+    // （已批的假在排班写口里是硬闸，改班一律被拒；只能从审批那一侧销）。
+    leave: !!person.leave,
+    leaveRequest: person.leave_request || null,
   }
   editShift.value = String(shiftId)
+  revokeShift.value = ''
   // 预填按 **id**（不是按名字）：`hygiene_zones` 的名字没有唯一约束，同名两个区时
   // 按名字反查会指到别人身上。休的人没有区，`zone_id` 是 null → 停在「跟固定区」。
   editZone.value = person.zone_id === null || person.zone_id === undefined ? '' : String(person.zone_id)
@@ -1772,6 +1852,29 @@ async function undoOverride() {
   await board.refreshAfterWrite(day)
 }
 
+// 销假（2026-11-29）：批过的假又跟人说好那天来上班。**只销这一天**：区间里其余天
+// 照旧请假（服务层就是这么落笔的）。销完那天的班次由 `revokeShift` 定：空 = 按轮转
+// 规则排回去，选了班次 = 直接改成那个班。
+async function revokeLeave() {
+  const person = editing.value
+  const day = person && person.day
+  if (!person || !day) return
+  const request = person.leaveRequest
+  if (!request || !request.id) {
+    // 没有申请记录就无从销 —— 这种情况多半是刚被别的标签页撤过，刷新再看。
+    editError.value = '这条假找不到申请记录：刷新页面再看看'
+    return
+  }
+  const ok = await board.revokeLeaveDay({
+    requestId: request.id,
+    day,
+    shiftId: revokeShift.value,
+  })
+  if (!ok) return
+  closeDayEdit()
+  await board.refreshAfterWrite(day)
+}
+
 onMounted(async () => {
   // 读回 URL（`?view=week&month=2026-10&start=2026-10-12`），缺省是「今天所在的月 + 月历」。
   const query = route.query
@@ -1820,19 +1923,6 @@ useNudgePull({
           <p class="gKicker">人事 · 排班</p>
           <div class="gTitleRow">
             <h1 class="gTitle">排班</h1>
-            <div class="gHeadActions">
-              <!-- 待批入口放到页头（2026-11-02 店长要求「审批更便捷」）：原来只有页面
-                   最底下那根「待批请假影响的日子」，手机上要滑一整屏才看得到；页头这一枚
-                   在首屏，点一下直接到待办。数字与月历角标、底栏角标是同一份 inbox 数据。 -->
-              <button
-                v-if="inboxRequests.length"
-                class="gBtn gLink gTodoHead"
-                type="button"
-                @click="router.push('/workbench/hr/inbox')"
-              ><b>待批 {{ inboxRequests.length }} 条</b> ›</button>
-              <button class="gBtn gLink" type="button" @click="openDemand()"><b>目标人数</b> ›</button>
-              <button class="gBtn gLink" type="button" @click="router.push('/workbench/hr/shifts')"><b>班次表</b> ›</button>
-            </div>
           </div>
           <div class="gMetaRow">
             <p class="gPeriod">
@@ -1977,17 +2067,6 @@ useNudgePull({
 
             <div v-if="mobileDayOpen" class="gDrawerScrim" @click="mobileDayOpen = false"></div>
             <aside class="gSide">
-              <!-- 顶部 40px 待批条（零值不渲染）。 -->
-              <button class="gPend gTodo" type="button" v-if="Object.keys(pendingMarks).length" @click="router.push('/workbench/hr/inbox')">
-                <span class="n">假</span>
-                <b>请假待办</b>
-                <!-- 这里原来数的是 `pendingMarks` 的键（**天数**），文案却写「条」：
-                     一条跨三天的假会被说成 3 条，和页头 / 底栏角标的条数对不上
-                     （2026-11-02 页头加了入口之后两处并排看，差 1 很扎眼）。条数是
-                     `inboxRequests` 的长度，天数才用 `pendingMarks`。 -->
-                <span>{{ inboxRequests.length }} 条申请等着批</span>
-                <span class="go">›</span>
-              </button>
 
           <div class="gB-card">
             <div class="gB-card-hd">
@@ -2082,57 +2161,79 @@ useNudgePull({
               <div class="gD-hd">
                 <b>{{ editing.name }}</b>
                 <span>{{ formatDayLabel(editing.day) }}</span>
-                <em v-if="editing.overridden">这天被改过</em>
+                <em v-if="editing.leave">请假中</em>
+                <em v-else-if="editing.overridden">这天被改过</em>
               </div>
-              <label class="gD-pick">
-                <span>班次</span>
-                <select v-model="editShift" class="gZ-sel">
-                  <option value="rest">休</option>
-                  <!-- 列的是**显示用**那份：他那天可能就是停用的那个班，下拉里得有它，
-                       否则选择框看着是空的。停用的标出来并禁掉 —— 选了服务端会拒
-                       （`set_override` 只收还在用的班次），不给一个点了必然报错的选项。 -->
-                  <option
-                    v-for="shift in shifts"
-                    :key="shift.id"
-                    :value="String(shift.id)"
-                    :disabled="!shift.is_active"
+              <!-- 已批的假：这天**不能**按普通覆盖改 —— 排班六个写口在 paint_gate 里一律
+                   被 leave_approved 拦下（审批记录与排班事实不能各说各话）。所以要改只能
+                   从审批这一侧先销掉那天的假：这张卡换成「销假」，销完才排班。 -->
+              <template v-if="editing.leave">
+                <p class="gD-hint">
+                  这一天有已批准的假<template v-if="leaveSpan">（原请假 {{ leaveSpan }}）</template>。
+                  已经跟人说好那天来上班的话，销掉这一天的假再排：<b>当天其余日子仍是请假</b>，
+                  不会被一起撤掉。
+                </p>
+                <label class="gD-pick">
+                  <span>那天排</span>
+                  <LuyunSelect
+                    v-model="revokeShift"
+                    :options="revokeShiftOptions"
+                    aria-label="那天排"
+                  />
+                </label>
+                <div class="gD-act">
+                  <button class="gBtn on" type="button" :disabled="overrideBusy" @click="revokeLeave()">
+                    销掉这天的假
+                  </button>
+                  <button class="gBtn ghost" type="button" @click="closeDayEdit()">取消</button>
+                </div>
+                <p v-if="editing.leaveRequest && editing.leaveRequest.note" class="gD-hint">
+                  请假事由：{{ editing.leaveRequest.note }}
+                </p>
+                <p class="gD-hint">
+                  「按轮转规则」= 这天本来该上班的话规则排什么就是什么；要他来上某个班就直接选它。
+                  没选就只把假销掉。
+                </p>
+                <p v-if="editError" class="gErr">{{ editError }}</p>
+              </template>
+              <template v-else>
+                <label class="gD-pick">
+                  <span>班次</span>
+                  <LuyunSelect v-model="editShift" :options="editShiftOptions" aria-label="班次" />
+                </label>
+                <label class="gD-pick">
+                  <span>工作区</span>
+                  <LuyunSelect
+                    v-model="editZone"
+                    :options="editZoneOptions"
+                    :disabled="editShift === 'rest'"
+                    aria-label="工作区"
+                  />
+                </label>
+                <div class="gD-act">
+                  <button class="gBtn on" type="button" :disabled="overrideBusy" @click="saveOverride()">
+                    只改这一天
+                  </button>
+                  <button
+                    v-if="editing.overridden && editing.undoable"
+                    class="gBtn ghost"
+                    type="button"
+                    :disabled="overrideBusy"
+                    @click="undoOverride()"
                   >
-                    {{ shift.name }}<template v-if="!shift.is_active">（已停用）</template>
-                  </option>
-                </select>
-              </label>
-              <label class="gD-pick">
-                <span>工作区</span>
-                <select v-model="editZone" class="gZ-sel" :disabled="editShift === 'rest'">
-                  <option value="">跟固定区</option>
-                  <option v-for="zone in zones" :key="zone.id" :value="String(zone.id)">
-                    {{ zone.name }}
-                  </option>
-                </select>
-              </label>
-              <div class="gD-act">
-                <button class="gBtn on" type="button" :disabled="overrideBusy" @click="saveOverride()">
-                  只改这一天
-                </button>
-                <button
-                  v-if="editing.overridden && editing.undoable"
-                  class="gBtn ghost"
-                  type="button"
-                  :disabled="overrideBusy"
-                  @click="undoOverride()"
-                >
-                  撤销覆盖，回到规则
-                </button>
-                <button class="gBtn ghost" type="button" @click="closeDayEdit()">取消</button>
-              </div>
-              <!-- 过去的日子：记录还在，但历史不重写 —— 不给一个点了也不变的按钮。 -->
-              <p v-if="editing.overridden && !editing.undoable" class="gD-hint">
-                这天的改动超出可补记窗口了（30 天）：再往前的日子撤不回规则，怎么排就怎么留着。
-              </p>
-              <p class="gD-hint">
-                改的是这一天，不是规则：规则以后怎么变都不动它。撤掉覆盖，这天就回到规则铺出来的样子。
-              </p>
-              <p v-if="editError" class="gErr">{{ editError }}</p>
+                    撤销覆盖，回到规则
+                  </button>
+                  <button class="gBtn ghost" type="button" @click="closeDayEdit()">取消</button>
+                </div>
+                <!-- 过去的日子：记录还在，但历史不重写 —— 不给一个点了也不变的按钮。 -->
+                <p v-if="editing.overridden && !editing.undoable" class="gD-hint">
+                  这天的改动超出可补记窗口了（30 天）：再往前的日子撤不回规则，怎么排就怎么留着。
+                </p>
+                <p class="gD-hint">
+                  改的是这一天，不是规则：规则以后怎么变都不动它。撤掉覆盖，这天就回到规则铺出来的样子。
+                </p>
+                <p v-if="editError" class="gErr">{{ editError }}</p>
+              </template>
             </div>
           </div>
 
@@ -2567,7 +2668,7 @@ useNudgePull({
               <i class="gLed sig"></i>
               <h2>名单 · 规则</h2>
               <span class="gPanel-hint">一人一条 · {{ roster.length }} 人</span>
-              <span class="gPanel-more">固定班 / 编周期</span>
+              <button class="gBtn gLink gPanel-demand" type="button" @click="openDemand()"><b>目标人数</b> ›</button>
             </div>
             <!-- 今天要顶的档（票 04）：长按是触摸菜单，键盘 / 读屏 / 桌面用户进不去，这一节就是
                  那条不靠长按的路。行是原生 `<button>` —— Tab / Enter / 空格都白拿，不自己写
@@ -2644,35 +2745,23 @@ useNudgePull({
                   <div class="gR-field">
                     <span class="gR-label">规则</span>
                     <div class="gR-act">
-                      <!-- 主操作一行（固定哪个班），次要操作另起一行（清空 / 编周期）：
-                           五颗按钮混在一行会 4+1 折行，看着像谁掉队了。 -->
-                      <div class="gR-shifts">
-                        <button
-                          v-for="shift in activeShifts"
-                          :key="shift.id"
-                          type="button"
-                          class="gBtn"
-                          :class="{ on: isFixedShift(employee, shift.id) }"
-                          :disabled="busyEmployeeId === employee.id"
-                          @click="setFixedShift(employee, shift.id)"
-                        >固定{{ shift.name }}</button>
-                      </div>
-                      <div class="gR-more">
-                        <button
-                          v-if="employee.rule"
-                          type="button"
-                          class="gBtn ghost"
-                          :disabled="busyEmployeeId === employee.id"
-                          @click="clearRule(employee)"
-                        >清空</button>
-                        <button
-                          type="button"
-                          class="gBtn ghost"
-                          :class="{ on: cycleOpenId === employee.id }"
-                          :disabled="busyEmployeeId === employee.id"
-                          @click="cycleOpenId === employee.id ? closeCycle() : openCycle(employee)"
-                        >{{ cycleOpenId === employee.id ? '收起' : '编周期' }}</button>
-                      </div>
+                      <!-- 规则用下拉（2026-11-30 用户裁定）：固定班次和「清空」都收进
+                           一份选项里，编周期仍是旁边的动作 —— 五颗按钮并排太碎。 -->
+                      <LuyunSelect
+                        :model-value="ruleSelectValue(employee)"
+                        :options="ruleOptions(employee)"
+                        :placeholder="rulePlaceholder(employee)"
+                        :disabled="busyEmployeeId === employee.id"
+                        aria-label="规则"
+                        @update:model-value="pickRule(employee, $event)"
+                      />
+                      <button
+                        type="button"
+                        class="gBtn ghost"
+                        :class="{ on: cycleOpenId === employee.id }"
+                        :disabled="busyEmployeeId === employee.id"
+                        @click="cycleOpenId === employee.id ? closeCycle() : openCycle(employee)"
+                      >{{ cycleOpenId === employee.id ? '收起' : '编周期' }}</button>
                     </div>
                   </div>
                   <div v-if="cycleOpenId === employee.id" class="gC">
@@ -2714,15 +2803,13 @@ useNudgePull({
                     <div class="gZ">
                       <label v-for="item in zoneShiftsOf(employee)" :key="item.id" class="gZ-pick">
                         <span>{{ item.name }}</span>
-                        <select
-                          class="gZ-sel"
-                          :value="zoneOf(employee, item.id)"
+                        <LuyunSelect
+                          :model-value="zoneOf(employee, item.id)"
+                          :options="zoneDefaultOptions"
                           :disabled="busyEmployeeId === employee.id"
-                          @change="setZoneDefault(employee, item.id, $event.target.value)"
-                        >
-                          <option value="">未配区</option>
-                          <option v-for="zone in zones" :key="zone.id" :value="zone.id">{{ zone.name }}</option>
-                        </select>
+                          aria-label="固定区"
+                          @update:model-value="setZoneDefault(employee, item.id, $event)"
+                        />
                       </label>
                       <span v-if="!zones.length" class="gZ-none">还没有工作区，先去卫生的工作区页面建一个</span>
                     </div>
@@ -2836,7 +2923,7 @@ useNudgePull({
   width: 100%; max-width: 1052px; margin: 0 auto;
   padding: 18px clamp(16px, 4vw, 32px) 22px;
 }
-/* ── 页头（3 行：kicker / H1 + 主操作同基线 / 范围 + 视角）─────────────── */
+/* ── 页头（3 行：kicker / H1 / 范围 + 视角）──────────────────────────── */
 .gHead {
   display: grid; grid-template-columns: minmax(0, 1fr) auto;
   grid-template-areas: "kick kick" "title action" "meta meta";
@@ -2851,10 +2938,6 @@ useNudgePull({
   margin: 0; font-family: var(--font-sans); font-size: 26px; line-height: 1;
   font-weight: 600; letter-spacing: .01em; color: var(--ink);
 }
-.gHeadActions { margin-left: auto; display: flex; align-items: center; gap: var(--sp-2); }
-/* 页头的「待批 N 条」：琥珀是这套东西里「等着人处理」的色，与月历上的待批角标同一支笔。 */
-.gHeadActions .gTodoHead { border-color: var(--warn); color: var(--warn); }
-.gHeadActions .gTodoHead b { font-weight: 700; }
 .gLink { flex: none; min-height: var(--tap); background: transparent; border-color: transparent; color: var(--ink-dim); }
 .gLink b { font-weight: 600; color: var(--ink); }
 .gMetaRow {
@@ -2890,7 +2973,6 @@ useNudgePull({
   font-weight: 600; letter-spacing: .06em; color: var(--ink);
 }
 .gPanel-hint { margin-left: auto; font-family: var(--font-mono); font-size: 9.5px; line-height: 1; color: var(--ink-faint); }
-.gPanel-more { font-size: 10.5px; color: var(--ink-dim); }
 /* 推送到企微（2026-11-22）：主操作在卡片头最右，状态那行在它下面 —— 「最近一次」
    比按钮长，两行比挤一行好读（小屏再换成一整行，见 @media 720px）。 */
 .gPush { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
@@ -3094,11 +3176,6 @@ useNudgePull({
 .gPend b { grid-area: b; font-size: 11.5px; font-weight: 600; color: var(--ink); }
 .gPend span { grid-area: span; font-size: 9.5px; line-height: 1.5; color: var(--ink-dim); }
 .gPend .go { grid-area: go; color: var(--ink-faint); font-size: 14px; }
-/* 请假待办（票 08）：同一根条换个色 —— 青=请假，琥珀=要配规则。
-   两根条的活不一样：这根是去另一页批假，那根是在本页开名单。 */
-.gTodo { border-color: var(--hy-aqua); background: transparent; }
-.gTodo .n { color: var(--action-ink); background: var(--hy-aqua); }
-.gTodo .go { color: var(--hy-aqua); }
 /* ── 小控件 ───────────────────────────────────────────────────────────── */
 .gBtn {
   font: inherit; font-family: var(--font-sans); font-size: 10.5px; color: var(--ink-dim);
@@ -3163,8 +3240,10 @@ useNudgePull({
 .gR-label {
   font-size: 9.5px; letter-spacing: .08em; color: var(--ink-faint); text-transform: uppercase;
 }
-.gR-act { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
-.gR-shifts, .gR-more { display: flex; gap: 6px; flex-wrap: wrap; }
+.gR-act { display: flex; flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+/* flex 换行先按基准宽算：基准给 12em 时 320 宽会把「编周期」挤到下一行，
+   下拉跟着落到它上面。9em 保证两颗控件在 320 也同一行，宽屏再 grow 填满。 */
+.gR-act > .luyun-select { flex: 1 1 9em; min-width: 0; }
 /* 每个班的固定工作区（票 03）。一行两个班次的下拉，窄屏自动换行。 */
 .gZ { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .gZ-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; color: var(--ink-faint); }
@@ -3176,6 +3255,9 @@ useNudgePull({
   max-width: 9em;
 }
 .gZ-sel:disabled { opacity: .45; cursor: default; }
+/* 自绘下拉在日编辑浮层 / 固定区里只占内容宽（LuyunSelect 根节点默认 100%）。 */
+.gD-pick > .luyun-select,
+.gZ-pick > .luyun-select { width: auto; flex: none; max-width: 9em; }
 .gZ-none { font-size: 10px; color: var(--ink-faint); }
 /* 轮转周期编辑器（票 04）。原型 B 的名单行里没有这一块 —— 展开后长在那一行下面。 */
 .gC {
@@ -3608,7 +3690,7 @@ useNudgePull({
 
 @media (max-width: 720px) {
   /* 笔栏在手机上铺满一行：留 12px 边，别贴着屏幕缘。球要**抬到底栏之上**（底栏 57px，
-     见 `utils/workbenchInsets.js` 的 TAB_BAR_HEIGHT_PX），否则会压住「今天 / 人事 / 现场」；
+     见 `utils/workbenchInsets.js` 的 TAB_BAR_HEIGHT_PX），否则会压住「今天 / 人事 / 卫生」；
      面板与回执再往上让出球的高度。 */
   .gPick { left: 12px; right: 12px; bottom: calc(57px + 84px + var(--safe-b)); width: auto; }
   .gPick-fab { right: 14px; bottom: calc(57px + 14px + var(--safe-b)); }
@@ -3621,7 +3703,6 @@ useNudgePull({
      同一行的两端），视角切换与翻周同一行、一左一右 —— 648 这种小窗宽度下右侧原来空出
      四百多像素，白瞎。用 flex 而不是 grid：`gPeriod` 要独占一行，grid 的隐式列会把它的
      宽度压到 421（第二行那两个按钮组各占一列）。 */
-  .gHeadActions { margin-left: auto; }
   .gTitle { font-size: 22px; }
   .gMetaRow { display: flex; flex-wrap: wrap; gap: 7px; }
   .gPeriod { width: 100%; }

@@ -19,6 +19,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ConfirmDialog from '../admin/ConfirmDialog.vue'
 import LuyunDatePicker from '../ui/LuyunDatePicker.vue'
+import LuyunSelect from '../ui/LuyunSelect.vue'
 import { useNudgePull } from '../../composables/useNudgePull'
 import { staffRequest } from '../../utils/hygieneStaff'
 import { loginRedirectTarget } from '../../utils/loginNext'
@@ -250,6 +251,13 @@ const allPeople = computed(() => colleagues.value.map((person) => ({
   shift_name: '',
   job_title: person.job_title,
 })))
+const daySwapPeerOptions = computed(() => [
+  { value: '', label: '选一位同事' },
+  ...allPeople.value.map((person) => ({
+    value: person.id,
+    label: person.job_title ? `${person.name} · ${person.job_title}` : person.name,
+  })),
+])
 const previewLine = computed(() => (
   picked.value ? swapPreview({ shift_name: myShiftName.value }, picked.value) : ''
 ))
@@ -694,17 +702,13 @@ useNudgePull({
         </button>
         <div v-else class="form-row">
           <label for="day-swap-peer">全部同事</label>
-          <select
+          <LuyunSelect
             id="day-swap-peer"
-            class="input"
+            :model-value="picked ? String(picked.id) : ''"
+            :options="daySwapPeerOptions"
             :disabled="colleaguesState === 'loading'"
-            @change="pick(allPeople.find((p) => String(p.id) === $event.target.value) || null)"
-          >
-            <option value="">选一位同事</option>
-            <option v-for="person in allPeople" :key="person.id" :value="person.id">
-              {{ person.name }}<template v-if="person.job_title"> · {{ person.job_title }}</template>
-            </option>
-          </select>
+            @update:model-value="pick(allPeople.find((p) => String(p.id) === $event) || null)"
+          />
         </div>
 
         <p v-if="picked" class="ds-preview">{{ previewLine }}</p>

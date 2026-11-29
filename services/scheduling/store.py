@@ -45,6 +45,7 @@ import asyncpg
 from db_core.utils import CHINA_TZ
 from services.business_day import current_workbench_date, shift_business_date
 from services.identity import EmployeeAccounts, ZoneDirectory, serialized_write
+from services.identity.capabilities import is_manager
 from services.scheduling import paint_gate
 from services.scheduling.day_grid import (
     KIND_LEAVE,
@@ -2847,12 +2848,39 @@ class SchedulingStore:
                 (cell.employee_id, cell.zone_id, cell.overridden, cell.half_rest, cell.leave)
             )
 
+        # 请假申请本身（2026-11-29 按天销假）：月历点开请假的人要看见「这条几号到几号、
+        # 什么事由」，销假接口也要它的 id。申请表读不到（0009 未应用）时只是不显示入口，
+        # 不让整页 503 —— 请假标记来自覆盖表，跟申请表不是同一条读取路径。
+        leave_requests: dict[int, dict] = {}
+        leave_people = {item[0] for item in by_shift.get(REST, []) if item[4]}
+        if leave_people:
+            try:
+                cur = await self._conn.execute(
+                    """SELECT id, employee_id, start_date, end_date, note, decided_at
+                       FROM scheduling_requests
+                       WHERE kind = ? AND status = ? AND start_date <= ? AND end_date >= ?""",
+                    (KIND_LEAVE, STATUS_APPROVED, day, day),
+                )
+                for item in await cur.fetchall():
+                    record = dict(item)
+                    leave_requests[int(record["employee_id"])] = {
+                        "id": int(record["id"]),
+                        "start_date": str(record["start_date"]),
+                        "end_date": str(record["end_date"]),
+                        "note": record.get("note"),
+                        "decided_at": record.get("decided_at"),
+                    }
+            except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError) as exc:
+                await self._rollback_quietly()
+                logger.warning("请假申请读不了，月历不显示销假入口: %s", exc)
+
         def person(
             employee_id: int,
             zone: Optional[int],
             overridden: bool,
             half_rest: bool = False,
             leave: bool = False,
+            leave_request: Optional[dict] = None,
         ) -> dict:
             return {
                 "id": employee_id,
@@ -2868,6 +2896,8 @@ class SchedulingStore:
                 "half_rest": half_rest,
                 # 只有不上班的人可能是请假；上班的人这里恒为 False（票 08）。
                 "leave": leave,
+                # 这条假是哪条申请（销假要用它的 id 与区间）；非请假恒为 None。
+                "leave_request": leave_request,
             }
 
         shifts = await self._shifts_for_display({key for key in by_shift if key is not REST})
@@ -2902,7 +2932,9 @@ class SchedulingStore:
             "off_count": len(rest_ids),
             # 「休」这一组里谁是请假：每格自带 `leave`（cells 已经一次批量查完），
             # 不再按人重查一遍覆盖表。
-            "off_people": [person(*item) for item in rest_ids],
+            "off_people": [
+                person(*item, leave_requests.get(item[0])) for item in rest_ids
+            ],
             # 过去的日子也能撤（2026-10-18 用户裁定放开）：前端据此显示「撤销覆盖」按钮。
             # 下界与「清除班次」同一条（可补记窗口），超窗口才收起来。
             "undoable": day >= self._backfill_floor(self.today()),
@@ -2931,8 +2963,10 @@ class SchedulingStore:
         **行序在服务端算完再给出去**（票 14；ADR 0107 决策 10）：有规则的人按**规则起点
         班次**分片（`cycle` 里第一个不是「休」的班次；整轮全是休、或规则读不出来的当
         没规则），片的先后用班次表的 `sort_order`（同序按 id）；片内管理层
-        （`admin_caps` 非空）置顶，其余按注册先后（`hygiene_employees.id` 升序）；
-        没规则的人整块沉底，内部同样按注册先后。前端不重排。
+        （`is_manager`：`admin_caps` 里有一项不是 `purchase`）置顶，其余按注册先后
+        （`hygiene_employees.id` 升序）；没规则的人整块沉底，**那一块内部同样先管理层、
+        再按注册先后**（2026-11-29 修订：原先沉底那块不分管理层，店里不配轮转、整周靠
+        手刷时置顶就永远不生效）。前端不重排。
 
         窗口外照样返回 7 天、不报错：店长会往两头翻，翻到的那一周得是空的而不是 400。
 
@@ -3075,17 +3109,22 @@ class SchedulingStore:
         def row_order(employee: dict) -> tuple:
             """行序的排序键：``(有没有分片, 片序, 管理层, 注册先后)``。
 
-            管理层 = `admin_caps` 非空 —— 与花名册那个「管理员」派生标签同一判据
-            （`_roster_row` 已经用 `parse_caps` 解析过，这里不再解一次 JSON）。
+            管理层 = 有任一项非 `purchase` 的管理能力（`is_manager`）—— 与花名册那个
+            「管理员」派生标签同一判据（`_roster_row` 已经用 `parse_caps` 解析过，这里
+            不再解一次 JSON）。**不能写成 `bool(admin_caps)`**：`purchase` 人人可勾，
+            那一列几乎人人非空，整列都成立就等于没置顶（2026-11-29 真机就是这个样子）。
             """
+            # 管理层的那一位对**片内**与**沉底那一块**是同一个判据：没配轮转的店（整周
+            # 手刷）全员都走下面那条分支，早先这里写死 0 等于把管理层置顶关掉了。
+            manager = 0 if is_manager(employee["admin_caps"]) else 1
             lead = leads.get(employee["id"])
             if lead is None:
-                # 没规则（含整轮全休、规则读不出来）：整块沉底，内部按注册先后。
-                return (1, last_shard, 0, employee["id"])
+                # 没规则（含整轮全休、规则读不出来）：整块沉底，内部先管理层再按注册先后。
+                return (1, last_shard, manager, employee["id"])
             return (
                 0,
                 shard_order.get(lead, last_shard),
-                0 if employee["admin_caps"] else 1,
+                manager,
                 employee["id"],
             )
 
@@ -3509,7 +3548,26 @@ class SchedulingStore:
         employee_id = int(employee_id)
         rows = await self._request_rows(employee_id=employee_id)
         names = await self._name_index()
+        # 这条申请里哪几天被销了假（0064）：状态可能仍是 approved（另外几天还批着），
+        # 但日历上被销的那天已经去上班了 —— 员工端不显示这一行就会当成系统出错。
+        revoked: dict[int, list[str]] = {}
+        try:
+            cur = await self._conn.execute(
+                "SELECT request_id, business_date FROM scheduling_leave_revocations"
+                " WHERE employee_id = ?",
+                (employee_id,),
+            )
+            for item in await cur.fetchall():
+                record = dict(item)
+                revoked.setdefault(int(record["request_id"]), []).append(
+                    str(record["business_date"])
+                )
+        except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError) as exc:
+            # 0064 没应用：销假入口本身会 503，这里只是不显示明细，列表照常。
+            await self._rollback_quietly()
+            logger.warning("销假记录读不了（0064 未应用？），我的申请不显示销假明细: %s", exc)
         for row in rows:
+            row["revoked_days"] = sorted(revoked.get(int(row["id"]), []))
             peer_id = row.get("peer_employee_id")
             row["peer_name"] = None if peer_id is None else names.get(int(peer_id), "")
             # 谁批 / 驳的（0044）：管理后台批的 `decided_by` 是 NULL —— 那一档没有员工
@@ -3547,6 +3605,181 @@ class SchedulingStore:
             (STATUS_PENDING_PEER, STATUS_PENDING_MANAGER),
             decided_by=int(employee_id),
         )
+
+    @_needs_migration
+    @serialized_write
+    async def revoke_leave_day(
+        self,
+        request_id: int,
+        business_date: str,
+        decided_by: Optional[int] = None,
+        reason: Optional[str] = None,
+        shift_id: Optional[int] = None,
+    ) -> dict:
+        """销掉一条已批请假里的**某一天**（2026-11-29）。
+
+        请假批下来之后，员工又跟店长说好「那天可以来上班」—— 这时排班改不动那一天：
+        批假写下的是一条 `kind=leave` 的覆盖记录，五个排班写口在 `paint_gate` 里一律
+        被 `leave_approved` 拦下（审批记录与排班事实不能各说各话）。缺的就是审批侧的
+        反向动作：先把那天的假撤掉，再按平常的方式排班（或这次顺手选一个班次）。
+
+        **粒度按天**：一条三天的假可能只有中间那天说来上班，另外两天仍该批着。所以这里
+        只动 `business_date` 那一天；申请行只有在「区间里今天与以后的天都销掉了」时
+        才从 `approved` 走到 `cancelled`（留 decided_by / reason 作痕）。
+
+        `shift_id` 给了就把那天直接改成那个班次（覆盖记录 `kind=manual`，工作区跟班次的
+        固定区）；不给就走 `_restore_day` —— 有规则就回规则铺出来的样子，规则铺不出来
+        就删掉结果行。`_resolve_override` 不能复用：它第一步就过落笔闸，而这一天正是
+        「有已批的假」，会被 `leave_approved` 挡住；班次与工作区的定值在这里照同一口径
+        重做一遍（只收还在用的班次）。
+
+        撤销记录进 `scheduling_leave_revocations`（0064），`_claimed_leave_days` 会把它
+        扣掉 —— 销过的那天，员工可以重新提请假，不会被自己那条已批的假挡着。
+
+        状态谓词在写锁里（`_claim_request`）：双击 / 两个标签页同时点，只有第一个能
+        把申请收尾；同一天重复销假由唯一键 + `leave_day_revoked` 拦在写之前。
+        """
+        row = await self._request_by_id(int(request_id))
+        if row is None:
+            raise SchedulingError("unknown_request", "unknown_request")
+        if row["kind"] != KIND_LEAVE:
+            raise SchedulingError("not_leave_request", "not_leave_request")
+        if row["status"] != STATUS_APPROVED:
+            # 还没批（销假没有意义）/ 已经驳了 / 整条已经撤了：都到这里为止。
+            raise SchedulingError("request_not_approved", "request_not_approved")
+        employee_id = int(row["employee_id"])
+        day = _require_business_date(business_date)
+        first = str(row["start_date"])
+        last = str(row["end_date"])
+        if not (first <= day <= last):
+            raise SchedulingError("day_not_in_request", "day_not_in_request")
+        today = self.today()
+        if day < today:
+            # 过去的日子不改：销假是为了「接下来那天来上班」，不是重写历史
+            # （与批假「只写今天与以后」同一条口径）。
+            raise SchedulingError("past_leave_day", "past_leave_day")
+
+        note = (reason or "").strip() or None
+        if note is not None and len(note) > MAX_REQUEST_NOTE:
+            raise SchedulingError("revoke_reason_too_long", str(MAX_REQUEST_NOTE))
+
+        # 先看撤销台账：销过假那天可能已经顺手排了班（覆盖行成了 manual），
+        # 这时更准确的话是「这一天已经销过假了」，不是「这天已经不是请假了」。
+        if day in await self._revoked_leave_days(employee_id, day, day):
+            raise SchedulingError("leave_day_revoked", "leave_day_revoked")
+
+        # 那天必须仍是假：批完到现在可能已经被别的路径改过（覆盖行换成了 manual /
+        # 被清掉）。不是假就没什么可销的，让人刷新看现在的排班。
+        cur = await self._conn.execute(
+            "SELECT kind FROM scheduling_overrides WHERE employee_id = ? AND business_date = ?",
+            (employee_id, day),
+        )
+        override = await cur.fetchone()
+        if override is None or dict(override).get("kind") != KIND_LEAVE:
+            raise SchedulingError("not_on_leave", "not_on_leave")
+
+        shift: Optional[int] = None
+        zone: Optional[int] = None
+        if shift_id not in (None, ""):
+            # 校验口径与 `_resolve_override` 的「班次 / 工作区定值」那一半一致，只是
+            # 不过落笔闸（过闸必然命中 leave_approved，销假要做的正是先撤假）。
+            shift = int(shift_id)
+            if shift not in {item["id"] for item in await self.list_shifts()}:
+                raise SchedulingError("unknown_shift", "unknown_shift")
+            zone = (await self._zone_defaults_for(employee_id)).get(shift)
+
+        stamp = self._now_iso()
+        if not await self._insert_revocation(
+            int(request_id), employee_id, day, decided_by, note, stamp
+        ):
+            # 唯一键把我们挡在第二次写入之后：另一个标签页刚销过同一天。
+            raise SchedulingError("leave_day_revoked", "leave_day_revoked")
+        await self._delete_override_row(employee_id, day)
+        if shift is not None:
+            await self._write_override_row(employee_id, day, shift, zone, KIND_MANUAL, stamp)
+            await self._write_day_row(employee_id, day, shift, zone, SOURCE_OVERRIDE, stamp)
+        else:
+            await self._restore_day(employee_id, day, today)
+
+        revoked = await self._revoked_leave_days(employee_id, first, last)
+        remaining = [
+            item for item in _each_day_between(first, last) if item >= today and item not in revoked
+        ]
+        status = STATUS_APPROVED
+        if not remaining:
+            # 今天与以后一天都不剩了：整条请假算结束。decided_by / decision_note 换成
+            # 这次销假的（申请行只有一组「谁结束的」字段，批的那条时间仍在上面的
+            # decided_at 里被覆盖 —— 这正是逐天明细留在这张表里的原因）。
+            await self._claim_request(
+                int(request_id),
+                STATUS_CANCELLED,
+                (STATUS_APPROVED,),
+                stamp,
+                decided_by=decided_by,
+                decision_note=note,
+            )
+            status = STATUS_CANCELLED
+        await self._conn.commit()
+        return {
+            "id": int(request_id),
+            "employee_id": employee_id,
+            "employee_name": (await self._name_index()).get(employee_id, ""),
+            "kind": KIND_LEAVE,
+            "start_date": first,
+            "end_date": last,
+            "business_date": day,
+            "status": status,
+            "shift_id": shift,
+            "zone_id": zone,
+            "revoked_days": sorted(revoked),
+            "remaining_days": [] if status == STATUS_CANCELLED else remaining,
+            "decided_by": decided_by,
+            "decided_at": stamp,
+        }
+
+    async def _insert_revocation(
+        self,
+        request_id: int,
+        employee_id: int,
+        day: str,
+        revoked_by: Optional[int],
+        reason: Optional[str],
+        stamp: str,
+    ) -> bool:
+        """写一行销假记录（0064）；同一条申请的某一天已经销过就返回 False。
+
+        用 `ON CONFLICT DO NOTHING` + `rowcount` 判重，而不是先查再写：唯一键是
+        数据库那边的判据，先查再写中间还能被人插一脚（`_claim_request` 是同一个道理）。
+        """
+        cur = await self._conn.execute(
+            """INSERT INTO scheduling_leave_revocations
+               (request_id, employee_id, business_date, revoked_by, reason, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT (tenant_id, request_id, business_date) DO NOTHING""",
+            (int(request_id), int(employee_id), day, revoked_by, reason, stamp),
+        )
+        return cur.rowcount > 0
+
+    async def _revoked_leave_days(
+        self, employee_id: int, first: str, last: str
+    ) -> set[str]:
+        """这个人这段时间里**已经销掉**的假（0064 的逐天记录）。
+
+        0064 没应用时返回空集：销假入口本身会先被 `_needs_migration` 拦成 503，
+        这里的降级只影响「重复提请假」那条读路径 —— 宁可像升级前一样挡一下，也不要
+        因为读不到新表把整个提交接口变成 500。
+        """
+        try:
+            cur = await self._conn.execute(
+                """SELECT business_date FROM scheduling_leave_revocations
+                   WHERE employee_id = ? AND business_date >= ? AND business_date <= ?""",
+                (int(employee_id), first, last),
+            )
+            return {str(dict(item)["business_date"]) for item in await cur.fetchall()}
+        except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError) as exc:
+            await self._rollback_quietly()
+            logger.warning("销假记录读不了（0064 未应用？），按没销过处理: %s", exc)
+            return set()
 
     @_needs_migration
     async def inbox(self) -> dict:
@@ -4476,4 +4709,7 @@ class SchedulingStore:
             high = min(str(item["end_date"]), last)
             if low <= high:
                 days.update(_each_day_between(low, high))
+        # 销过的那天不再算「占着」：员工可以重新提那一天的假（0064）。
+        if days:
+            days -= await self._revoked_leave_days(int(employee_id), first, last)
         return sorted(days)
