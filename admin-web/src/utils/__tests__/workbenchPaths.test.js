@@ -6,7 +6,7 @@ describe('workbenchPaths', () => {
     for (const path of [
       '/workbench',
       '/workbench/',
-      '/workbench/hr/calendar',
+      '/workbench/hr/scheduling',
       '/workbench/staff/today',
       '/workbench/kitchen/prep-plan',
       '/workbench/forbidden',

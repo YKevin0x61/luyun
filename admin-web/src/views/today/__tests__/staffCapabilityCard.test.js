@@ -92,7 +92,7 @@ async function mountToday({ caps = [], permission = '普通员工' } = {}) {
       { path: '/workbench/staff/today', component: { template: '<div />' } },
       { path: '/workbench/staff/clean', component: { template: '<div />' } },
       { path: '/workbench/staff/overtime', component: { template: '<div />' } },
-      { path: '/workbench/hr/calendar', component: { template: '<div />' } },
+      { path: '/workbench/hr/scheduling', component: { template: '<div />' } },
     ],
   })
   await router.push('/workbench/staff/today')
@@ -191,32 +191,32 @@ describe('「我的」页 · 你能做的事（能力卡）', () => {
     expect(wrapper.text()).not.toContain('你能做的事')
   })
 
-  it('能力卡计 9 项，逐项各有落点（§12 第 1 条）', async () => {
+  it('能力卡计 10 项，逐项各有落点（§12 第 1 条）', async () => {
     const { wrapper, router } = await mountToday({
-      caps: ['daily_review', 'deep_review', 'fix', 'schedule', 'wastage', 'purchase', 'prep_review', 'recipe_qr', 'task'],
+      caps: ['daily_review', 'deep_review', 'fix', 'schedule', 'wastage', 'purchase', 'prep_review', 'recipe_qr', 'task', 'training'],
       permission: '管理员',
     })
     const card = wrapper.get('.tA-card.caps')
 
-    // 9 项都摊开（开的给说明，没开的写「超级管理员还没开给你」）
-    expect(card.findAll('.cap-row')).toHaveLength(9)
+    // 10 项都摊开（开的给说明，没开的写「超级管理员还没开给你」）
+    expect(card.findAll('.cap-row')).toHaveLength(10)
 
     // 旧脚注那句已删：它说的是「这三项」，在三项时成立、多一项就成了假话
     expect(card.text()).not.toContain('这三项都在手机端')
 
     // 每一项各有自己的入口，落点写在按钮上（不是页尾一句概括）
     const gos = card.findAll('.cap-go')
-    expect(gos).toHaveLength(9)
+    expect(gos).toHaveLength(10)
     const tos = gos.map((btn) => btn.attributes('data-to'))
     expect(new Set(tos).size).toBeGreaterThan(1)
     // 厨房采购也必须有自己的落点（缺了这条，点「去」会 push(undefined)）。
     expect(tos).toContain('/workbench/kitchen/purchase')
 
     // 点人事管理那一项的路，真的落到人事组月历（不是只挂了个属性）
-    const schedule = gos.find((btn) => btn.attributes('data-to') === '/workbench/hr/calendar')
+    const schedule = gos.find((btn) => btn.attributes('data-to') === '/workbench/hr/scheduling')
     await schedule.trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.path).toBe('/workbench/hr/calendar')
+    expect(router.currentRoute.value.path).toBe('/workbench/hr/scheduling')
   })
 
   it('档位标签从账号信息里拿掉（信息由这张卡承载）；主表只列 6 行，姓名 / 职位折进二级视图仍可读', async () => {
@@ -243,10 +243,10 @@ describe('「我的」页 · 你能做的事（能力卡）', () => {
     expect(moreText(wrapper)).toContain('领班')
   })
 
-  it('只列员工端真有执行点的九项：库里存着只读那七项也不画成能力', async () => {
-    // 花名册上可勾的是九项（2026-11-03 把「加班与补钟审批」并进「人事管理」；2026-11-10
-    // 新增备货复盘 / 岗位二维码；2026-11-11 新增任务管理；2026-11-21 新增厨房采购），
-    // 库列里可能还存着只读那七项的键
+  it('只列员工端真有执行点的十项：库里存着只读那七项也不画成能力', async () => {
+    // 花名册上可勾的是十项（2026-11-03 把「加班与补钟审批」并进「人事管理」；2026-11-10
+    // 新增备货复盘 / 岗位二维码；2026-11-11 新增任务管理；2026-11-21 新增厨房采购；
+    // 2026-11-29 新增培训管理），库列里可能还存着只读那七项的键
     // （键保留是契约层的向后兼容）。
     // 它们对应的全是超级管理员在电脑端的活，员工端仍无入口 —— 画出来就是"勾了不生效"那类
     // 缺陷的另一面。
@@ -266,8 +266,8 @@ describe('「我的」页 · 你能做的事（能力卡）', () => {
     ]) {
       expect(card.text()).not.toContain(label)
     }
-    // 卡上就九行，一项不多。
-    expect(wrapper.findAll('.cap-row')).toHaveLength(9)
+    // 卡上就十行，一项不多。
+    expect(wrapper.findAll('.cap-row')).toHaveLength(10)
   })
 })
 

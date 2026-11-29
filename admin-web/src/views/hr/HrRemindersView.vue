@@ -35,7 +35,7 @@ import {
 
 const router = useRouter()
 // 与 `pageRoutes.json` 里「花名册」那一行同一条路径（补档案与手改工龄奖都在那儿）。
-const ROSTER_PATH = '/workbench/hr/roster'
+const ROSTER_PATH = '/workbench/hr/employees'
 const REMINDERS_PATH = '/api/hygiene/admin/hr-reminders'
 
 const state = ref('loading') // 'loading' | 'ready' | 'error'
@@ -113,7 +113,7 @@ async function confirmAdjust(item) {
 }
 
 onMounted(() => {
-  // 名字与 `pageRoutes.json` 里 `/workbench/hr/reminders` 那一行同步。
+  // 名字与 `pageRoutes.json` 里 `/workbench/hr/employees/reminders` 那一行同步。
   document.title = workbenchDocumentTitle('人事提醒')
   load()
 })
@@ -125,7 +125,6 @@ onMounted(() => {
       <p class="hKicker">人事 · 档案</p>
       <div class="hTitleRow">
         <h1>人事提醒</h1>
-        <button class="btn hAction" type="button" @click="router.push(ROSTER_PATH)">去花名册</button>
       </div>
       <p class="hSub">
         工龄奖按入职日期算：入职日 ≤ 15 号算当月、≥ 16 号起算下月，满 N 年在「折算月 + N 年」那个月调，

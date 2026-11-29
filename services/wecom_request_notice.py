@@ -36,10 +36,10 @@ from services.wecom_push_topics import (
 
 logger = logging.getLogger(__name__)
 
-# 店长那边的落点：请假去人事「待办」，加班去人事「加班补钟审批」。两份路径写在
-# ``admin-web/src/router/index.js`` 的 workbenchHrPage 里，改路由要同步这里。
-LEAVE_REVIEW_PATH = "/workbench/hr/inbox"
-OVERTIME_REVIEW_PATH = "/workbench/hr/overtime-review"
+# 店长那边的落点：请假去人事「排班 · 待办」，加班去人事「排班 · 加班补钟」。两份路径
+# 写在 ``admin-web/src/router/index.js`` 的人事四个域里，改路由要同步这里。
+LEAVE_REVIEW_PATH = "/workbench/hr/scheduling/inbox"
+OVERTIME_REVIEW_PATH = "/workbench/hr/scheduling/overtime"
 
 # 员工那边的落点：驳回之后他得回去重提，所以驳回那条要带员工页的链接（批准不带 ——
 # 批完了没什么可点的，多一句链接只是噪音）。
@@ -295,6 +295,40 @@ def leave_decision_text(
     return "\n".join(lines)
 
 
+def leave_revoked_text(
+    request: Mapping[str, Any],
+    *,
+    note: str = "",
+    employee_name: str = "",
+    base_url: Optional[str] = None,
+) -> str:
+    """销掉已批请假里的**某一天**（2026-11-29）。
+
+    ``request`` 要带 ``business_date`` / ``start_date`` / ``end_date`` / ``remaining_days``。
+    **不能复用「被驳」那句**：撤销是「假没了、那天要上班」，驳是「不批」，读的人要做的
+    事不一样（一个来上班、一个重新提）。剩余天数一并说出来 —— 只销一天的人最怕
+    「整条假都没了」这种错觉。
+    """
+    first = str(request.get("start_date") or "").strip()
+    last = str(request.get("end_date") or first).strip()
+    day = str(request.get("business_date") or "").strip()
+    who = str(employee_name or request.get("employee_name") or "").strip() or "有员工"
+    span = first if first == last else f"{first} 至 {last}"
+
+    lines = [f"【请假已撤销】{who} {day} 的假已销（原请假 {span}）"]
+    remaining = [str(item) for item in (request.get("remaining_days") or []) if str(item)]
+    if remaining:
+        # 超过三天就别把日历刷屏：说清还有几天、是哪几天里挑头几个。
+        shown = "、".join(remaining[:3]) + (" 等" if len(remaining) > 3 else "")
+        lines.append(f"那天要上班；还有 {len(remaining)} 天仍按请假（{shown}）")
+    else:
+        lines.append("这条假已经整条撤掉：今天与以后的日子都按上班算")
+    reason = _clip(note or request.get("decision_note"))
+    if reason:
+        lines.append(f"原因：{reason}")
+    return "\n".join(lines)
+
+
 def overtime_decision_text(
     entry: Mapping[str, Any],
     *,
@@ -365,6 +399,30 @@ async def notify_leave_decision(
         text,
         _reference("leave_decision", request, text),
         outbox=outbox,
+    )
+
+
+async def notify_leave_revoked(
+    db,
+    request: Mapping[str, Any],
+    *,
+    note: str = "",
+    employee_name: str = "",
+    base_url: Optional[str] = None,
+    outbox=None,
+) -> None:
+    """某一天的假被销掉 → 群里知会（同一条「请假」订阅，不新开内容类型）。
+
+    业务引用**必须带日期**：销假是按天的，同一张申请可能被销两天，两天的通知各是一条。
+    用 ``leave_revoked:12`` 会让第二天的通知被当成重复静默吞掉。
+    """
+    text = leave_revoked_text(
+        request, note=note, employee_name=employee_name, base_url=base_url
+    )
+    day = str(request.get("business_date") or "").strip()
+    prefix = f"leave_revoked:{day}" if day else "leave_revoked"
+    await _push_text(
+        db, TOPIC_LEAVE_REQUEST, text, _reference(prefix, request, text), outbox=outbox
     )
 
 

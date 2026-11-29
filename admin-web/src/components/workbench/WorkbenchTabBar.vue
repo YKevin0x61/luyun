@@ -1,7 +1,7 @@
 <script setup>
 // 工作台**底部**标签栏（C 方向，2026-10-05 用户裁定）。
 //
-// 为什么要有它：工作台级导航（今天 / 人事 / 现场 / 后勤 / 我的）原本长在顶栏第二行 ——
+// 为什么要有它：工作台级导航（今天 / 人事 / 卫生 / 后勤 / 我的）原本长在顶栏第二行 ——
 // 手机上一只手拿着、另一只手在忙，顶栏那一条够起来别扭。挪到底部拇指区是移动端的主流
 // 解法（iOS / Android / 微信都是这个范式），顶栏因此只剩「返回 + 页名 + 身份」。
 //
@@ -42,9 +42,9 @@ const canApprove = computed(
   () => identity.value === IDENTITY_ADMIN
     || (identityStore.staffCaps || []).includes('schedule'),
 )
-const INBOX_PATH = '/workbench/hr/inbox'
-/** 底栏只在手机档渲染（见下面的 `@media`）。桌面上不拉这份数 —— 那里待批入口在
- *  月历页头（`SchedulingCalendarView` 的「待批 N 条」），不必每个页面都问一次。 */
+const INBOX_PATH = '/workbench/hr/scheduling/inbox'
+/** 底栏只在手机档渲染（见下面的 `@media`）。手机这格自己拉一次待批数；桌面上由人事域
+ *  页壳的「待办」tab 角标负责（`SchedulingLayout` 拉同一份 store），底栏不必每个页面都问。 */
 const isPhoneWidth = () => typeof window !== 'undefined'
   && typeof window.matchMedia === 'function'
   && window.matchMedia('(max-width: 720px)').matches
@@ -94,7 +94,7 @@ watch(() => route.path, refreshTaskPending)
  *  第一条当落点，标签仍用**组名**。 */
 const cells = computed(() => {
   const seen = new Map()
-  // 员工那一档按能力键过滤（`staffCap` 页：排班三页与损耗分析，2026-10-14）。
+  // 员工那一档按能力键过滤（`staffCap` 页：排班四页与损耗分析，2026-10-14）。
   for (const item of workbenchNavFor(identity.value, identityStore.staffCaps)) {
     if (!seen.has(item.key)) {
       seen.set(item.key, { key: item.key, label: item.label, to: item.to })
@@ -130,7 +130,7 @@ const ICONS = {
     'M15.9 8.7a2.6 2.6 0 0 1 0 5.1',
     'M17.4 14.9c2 .6 3.3 2.3 3.3 4.7',
   ],
-  // 现场：四格（工作区 / 日常 / 专项 / 整改这些"现场的事"）
+  // 卫生：四格（工作区 / 日常 / 专项 / 整改这些"卫生的事"）
   floor: [
     'M4.3 4.3h6.2v6.2H4.3z',
     'M13.5 4.3h6.2v6.2h-6.2z',

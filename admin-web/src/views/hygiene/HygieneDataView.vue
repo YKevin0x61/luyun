@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ConfirmDialog from '../../components/admin/ConfirmDialog.vue'
 import LuyunDatePicker from '../../components/ui/LuyunDatePicker.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
+import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
 import HygieneImageLightbox from '../../components/hygiene/HygieneImageLightbox.vue'
 import { api } from '../../api/client'
 import { useHygieneRealtime } from '../../composables/useHygieneRealtime'
@@ -31,6 +33,17 @@ const dateTo = ref('')
 const selectedKinds = ref(KINDS.map((kind) => kind.value))
 const zones = ref([])
 const zoneId = ref('')
+const zoneOptions = computed(() => [
+  { value: '', label: '全部' },
+  ...zones.value.map((zone) => ({ value: zone.id, label: zone.name })),
+])
+/** 类型复选组：LuyunCheckbox 是布尔 v-model，这里映射回数组（顺序仍按 KINDS）。 */
+function toggleSelectedKind(value, checked) {
+  const next = new Set(selectedKinds.value)
+  if (checked) next.add(value)
+  else next.delete(value)
+  selectedKinds.value = KINDS.map((kind) => kind.value).filter((item) => next.has(item))
+}
 
 const records = ref([])
 const total = ref(0)
@@ -533,22 +546,22 @@ function gotoPage(next) {
           <LuyunDatePicker v-model="dateTo" dark :disabled="allTime" placeholder="结束日期" aria-label="数据查询结束日期" />
         </label>
         <label class="all-time-check">
-          <input v-model="allTime" type="checkbox">
+          <LuyunCheckbox v-model="allTime" />
           <span>近一年</span>
         </label>
         <label class="wbx-field">
           <span>工作区</span>
-          <select v-model="zoneId" class="input" aria-label="按工作区筛选">
-            <option value="">全部</option>
-            <option v-for="zone in zones" :key="zone.id" :value="zone.id">{{ zone.name }}</option>
-          </select>
+          <LuyunSelect v-model="zoneId" :options="zoneOptions" aria-label="按工作区筛选" />
         </label>
         <details class="kind-fold">
           <summary>类型 · {{ selectedKinds.length }} / {{ KINDS.length }}</summary>
           <fieldset class="kind-field">
             <legend>类型</legend>
             <label v-for="kind in KINDS" :key="kind.value" class="kind-option">
-              <input v-model="selectedKinds" type="checkbox" :value="kind.value">
+              <LuyunCheckbox
+                :model-value="selectedKinds.includes(kind.value)"
+                @update:model-value="toggleSelectedKind(kind.value, $event)"
+              />
               <span>{{ kind.label }}</span>
             </label>
           </fieldset>

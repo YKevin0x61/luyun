@@ -10,6 +10,10 @@ import {
   defaultDueDate,
   filterEmployees,
 } from '../../utils/tasks'
+import LuyunCheckbox from '../ui/LuyunCheckbox.vue'
+import LuyunDatePicker from '../ui/LuyunDatePicker.vue'
+import LuyunSelect from '../ui/LuyunSelect.vue'
+import LuyunTimePicker from '../ui/LuyunTimePicker.vue'
 
 // 发布 / 编辑任务（票 02 即时，票 06 起也承担定期任务）。
 //
@@ -60,6 +64,15 @@ const referenceInputRef = ref(null)
 let loadToken = 0
 
 const filteredEmployees = computed(() => filterEmployees(catalog.value.employees, search.value))
+// 自绘下拉的选项列表：值保持原类型（数字仍是数字），文案与原 option 一致。
+const zoneChoices = computed(() =>
+  (catalog.value.zones || []).map((zone) => ({ value: zone.id, label: zone.name })),
+)
+const photoCountChoices = [
+  { value: 1, label: '1 张' },
+  { value: 2, label: '2 张' },
+  { value: 3, label: '3 张' },
+]
 const referenceUrl = computed(() =>
   form.referenceCaptureId ? `/api/tasks/images/${form.referenceCaptureId}` : '',
 )
@@ -361,10 +374,9 @@ function finishAfterWarning() {
         </div>
         <div class="task-people" role="group" aria-label="选择员工">
           <label v-for="employee in filteredEmployees" :key="employee.id" class="task-person">
-            <input
-              type="checkbox"
-              :checked="form.groupIds.includes(employee.id)"
-              @change="toggleMember(employee.id)"
+            <LuyunCheckbox
+              :model-value="form.groupIds.includes(employee.id)"
+              @update:model-value="toggleMember(employee.id)"
             />
             <span class="task-person-name">{{ employee.name }}</span>
             <span v-if="employee.job_title" class="task-person-job">{{ employee.job_title }}</span>
@@ -377,18 +389,23 @@ function finishAfterWarning() {
       <template v-else>
         <div class="form-row">
           <label for="task-pool">从哪个池里找人</label>
-          <select id="task-pool" v-model="form.poolKind" class="select">
-            <option v-for="option in POOL_OPTIONS" :key="option.value" :value="option.value">
-              {{ option.label }}
-            </option>
-          </select>
+          <LuyunSelect
+            id="task-pool"
+            v-model="form.poolKind"
+            aria-label="从哪个池里找人"
+            :options="POOL_OPTIONS"
+          />
         </div>
         <div v-if="form.poolKind === 'zone_on_duty'" class="form-row">
           <label for="task-zone">工作区</label>
-          <select id="task-zone" v-model="form.zoneId" class="select">
-            <option :value="null" disabled>选一个工作区</option>
-            <option v-for="zone in catalog.zones" :key="zone.id" :value="zone.id">{{ zone.name }}</option>
-          </select>
+          <LuyunSelect
+            id="task-zone"
+            aria-label="工作区"
+            placeholder="选一个工作区"
+            :model-value="form.zoneId ?? ''"
+            :options="zoneChoices"
+            @update:model-value="form.zoneId = $event"
+          />
         </div>
         <p class="task-hint">
           池任务不认领，先交为准；截止那天按排班实时解析可交名单。池里没人也可以发布。
@@ -399,25 +416,25 @@ function finishAfterWarning() {
         <div class="task-grid">
           <div class="form-row">
             <label for="task-due">截止日期</label>
-            <input
-              id="task-due"
+            <LuyunDatePicker
               v-model="form.dueDate"
-              class="input"
-              type="date"
-              :min="catalog.today"
+              input-id="task-due"
+              aria-label="截止日期"
+              :min-date="catalog.today"
             />
           </div>
           <div class="form-row">
             <label for="task-deadline">截止时刻</label>
-            <input id="task-deadline" v-model="form.deadline" class="input" type="time" />
+            <LuyunTimePicker id="task-deadline" v-model="form.deadline" aria-label="截止时刻" />
           </div>
           <div class="form-row">
             <label for="task-photos">完成照张数</label>
-            <select id="task-photos" v-model.number="form.photoCount" class="select">
-              <option :value="1">1 张</option>
-              <option :value="2">2 张</option>
-              <option :value="3">3 张</option>
-            </select>
+            <LuyunSelect
+              id="task-photos"
+              v-model="form.photoCount"
+              aria-label="完成照张数"
+              :options="photoCountChoices"
+            />
           </div>
         </div>
       </template>
@@ -426,39 +443,44 @@ function finishAfterWarning() {
         <div class="task-grid">
           <div class="form-row">
             <label for="task-start">开始日期</label>
-            <input id="task-start" v-model="form.startDate" class="input" type="date" />
+            <LuyunDatePicker
+              v-model="form.startDate"
+              input-id="task-start"
+              aria-label="开始日期"
+            />
           </div>
           <div class="form-row">
             <label for="task-end">结束日期（可选）</label>
-            <input
-              id="task-end"
+            <LuyunDatePicker
               v-model="form.endDate"
-              class="input"
-              type="date"
-              :min="form.startDate"
+              input-id="task-end"
+              aria-label="结束日期（可选）"
+              :min-date="form.startDate"
             />
           </div>
           <div class="form-row">
             <label for="task-deadline">每期截止时刻</label>
-            <input id="task-deadline" v-model="form.deadline" class="input" type="time" />
+            <LuyunTimePicker id="task-deadline" v-model="form.deadline" aria-label="每期截止时刻" />
           </div>
         </div>
         <div class="task-grid">
           <div class="form-row">
             <label for="task-frequency">频率</label>
-            <select id="task-frequency" v-model="form.frequencyKind" class="select">
-              <option v-for="option in FREQUENCY_OPTIONS" :key="option.value" :value="option.value">
-                {{ option.label }}
-              </option>
-            </select>
+            <LuyunSelect
+              id="task-frequency"
+              v-model="form.frequencyKind"
+              aria-label="频率"
+              :options="FREQUENCY_OPTIONS"
+            />
           </div>
           <div v-if="form.frequencyKind === 'weekly'" class="form-row">
             <label for="task-weekday">星期几</label>
-            <select id="task-weekday" v-model.number="form.weekday" class="select">
-              <option v-for="option in WEEKDAY_OPTIONS" :key="option.value" :value="option.value">
-                {{ option.label }}
-              </option>
-            </select>
+            <LuyunSelect
+              id="task-weekday"
+              v-model="form.weekday"
+              aria-label="星期几"
+              :options="WEEKDAY_OPTIONS"
+            />
           </div>
           <div v-if="form.frequencyKind === 'monthly'" class="form-row">
             <label for="task-month-day">每月几号</label>
@@ -473,11 +495,12 @@ function finishAfterWarning() {
           </div>
           <div class="form-row">
             <label for="task-photos">完成照张数</label>
-            <select id="task-photos" v-model.number="form.photoCount" class="select">
-              <option :value="1">1 张</option>
-              <option :value="2">2 张</option>
-              <option :value="3">3 张</option>
-            </select>
+            <LuyunSelect
+              id="task-photos"
+              v-model="form.photoCount"
+              aria-label="完成照张数"
+              :options="photoCountChoices"
+            />
           </div>
         </div>
         <p class="task-hint">
@@ -509,7 +532,7 @@ function finishAfterWarning() {
       </div>
 
       <label class="task-check">
-        <input v-model="form.wecomGroupPush" type="checkbox" />
+        <LuyunCheckbox v-model="form.wecomGroupPush" />
         <span>同时发企业微信群</span>
         <span class="task-hint">（默认不勾；没有配置群订阅时会提示）</span>
       </label>

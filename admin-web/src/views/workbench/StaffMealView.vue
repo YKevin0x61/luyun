@@ -168,6 +168,7 @@ export function cellBadgeText(row) {
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
+import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
 import { api } from '../../api/client.js'
 import { STAFF_MEAL_PATH } from '../../utils/staffMealPaths.js'
 import { workbenchDocumentTitle } from '../../utils/workbenchCopy'
@@ -1185,7 +1186,7 @@ onBeforeUnmount(() => {
               <input v-model="menuForm[field[0]]" class="sm-input" maxlength="80" />
             </label>
             <label class="sm-check">
-              <input v-model="menuForm.freeform" type="checkbox" />
+              <LuyunCheckbox v-model="menuForm.freeform" />
               <span>这天是「自主发挥」</span>
             </label>
           </div>
@@ -1940,7 +1941,7 @@ onBeforeUnmount(() => {
   font-size: 13px !important;
   color: var(--ink) !important;
 }
-.sm-check input {
+.sm-check .luyun-checkbox {
   width: 18px;
   height: 18px;
 }

@@ -44,6 +44,10 @@ KIND_STANDARDS = "standards"
 KIND_ARCHIVE = "archive"
 KIND_BACKUP = "backup"
 KIND_PURCHASE_ANALYSIS = "purchase_analysis"
+# 菜品教学：导出视频库（冷备默认不带视频，ADR 0160；这个包是把它另存到外置盘的唯一途径）。
+KIND_TEACHING_VIDEOS = "teaching_videos"
+# 培训：导出培训数据 CSV（按区间；考试明细不含题干快照）。
+KIND_TRAINING_REPORT = "training_report"
 
 _SNAPSHOT_KEYS = {
     "job_id",

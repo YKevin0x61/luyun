@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import ConfirmDialog from '../../components/admin/ConfirmDialog.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
 import HygieneLiveCamera from '../../components/hygiene/HygieneLiveCamera.vue'
 import HygieneReviewPair from '../../components/hygiene/HygieneReviewPair.vue'
 import HygieneStandardOverlay from '../../components/hygiene/HygieneStandardOverlay.vue'
@@ -28,6 +29,13 @@ const deleteTarget = ref(null)
 const liveOk = ref(hasLiveCamera())
 const zoneId = ref('')
 const ticketType = ref('卫生')
+// 两个下拉的选项：工作区保持原 select 的字符串值（服务端按 String 比对），
+// 类型直接用 HYGIENE_FIX_TYPES。
+const zoneOptions = computed(() => zones.value.map((zone) => ({
+  value: String(zone.id),
+  label: zone.name,
+})))
+const ticketTypeOptions = computed(() => HYGIENE_FIX_TYPES.map((kind) => ({ value: kind, label: kind })))
 const bodyText = ref('')
 const durationHours = ref(2)
 const opening = ref(false)
@@ -288,15 +296,11 @@ async function confirmDelete() {
           <div class="open-grid">
             <label class="editor-field">
               卫生工作区
-              <select v-model="zoneId" class="input" aria-label="卫生工作区">
-                <option v-for="zone in zones" :key="zone.id" :value="String(zone.id)">{{ zone.name }}</option>
-              </select>
+              <LuyunSelect v-model="zoneId" :options="zoneOptions" aria-label="卫生工作区" />
             </label>
             <label class="editor-field">
               类型
-              <select v-model="ticketType" class="input" aria-label="整改类型">
-                <option v-for="kind in HYGIENE_FIX_TYPES" :key="kind" :value="kind">{{ kind }}</option>
-              </select>
+              <LuyunSelect v-model="ticketType" :options="ticketTypeOptions" aria-label="整改类型" />
             </label>
             <label class="editor-field">
               时限（小时）

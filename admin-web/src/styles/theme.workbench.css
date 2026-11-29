@@ -5,7 +5,7 @@
  * `utils/workbenchTheme.js` 挂/摘）；默认段（不挂属性）= 浅色，是工作台的主皮。
  *
  * 为什么在这一层：--hy-* 的定义与那 13 个通用别名原先都住在 .hygiene-admin,.hygiene-staff
- * 这个**子树 class** 里（原 public/hygiene-admin.css:8-77）。现场 8 页（/workbench/floor/*）的
+ * 这个**子树 class** 里（原 public/hygiene-admin.css:8-77）。卫生 8 页（/workbench/floor/*）的
  * 页面根**不带**这两个 class，令牌全靠壳祖先继承 —— 作用域一旦收窄，417 处 --hy-* 引用与别名
  * 引用会**静默失效**（不是报错，是掉色）。所以两者必须**一起**上移到 html 级：
  * 选择器 = html[data-workbench]，覆盖整棵文档树，与页面里套了哪层壳无关。
@@ -76,6 +76,8 @@ html[data-workbench] {
   --shift-ink:var(--ink-dim);
   --line-control:rgba(29,27,58,.32);
   --action:#FF6A3D; --action-ink:#1D1B3A; --action-soft:#FFE0D4;
+  /* 深墨底上的字色（视频外壳、进行中的计时条）：浅色文档是暖纸白，深色文档是纸面深色。 */
+  --on-ink:var(--surface-0);
   --ok:#137167; --warn:#B24A16; --danger:#C22C1B; --danger-bright:#A81F10; --info:#137167;
   --accent-alt:#1F9E92; --focus-ring:#FF6A3D;
   /* 「请假」专用（票 08 的五态色）：--info 与 --ok 在三色上限下同值，请假再挂 --info 就会

@@ -3,6 +3,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useLogs } from '../composables/useLogs'
 import SvgIcon from '../components/SvgIcon.vue'
 import LuyunNumberInput from '../components/ui/LuyunNumberInput.vue'
+import LuyunSelect from '../components/ui/LuyunSelect.vue'
+import { useConfirm } from '../composables/useConfirm'
 import { buildLogsCopyText, selectLogsForCopy } from '../utils/logCopy'
 
 const {
@@ -10,6 +12,7 @@ const {
   setMode, setPlaying, applyFilters, resetFilters, loadHistoryMore, cleanup, init,
 } = useLogs()
 
+const { confirm, alert } = useConfirm()
 const qInput = ref(filters.q)
 const sinceInput = ref('')
 const untilInput = ref('')
@@ -30,6 +33,10 @@ function closeSidebar() {
 }
 
 const LEVELS = ['ALL', 'DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL']
+const loggerOptions = computed(() => [
+  { value: '', label: '全部' },
+  ...(facets.value.loggers || []).map((item) => ({ value: item.value, label: `${item.value} (${item.count})` })),
+])
 const COPY_LABEL_RESET_MS = 1200
 const COPY_LABELS = {
   all: '复制全部',
@@ -167,9 +174,9 @@ function resetFilterForm() {
 }
 
 async function handleCleanup() {
-  if (!window.confirm('确定要删除 7 天前的所有日志？此操作不可恢复。')) return
+  if (!(await confirm('确定要删除 7 天前的所有日志？此操作不可恢复。', { danger: true, confirmLabel: '删除' }))) return
   const data = await cleanup(7)
-  window.alert(`已删除 ${data.deleted} 条日志`)
+  await alert(`已删除 ${data.deleted} 条日志`)
 }
 
 function flashCopied(scope) {
@@ -184,7 +191,7 @@ function flashCopied(scope) {
 async function copySelection(scope) {
   const selected = selectLogsForCopy(items.value, scope)
   if (scope !== 'all' && !selected.length) {
-    window.alert(COPY_EMPTY_MESSAGES[scope])
+    await alert(COPY_EMPTY_MESSAGES[scope])
     return
   }
 
@@ -193,7 +200,7 @@ async function copySelection(scope) {
     await navigator.clipboard.writeText(text)
     flashCopied(scope)
   } catch (e) {
-    window.alert('复制失败，请手动选择')
+    await alert('复制失败，请手动选择')
   }
 }
 
@@ -251,10 +258,12 @@ onBeforeUnmount(() => {
 
       <div class="logs-panel">
         <div class="logs-panel-title">logger</div>
-        <select class="select" style="width:100%" :value="filters.logger" @change="applyFilters({ logger: $event.target.value })">
-          <option value="">全部</option>
-          <option v-for="l in facets.loggers || []" :key="l.value" :value="l.value">{{ l.value }} ({{ l.count }})</option>
-        </select>
+        <LuyunSelect
+          aria-label="logger"
+          :model-value="filters.logger"
+          :options="loggerOptions"
+          @update:model-value="applyFilters({ logger: $event })"
+        />
       </div>
 
       <div class="logs-panel">

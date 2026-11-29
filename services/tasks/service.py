@@ -36,6 +36,7 @@ import asyncpg
 
 from database import CHINA_TZ
 from services.business_day import current_workbench_date
+from services.identity.capabilities import is_manager, parse_caps
 from services.tasks.notify import enqueue_work_task_push
 from services.tasks.store import TaskActor, TaskStoreError
 
@@ -192,8 +193,6 @@ class TaskService:
             "(e.resigned_at IS NULL OR e.resigned_at = ''"
             " OR substr(e.resigned_at, 1, 10) >= ?)",
         ]
-        if pool_kind == "managers":
-            where.append("e.admin_caps IS NOT NULL AND btrim(e.admin_caps) NOT IN ('', '[]')")
         if pool_kind in ("on_duty", "zone_on_duty"):
             joins = (
                 " JOIN staff_assignments sa ON sa.employee_id = e.id"
@@ -206,13 +205,19 @@ class TaskService:
             joins += " AND sa.zone_id = ?"
             params.append(pool_zone_id)
         params.append(period_date)
+        # 管理层池要按 `is_manager` 精确认（只有 `purchase` 的人不算，ADR 0158），而
+        # `admin_caps` 是 JSON 文本 —— 在 SQL 里判空会把「只勾了采购」的人算进来，所以
+        # 把这一列一起取回、在 Python 里解析过滤；其它池不多取。
+        extra = ", e.admin_caps" if pool_kind == "managers" else ""
         sql = (
-            "SELECT DISTINCT e.id, e.name FROM hygiene_employees e"
+            "SELECT DISTINCT e.id, e.name" + extra + " FROM hygiene_employees e"
             + joins
             + " WHERE " + " AND ".join(where)
             + " ORDER BY e.name, e.id"
         )
         rows = await self._rows(sql, tuple(params))
+        if pool_kind == "managers":
+            rows = [row for row in rows if is_manager(parse_caps(row["admin_caps"]))]
         # 池本来就只解析在职的人，resigned 恒 False；字段统一，前端不用分两套判断。
         return [
             {"id": int(row["id"]), "name": str(row["name"] or ""), "resigned": False}

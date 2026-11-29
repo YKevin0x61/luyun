@@ -222,10 +222,11 @@ function markLabel(mark) {
         placeholder="比如案板表面"
       >
     </label>
-    <label v-if="!markupEditing" class="editor-field">
+    <div v-if="!markupEditing" class="editor-field">
       标准图
-      <input class="input" type="file" accept="image/*" @change="onFile">
-    </label>
+      <input id="hygiene-item-photo" class="editor-file-hidden" type="file" accept="image/*" @change="onFile">
+      <label for="hygiene-item-photo" class="btn btn-sm editor-file-pick">选择图片…</label>
+    </div>
 
     <div class="mark-tools">
       <button type="button" class="btn btn-sm" :class="{ 'btn-primary': toolMode === 'circle' }" @click="toolMode = 'circle'">圆圈</button>
@@ -309,6 +310,20 @@ function markLabel(mark) {
 .led.sig { background: var(--action); }
 .editor-lead { margin: 0; font-size: 10.5px; line-height: 1.6; color: var(--ink-dim); }
 .editor-field { display: flex; flex-direction: column; gap: 6px; font-size: 10px; color: var(--ink-dim); }
+/* 原生 file 输入没有可自绘的外观（2026-11-30）：只留它承载点开系统选择器，
+   视觉换成按钮；选中后由下方预览显示图片，不依赖原生文件名回显。 */
+.editor-file-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.editor-file-pick { align-self: flex-start; }
 .editor-hint { font: 500 9.5px/1.5 var(--font-mono); color: var(--ink-faint); }
 .editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .wbx-error { margin: 0; font-size: 10.5px; color: var(--danger-bright); }

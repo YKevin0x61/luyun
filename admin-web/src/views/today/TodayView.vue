@@ -33,6 +33,8 @@ import { loginRedirectTarget } from '../../utils/loginNext'
 import { birthdayText } from '../../utils/birthdayReminder'
 import { monthText } from '../../utils/seniorityReminder'
 import { PURCHASE_HOME_PATH } from '../../utils/purchasePaths.js'
+import { TRAINING_STAFF_HOME_PATH } from '../../utils/trainingPaths.js'
+import { formatMinutes } from '../../utils/trainingFormat.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -86,7 +88,7 @@ const staffCapCount = computed(() => staffCaps.value.filter((item) => item.grant
 // 落点写在数据旁边，而不是页尾一句概括句 —— 那种句子在一项能力多出来之后就会变成假话。
 // 2026-10-14 加的两项：`schedule` 落到人事组的月历（管理端那一面，员工会话 + 能力即可进），
 // `wastage` 落到后勤组的损耗分析（同上）。两页都是 `audience: admin` + `staffCap`。
-// 「今天会用到」这几项里，现场三项（日常验收 / 专项验收 / 整改单）今天就会真用上；
+// 「今天会用到」这几项里，卫生三项（日常验收 / 专项验收 / 整改单）今天就会真用上；
 // 其余（排班 / 考勤、损耗）是隔天的事。分组只影响默认折叠哪几行，不改开关判据。
 const CAP_TODAY_KEYS = ['daily_review', 'deep_review', 'fix']
 const capsExpanded = ref(false)
@@ -97,7 +99,7 @@ const CAP_ROUTES = {
   daily_review: '/workbench/staff/clean',
   deep_review: '/workbench/staff/clean',
   fix: '/workbench/staff/clean',
-  schedule: '/workbench/hr/calendar',
+  schedule: '/workbench/hr/scheduling',
   wastage: '/workbench/kitchen/loss',
   purchase: PURCHASE_HOME_PATH,
   prep_review: '/workbench/kitchen/prep-plan/review',
@@ -217,6 +219,19 @@ const score = ref({
   rejected: 0,
   reasons: [],
   days: SCORE_DAYS,
+})
+
+// 我的学习（2026-11-29 教学视频）：窄卡只报两件事 —— 本月学完几条、还欠几条。
+// 教学视频是资料库，不是指派任务（spec §5 本期不做指派 / 催学 / 到期提醒），所以这里
+// 不进「待你回应」、不亮红灯，员工翻到「我的」才看见自己的进度。`hidden` 是管理端身份
+// 打开这一页时服务端回的 `employee: false`（没有 employee_id，不计入员工数据）。
+const learning = ref({
+  state: 'loading', // loading | ready | error | hidden
+  active: 0,
+  completed: 0,
+  overdue: 0,
+  minutes: 0,
+  items: [],
 })
 
 // 本班日常的截止钟点（「完整资料」里"本班日常截止"那一行）：班次是自己那份资料的
@@ -412,6 +427,37 @@ async function loadScore(quiet = false) {
       return
     }
     score.value = { ...score.value, state: 'error', error: err.message || '成绩读不出来' }
+  }
+}
+
+/** 读「我的培训」那张窄卡（`/api/training/home`）。
+ *
+ *  自己一个 try：读不出来只让这张卡退成一句「这次没读出来」，不把整页打回错误态 ——
+ *  这一页的主件是待回应与成绩，培训进度是顺手看一眼的东西。
+ *  管理端身份打开员工页时服务端回 403，`hidden` 掉整张卡。
+ */
+async function loadLearning() {
+  try {
+    const data = await staffRequest('/api/training/home')
+    const stats = data?.stats || {}
+    learning.value = {
+      state: 'ready',
+      active: Number(stats.active) || 0,
+      completed: Number(stats.completed) || 0,
+      overdue: Number(stats.overdue) || 0,
+      minutes: Number(stats.minutes) || 0,
+      items: Array.isArray(data?.items) ? data.items : [],
+    }
+  } catch (err) {
+    if (err.status === 401) {
+      leaveForStaffLogin()
+      return
+    }
+    if (err.status === 403) {
+      learning.value = { ...learning.value, state: 'hidden' }
+      return
+    }
+    learning.value = { ...learning.value, state: 'error' }
   }
 }
 
@@ -633,6 +679,8 @@ onMounted(() => {
   // 「我的成绩」也自己拉：它读的是另一条接口（`/staff/me/stats`），弱网下不用排在
   // 资料那一跳后面。
   loadScore()
+  // 学习进度同理，第三条接口（`/api/teaching/me/overview`）；读不出来只是那张卡不显示数字。
+  loadLearning()
 })
 
 onUnmounted(() => document.removeEventListener('keydown', onModalKeydown))
@@ -780,6 +828,56 @@ useNudgePull({
           v-if="!incoming.length && !requests.length && !requestsError && !requestsUnread"
           class="tA-sub empty-line"
         >现在没有等你回应的换班或申请。</p>
+      </section>
+
+      <!-- ①.5 我的培训（2026-11-29 培训系统）：窄卡，只报在学 / 已完成 / 逾期。
+           放在待回应之后、成绩之前 —— 成绩是"我干得怎么样"，培训是"我还没补的课"，
+           都属于"我自己"；逾期会亮红灯，但不把整张卡塞进「待你回应」（培训页里另有清单）。 -->
+      <section v-if="learning.state !== 'hidden'" class="tA-card learning">
+        <div class="tA-hd">
+          <i class="led" aria-hidden="true"></i>
+          <h2>我的培训</h2>
+          <span class="hint">累计 {{ formatMinutes(learning.minutes) }}</span>
+        </div>
+
+        <p v-if="learning.state === 'loading'" class="tA-sub">正在读…</p>
+
+        <template v-else-if="learning.state === 'error'">
+          <p class="tA-sub">这次没读出来。</p>
+          <div class="acts">
+            <button class="btn" type="button" @click="loadLearning()">重试</button>
+          </div>
+        </template>
+
+        <template v-else>
+          <dl class="score-split">
+            <div>
+              <dt>在学</dt>
+              <dd>{{ learning.active }} 门</dd>
+            </div>
+            <div>
+              <dt>已完成</dt>
+              <dd>{{ learning.completed }} 门</dd>
+            </div>
+            <div>
+              <dt>逾期</dt>
+              <dd>{{ learning.overdue }} 门</dd>
+            </div>
+          </dl>
+
+          <ul v-if="learning.items.length" class="tL-list">
+            <li v-for="row in learning.items.slice(0, 2)" :key="row.enrollment_id">
+              <span class="tL-line">
+                {{ row.title }}
+                <span class="tL-hint">{{ row.overdue ? '已逾期' : row.status === 'completed' ? '已完成' : row.completed_chapters + '/' + row.total_chapters + ' 章' }}</span>
+              </span>
+            </li>
+          </ul>
+
+          <div class="acts">
+            <router-link class="btn" :to="TRAINING_STAFF_HOME_PATH">看我的培训 ›</router-link>
+          </div>
+        </template>
       </section>
 
       <!-- ② 成绩（2026-10-05 用户裁定）：近 7 天的次数 + 被驳回的原因分布。

@@ -121,9 +121,9 @@ describe('「无权访问」页：说清这页是谁的，给一颗回自己首�
   })
 
   it('员工进要「人事管理」能力的页：说没开这一项，不说「这是店长用的页」', async () => {
-    // 2026-11-02 请假审批全链路审查的发现 2：`/workbench/hr/inbox` 靠 `staffCap: schedule`
+    // 2026-11-02 请假审批全链路审查的发现 2：`/workbench/hr/scheduling/inbox` 靠 `staffCap: schedule`
     // 放行，隔壁同样是员工的同事勾了这一项就进得来 —— 拦住的是「没勾」，不是「身份不对」。
-    const { wrapper } = await mountForbidden('/workbench/hr/inbox')
+    const { wrapper } = await mountForbidden('/workbench/hr/scheduling/inbox')
 
     expect(wrapper.text()).toContain('无权访问')
     expect(wrapper.text()).toContain('要「人事管理」权限')
@@ -152,7 +152,7 @@ describe('「无权访问」页：说清这页是谁的，给一颗回自己首�
 
   it('管理员进没有手机入口的管理页：只说「超级管理员在电脑端用的页面」，不指去卫生页', async () => {
     // 2026-11-10 走查：配方管理页对管理员也写「你的复核工作在手机端『卫生』页里做」，
-    // 但那一页跟卫生复核无关，这句会把人指去无关页面。现场组（floor/*）才保留这句。
+    // 但那一页跟卫生复核无关，这句会把人指去无关页面。卫生组（floor/*）才保留这句。
     vi.stubGlobal('fetch', staffAdminFetch())
     const { wrapper } = await mountForbidden('/workbench/kitchen/recipe/manage')
 
@@ -161,7 +161,7 @@ describe('「无权访问」页：说清这页是谁的，给一颗回自己首�
     expect(wrapper.text()).toContain('管理员（员工账号 · 现场复核）')
   })
 
-  it('管理员进现场页：仍保留「复核工作在手机端卫生页」这句', async () => {
+  it('管理员进卫生页：仍保留「复核工作在手机端卫生页」这句', async () => {
     vi.stubGlobal('fetch', staffAdminFetch())
     const { wrapper } = await mountForbidden('/workbench/floor/daily')
 

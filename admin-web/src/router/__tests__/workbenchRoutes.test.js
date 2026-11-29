@@ -9,21 +9,31 @@ const router = readFileSync(join(here, '../index.js'), 'utf8')
 const lines = router.split('\n')
 
 function lineFor(path) {
-  return lines.find((line) => line.includes(`'${path}'`))
+  // 父路由的组件与路径同一行；tab 子路由写成多行对象（路径 / 名字 / 组件各一行），
+  // 所以从命中路径那一行起连看四行，才足以判断它挂的是哪个组件。
+  const index = lines.findIndex((line) => line.includes(`'${path}'`))
+  return index === -1 ? undefined : lines.slice(index, index + 4).join('\n')
 }
 
-// 票 05：工作台的十一条页面按「人事 / 现场」两组落位（票 04 之前那批平铺地址随这一票
+// 票 05：工作台的十一条页面按「人事 / 卫生」两组落位（票 04 之前那批平铺地址随这一票
 // 作废 —— 不留别名、不做重定向、自然 404；`?next=` 里的老地址由 `utils/loginNext.js`
 // 在入口换成新地址）。更早的 `/hygiene/*`、`/scheduling*`、`/staff/*` 在票 03/04 已收口。
-const HR_PAGES = [
-  ['/workbench/hr/calendar', 'SchedulingCalendarView.vue'],
-  ['/workbench/hr/inbox', 'SchedulingInboxView.vue'],
-  ['/workbench/hr/shifts', 'SchedulingShiftsView.vue'],
-  ['/workbench/hr/roster', 'HygieneRosterView.vue'],
-  // 加班补钟审批（2026-11-03）：加班与补钟的唯一管理页 —— 审批、代录、台账、加班费
-  // 都在这一页（原「加班统计」同日并入，旧路径已删干净）。
-  ['/workbench/hr/overtime-review', 'OvertimeReviewView.vue'],
+// 2026-11-29 用户裁定：九个并列入口收成四个域，每域一个父路由 + 模块 tab。
+// 域根就是默认 tab（排班月历 / 考勤表 / 花名册 / 培训），子 tab 用绝对路径登记。
+const HR_PARENTS = [
+  ['/workbench/hr/scheduling', 'SchedulingCalendarView.vue'],
+  ['/workbench/hr/attendance', 'AttendanceSheetView.vue'],
+  ['/workbench/hr/employees', 'HygieneRosterView.vue'],
+  ['/workbench/hr/training', 'TrainingAdminView.vue'],
 ]
+const HR_CHILDREN = [
+  ['/workbench/hr/scheduling/inbox', 'SchedulingInboxView.vue'],
+  ['/workbench/hr/scheduling/shifts', 'SchedulingShiftsView.vue'],
+  ['/workbench/hr/scheduling/overtime', 'OvertimeReviewView.vue'],
+  ['/workbench/hr/attendance/holidays', 'HolidayCalendarView.vue'],
+  ['/workbench/hr/employees/reminders', 'HrRemindersView.vue'],
+]
+const HR_PAGES = [...HR_PARENTS, ...HR_CHILDREN]
 
 const FLOOR_PAGES = [
   ['/workbench/floor/zones', 'HygieneZonesView.vue'],
@@ -33,7 +43,7 @@ const FLOOR_PAGES = [
   ['/workbench/floor/fix', 'HygieneFixView.vue'],
   ['/workbench/floor/boards', 'HygieneBoardsView.vue'],
   ['/workbench/floor/data', 'HygieneDataView.vue'],
-  // 卫生趋势（2026-10-05 用户裁定）：现场组的第八页，同壳（hygieneAdminPage）。
+  // 卫生趋势（2026-10-05 用户裁定）：卫生组的第八页，同壳（hygieneAdminPage）。
   ['/workbench/floor/trend', 'HygieneTrendView.vue'],
 ]
 
@@ -87,12 +97,18 @@ describe('工作台路由（票 05 按分组落位之后）', () => {
     }
   })
 
-  it('人事四页走人事壳、现场八页走现场壳、配方五页走工作台外壳、备货计划走模块壳', () => {
-    for (const [path] of HR_PAGES) {
+  it('人事四个域走人事壳、卫生八页走卫生壳、配方五页走工作台外壳、备货计划走模块壳', () => {
+    for (const [path] of HR_PARENTS) {
       expect(lineFor(path), `${path} 该走人事壳`).toContain('workbenchHrPage')
     }
+    for (const [path, view] of HR_CHILDREN) {
+      const line = lineFor(path)
+      expect(line, `${path} 的子 tab 没注册`).toBeTruthy()
+      expect(line).toContain(view)
+      expect(line, `${path} 是 tab，不该自己再套一层壳`).not.toContain('workbenchHrPage')
+    }
     for (const [path] of FLOOR_PAGES) {
-      expect(lineFor(path), `${path} 该走现场壳`).toContain('hygieneAdminPage')
+      expect(lineFor(path), `${path} 该走卫生壳`).toContain('hygieneAdminPage')
     }
     // 配方五页全走工厂（2026-10-08 起阅读 / 打印 / 印码也套壳）：不再有"直接写的路由对象"。
     for (const [path] of KITCHEN_PAGES) {
@@ -126,7 +142,7 @@ describe('工作台路由（票 05 按分组落位之后）', () => {
       /path: '', name: 'workbench', component: \(\) => import\('\.\.\/views\/workbench\/WorkbenchHomeView\.vue'\)/,
     )
     // 月历仍自己占一行（人事组的落点），但**不再兼职当首页**。
-    expect(lineFor('/workbench/hr/calendar')).toContain('SchedulingCalendarView.vue')
+    expect(lineFor('/workbench/hr/scheduling')).toContain('SchedulingCalendarView.vue')
     expect(lineFor('/workbench')).not.toContain('SchedulingCalendarView.vue')
   })
 

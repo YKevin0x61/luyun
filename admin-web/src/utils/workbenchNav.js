@@ -1,8 +1,8 @@
 /** 工作台外壳的导航（2026-10-19 信息架构重排第二层）：**两套显式表**。
  *
  *  拆表的原因：原先只有一张按身份过滤的合并表，6 格里混着「页」与「组」，
- *  名字也跟内容对不上 —— `floor` 叫「卫生验收」却只是现场八页那一组、`kitchen` 叫「配方」
- *  却装着备货计划与损耗分析。现在管理端看 `ADMIN_NAV_GROUPS`（今天 / 人事 / 现场 / 后勤 / 任务），
+ *  名字也跟内容对不上 —— `floor` 叫「卫生验收」却只是卫生八页那一组、`kitchen` 叫「配方」
+ *  却装着备货计划与损耗分析。现在管理端看 `ADMIN_NAV_GROUPS`（今天 / 人事 / 卫生 / 后勤 / 任务），
  *  员工端看 `STAFF_NAV_GROUPS`（今天 / 人事 / 卫生 / 后勤 / 我的）。两套表共享同一批组定义，
  *  不复制第二份；**过滤判据仍是 `pageVisibleFor` 一处**，所以拆表前后渲染结果一致
  *  （员工勾了「人事管理」能力时，`hr` 那一格才出现 —— 员工表里留着它、由能力键过滤）。
@@ -31,6 +31,7 @@ import { STAFF_MEAL_PATH } from './staffMealPaths.js'
 import { TASKS_HOME_PATH } from './tasksPaths.js'
 import { WASTAGE_ANALYSIS_PATH } from './wastagePaths.js'
 import { WORKBENCH_FIELD_HOME, WORKBENCH_HOME, WORKBENCH_HR_HOME, WORKBENCH_TITLE } from './workbenchCopy.js'
+import { HR_SECTION_LINKS } from './hrPaths.js'
 import { IDENTITY_ADMIN, IDENTITY_STAFF } from './workbenchIdentity.js'
 
 // 两套表共享的组定义（同一批对象，不复制第二份）：
@@ -44,17 +45,21 @@ const HOME_GROUP = {
 }
 
 const HR_GROUP = {
-  // 人事：月历 / 待办 / 班次表 / 花名册 …（落点是月历，组里的页由 `workbenchPagesOf` 给）。
+  // 人事（2026-11-29 用户裁定）：九个并列入口收成四个域 —— 排班 / 考勤 / 员工 / 培训。
+  // 域根就是默认 tab（排班落月历、考勤落考勤表、员工落花名册、培训就是那一页），页内
+  // tab 各自有地址但不在这里再冒出一层入口。`pages` 手写这四个域根：清单里还留着九条
+  // tab 地址（路由、标题、身份各要一条），默认派生会把它们又摊成九行。
   key: 'hr', label: '人事', to: WORKBENCH_HR_HOME,
+  pages: HR_SECTION_LINKS,
 }
 
 const KITCHEN_GROUP = {
-  // 后勤（2026-11-17 用户裁定）：顶栏只留一扇「后勤」门，点开是一张 4 项的下拉单
-  // （配方 / 备货计划 / 员工餐采购 / 损耗分析）。备货复盘 / 备货品 / 换算规则不再是
+  // 后勤（2026-11-17 用户裁定）：顶栏只留一扇「后勤」门，点开是一张下拉单
+  // （配方 / 备货计划 / 员工餐采购 / 厨房采购 / 损耗分析 / 菜品教学）。备货复盘 / 备货品 / 换算规则不再是
   // 后勤的门 —— 它们收进「备货计划」的模块 tab（`views/prep/PrepPlanShell.vue`）。
   //
   // 为什么是下拉而不是继续平铺：七扇门并排时，用户的原话是「入口太杂」；收成四扇
-  // 仍有四个并列的下划线 tab，在 1024 宽的平板上会把「今天 / 人事 / 现场」挤没。
+  // 仍有四个并列的下划线 tab，在 1024 宽的平板上会把「今天 / 人事 / 卫生」挤没。
   // `dropdown: true` 是给 `WorkbenchNav` 的强制标记；其他组只要组内有多页也会自动收下拉。
   key: 'kitchen',
   label: '后勤',
@@ -83,14 +88,17 @@ const KITCHEN_GROUP = {
   pages: [RECIPE_HOME_PATH, PREP_PLAN_PATH, STAFF_MEAL_PATH, PURCHASE_HOME_PATH, WASTAGE_ANALYSIS_PATH],
 }
 
-/** 管理端一级导航：5 组（今天 / 人事 / 现场 / 后勤 / 任务）。 */
+/** 管理端一级导航：5 组（今天 / 人事 / 卫生 / 后勤 / 任务）。 */
 export const ADMIN_NAV_GROUPS = [
   HOME_GROUP,
   HR_GROUP,
-  // 现场：卫生八页，**超级管理员那一档**的面（落点是日常验收，到了那儿由那一组自己的
+  // 卫生：卫生八页，**超级管理员那一档**的面（落点是日常验收，到了那儿由那一组自己的
   // rail 接手）。员工看不到这一格（落点那一页的 `audience` 是 `admin`）；员工做卫生走
   // `STAFF_NAV_GROUPS` 里的「卫生」。
-  { key: 'floor', label: '现场', to: WORKBENCH_FIELD_HOME },
+  //
+  // 2026-11-29 用户裁定：显示名从「现场」改回「卫生」—— 底栏上「现场」看不出装的是
+  // 卫生验收，两个身份现在用同一个词。`key` 与 URL（`/workbench/floor/*`）不动。
+  { key: 'floor', label: '卫生', to: WORKBENCH_FIELD_HOME },
   KITCHEN_GROUP,
   // 任务（2026-11-11 用户裁定）：管理端新的一级组、底栏第 5 格。落点是 `/workbench/tasks`
   // （进行中 / 待验收 / 已结束三段），组里第二页是「定期任务」；员工端的入口不在这里，
@@ -105,7 +113,7 @@ export const ADMIN_NAV_GROUPS = [
  *  （`/workbench/staff/clean`：今天要做几项、逐项拍照交）。它原来藏在「我的」下面，员工
  *  要点两层才到，而这是他们每天最常干的事 —— 给它一个一级入口。
  *
- *  `hr` 留在这张表里是为了保留「勾了人事管理的员工能进人事四页」的既有行为（2026-10-14 三页；2026-10-31 考勤表并进来成四页）：
+ *  `hr` 留在这张表里是为了保留「勾了人事管理的员工能进人事两域五页」的既有行为（2026-10-14 三页；2026-10-31 考勤表并进来成四页；2026-11-29 收成排班四页 + 考勤一页，同日加班补钟从考勤挪到排班）：
  *  落点页是 `admin + staffCap: schedule`，没勾能力键时被 `pageVisibleFor` 过滤掉，默认只
  *  渲染 4 格。**不要**为了好看把它删掉 —— 删了员工那一档就再也进不去排班月历。
  */
@@ -154,7 +162,7 @@ export function workbenchLinksOf(group) {
 /** 这一页对**这个身份 + 这组能力**可不可见（导航与组内导航的唯一判据）。
  *
  *  三态 `audience` 之外还有 `staffCap`（2026-10-14）：店长专属页（`audience: admin`）可以
- *  对「勾了某项能力的员工」也开一扇门 —— 排班三页（`schedule`）与损耗分析（`wastage`）。
+ *  对「勾了某项能力的员工」也开一扇门 —— 排班四页（`schedule`）与损耗分析（`wastage`）。
  *  2026-11-22 起 `staffCap` 也可以挂在 `both` 上：厨房采购三页的基础可见性是两档都开，
  *  员工这一档再要求 `purchase`（管理端不要求）—— `both` 本身不再等于「谁都看得见」。
  *
@@ -191,14 +199,17 @@ export function workbenchPagesOf(group, audience, caps) {
     return pageVisibleFor(pageRow(path), audience, caps)
   }
   // 手写的入口名单优先（见 `kitchen` 那一格的 `pages`）：清单里有些页是「从列表点进去」的
-  // 功能页，当一级入口就是点不通的死门。名单里只写路径，标题仍从清单取 —— 一处定义。
+  // 功能页，当一级入口就是点不通的死门。名单项可以是路径字符串（标题从清单取），也可以是
+  // `{ path, title }` —— 人事四个域根要显示短名（排班 / 考勤 / 员工 / 培训），而它们各自那
+  // 一页的 H1 仍叫全名（排班月历 / 考勤表 / 花名册 / 培训）。
   const cell = navGroupsForAudience(audience).find((item) => item.key === group)
   if (cell && cell.pages) {
     return cell.pages
-      .filter((path) => visible(path))
-      .map((path) => {
+      .filter((entry) => visible(typeof entry === 'string' ? entry : entry.path))
+      .map((entry) => {
+        const path = typeof entry === 'string' ? entry : entry.path
         const row = pageRow(path)
-        return { path, title: row ? row.title : path }
+        return { path, title: (typeof entry === 'object' && entry.title) || (row ? row.title : path) }
       })
   }
   return PAGE_ROUTES.filter((row) => row.group === group)

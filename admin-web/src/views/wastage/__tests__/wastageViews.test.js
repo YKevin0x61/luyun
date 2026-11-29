@@ -477,15 +477,23 @@ describe('损耗登记页（员工端）', () => {
     const wrapper = await mountView(WastageRegisterView, '/workbench/staff/loss')
     await flushPromises()
 
-    // 原生 select 只剩这一个，且收在选填行里：点开才有（首屏不占位）。
+    // 原生 select 已换成自绘 LuyunSelect（纸色弹层），且收在选填行里：点开才有（首屏不占位）。
     expect(wrapper.find('select').exists()).toBe(false)
     await moreButton(wrapper, '备货品').trigger('click')
-    const select = wrapper.get('form select')
+    const trigger = wrapper.get('button[aria-label="对应备货品"]')
     expect(wrapper.text()).toContain('对应备货品')
-    expect(select.element.value).toBe('')
+    // 未选时显示空值文案，不是空白（D3）。
+    expect(trigger.text()).toContain('不选（复盘按品名兜底）')
 
     await fillRequired(wrapper)
-    await select.setValue('3')
+    // 自绘下拉：点开 trigger，再点浮层里文案匹配的 option。
+    await trigger.trigger('click')
+    const option = wrapper
+      .findAll('.luyun-select-option')
+      .find((node) => node.text().includes('五花肉'))
+    expect(option).toBeTruthy()
+    await option.trigger('click')
+    await flushPromises()
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 

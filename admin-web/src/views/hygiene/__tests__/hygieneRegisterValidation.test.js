@@ -74,7 +74,8 @@ async function submitWith(
   await fill('#regPhone', phone)
   await fill('#regIdCard', idCard)
   await fillDates(wrapper, { healthCert, hireDate })
-  if (noCert) await wrapper.get('#regNoHealthCert').setValue(true)
+  // 自绘 checkbox（reka-ui 渲染成 button[role=checkbox]）点一下即可，没有 input.setValue。
+  if (noCert) await wrapper.get('#regNoHealthCert').trigger('click')
   await fill('#regPassword', password)
   await fill('#regConfirm', confirm)
   await wrapper.get('form').trigger('submit')
@@ -264,7 +265,7 @@ describe('/register 校验（D12）：中文提示，且不发请求', () => {
     const dates = wrapper.findAllComponents(LuyunDatePicker)
 
     await dates[0].setValue('2025-12-01')
-    await wrapper.get('#regNoHealthCert').setValue(true)
+    await wrapper.get('#regNoHealthCert').trigger('click')
     await flushPromises()
 
     expect(dates[0].props('modelValue')).toBe('')

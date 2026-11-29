@@ -1,6 +1,7 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import MiniBarChart from '../components/prep/MiniBarChart.vue'
+import LuyunSelect from '../components/ui/LuyunSelect.vue'
 import { api } from '../api/client'
 import { usePrepPlan } from '../composables/usePrepPlan'
 import {
@@ -41,7 +42,6 @@ const {
   horizonHours,
   isStaff,
   needsStationPick,
-  staffStation,
   allStations,
   activeStation,
   expandedId,
@@ -57,7 +57,6 @@ const {
   pickStation,
   setKind,
   setHorizon,
-  requestStationChange,
   toggleExpand,
 } = usePrepPlan()
 
@@ -66,11 +65,6 @@ const editingValue = ref('')
 /** 这次手改的原因（`MANUAL_EDIT_REASONS` 里的键）：默认空 = 不选，行为与改造前一致。 */
 const editingReason = ref('')
 const copied = ref(false)
-const modeBar = ref(null)
-
-const staffStationLabel = computed(
-  () => allStations.value.find((row) => row.id === staffStation.value)?.label || staffStation.value,
-)
 
 const title = PREP_PLAN_TITLE
 workbenchDocumentTitle(title)
@@ -95,6 +89,35 @@ const windowText = computed(() => {
     offset <= 0 ? '今天' : offset === 1 ? '明天' : offset === 2 ? '后天' : windowEnd.value.slice(5, 10).replace('-', '/')
   return `现在 → ${day} ${clock}（未来 ${horizonLabel(horizonHours.value)}）`
 })
+
+/** 岗位下拉的选项。管理端取这份清单里真有品的档口（文本带上未完成数，
+ *  与原来那排胶囊一致）；员工一次只拉得到自己岗位的清单，别的岗位没有可信的
+ *  未完成数，就只显示岗位名，不编一个 0 出来。 */
+const stationChoices = computed(() => {
+  if (isStaff.value) return allStations.value.map((row) => ({ value: row.id, label: row.label }))
+  return stationTabs.value.map((tab) => ({ value: tab.id, label: `${tab.label} ${tab.remaining} 项` }))
+})
+
+const horizonChoices = computed(() =>
+  HORIZON_OPTIONS.map((option) => ({ value: String(option.hours), label: option.label })),
+)
+
+function onHorizonPick(value) {
+  void setHorizon(Number(value))
+}
+
+function onStationPick(value) {
+  if (value === activeStation.value) return
+  if (isStaff.value) {
+    // 员工换岗位是**写库**（`/api/prep-plan/staff-station`）。失败时 pickStation 只写
+    // 错误提示，下拉仍由 activeStation 驱动，自然停在原岗位 —— 不会出现「显示新岗位、
+    // 清单还是旧的」。
+    void pickStation(value)
+    return
+  }
+  // 管理端只换视图：`watch(activeStation)` 会重拉这一份清单。
+  activeStation.value = value
+}
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
 
@@ -304,30 +327,12 @@ async function copyList() {
   }
 }
 
-/**
- * 档口栏在手机上横滑（6 个档口一行放不下）。默认档口可能落在视野外，
- * 换完档口若不把它滑回来，师傅看到的是一排**都没有高亮**的档口 —— 不知道自己在看哪档。
- * 只改该栏的 scrollLeft，不动页面纵向滚动。
- */
-async function revealActiveStation() {
-  await nextTick()
-  const bar = modeBar.value
-  const active = bar && bar.querySelector('.pp-mode.is-on')
-  if (!bar || !active) return
-  const barBox = bar.getBoundingClientRect()
-  const box = active.getBoundingClientRect()
-  if (box.left >= barBox.left && box.right <= barBox.right) return
-  bar.scrollLeft += box.left - barBox.left - (barBox.width - box.width) / 2
-}
-
 onMounted(async () => {
   await load()
-  void revealActiveStation()
 })
 
 watch(activeStation, () => {
   void load()
-  void revealActiveStation()
 })
 </script>
 
@@ -356,27 +361,29 @@ watch(activeStation, () => {
       </div>
     </header>
 
-    <nav class="pp-ranges" role="tablist" aria-label="参考值时间跨度">
-      <button
-        v-for="option in HORIZON_OPTIONS"
-        :key="option.hours"
-        type="button"
-        class="pp-range"
-        :class="{ 'is-on': option.hours === horizonHours }"
-        role="tab"
-        :aria-selected="option.hours === horizonHours"
-        @click="setHorizon(option.hours)"
-      >
-        {{ option.label }}
-      </button>
-    </nav>
+    <div class="pp-filters">
+      <div class="pp-field pp-field--horizon">
+        <span class="pp-field-label">时间</span>
+        <LuyunSelect
+          aria-label="参考值时间跨度"
+          :model-value="String(horizonHours)"
+          :options="horizonChoices"
+          @update:model-value="onHorizonPick"
+        />
+      </div>
+
+      <div v-if="stationChoices.length > 1 && !needsStationPick" class="pp-field pp-field--station">
+        <span class="pp-field-label">岗位</span>
+        <LuyunSelect
+          aria-label="岗位"
+          :model-value="activeStation"
+          :options="stationChoices"
+          @update:model-value="onStationPick"
+        />
+      </div>
+    </div>
 
     <p v-if="errorText" class="pp-error" role="status">{{ errorText }}</p>
-
-    <p v-if="isStaff && staffStation && !needsStationPick" class="pp-staff-bar">
-      <span>你在 <b>{{ staffStationLabel }}</b></span>
-      <button type="button" class="pp-staff-switch" @click="requestStationChange">换岗位</button>
-    </p>
 
     <section v-if="needsStationPick" class="pp-pick">
       <p class="pp-pick-title">先选你在哪个岗位</p>
@@ -398,27 +405,6 @@ watch(activeStation, () => {
     <p v-else-if="!groups.length" class="pp-empty">今天不用做。</p>
 
     <template v-else>
-      <nav
-        v-if="stationTabs.length > 1 && !isStaff"
-        ref="modeBar"
-        class="pp-modes"
-        role="tablist"
-        aria-label="档口"
-      >
-        <button
-          v-for="tab in stationTabs"
-          :key="tab.id"
-          type="button"
-          class="pp-mode"
-          :class="{ 'is-on': tab.id === activeStation }"
-          role="tab"
-          :aria-selected="tab.id === activeStation"
-          @click="activeStation = tab.id"
-        >
-          {{ tab.label }}<b>{{ tab.remaining }}</b>
-        </button>
-      </nav>
-
       <section v-for="group in groups" :key="group.kind" class="pp-group">
         <h2 class="pp-group-title">{{ group.label }}</h2>
         <ul class="pp-rows">
@@ -977,126 +963,30 @@ watch(activeStation, () => {
   text-align: center;
 }
 
-.pp-staff-bar {
+/* 时间 / 岗位：页头下面一组并排的下拉。手机上也并排 —— 两个控件都短，
+   折成一上一下会多占一行，师傅得往下划才看得到清单。
+   下拉本体是自绘的 components/ui/LuyunSelect.vue：原生 select 的系统弹层是深灰底
+   白字，跟这套纸色主题不搭。 */
+.pp-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  gap: var(--sp-2, 8px);
+  width: 100%;
+  max-width: 520px;
+  align-self: flex-start;
+}
+
+.pp-field {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  font-size: var(--fs-12);
-  color: var(--ink-dim);
-}
-
-.pp-staff-bar b {
-  color: var(--ink);
-}
-
-.pp-staff-switch {
-  min-height: 44px;
-  padding: 0 12px;
-  border: var(--edge-w, 2px) solid var(--edge);
-  box-shadow: var(--paper-shadow-sm);
-  border-radius: var(--r-full);
-  background: var(--surface-1);
-  color: var(--ink-dim);
-  font-size: var(--fs-12);
-}
-
-/* 时间跨度：页头下面一排胶囊，四个都放得下；选中态与档口栏同一套（action-soft 底 + 淡边框）。
-   切换会重算整份清单，所以按钮保持 44px 触控高度，别做成小字链接。 */
-.pp-ranges {
-  display: flex;
+  flex-direction: column;
   gap: 4px;
   min-width: 0;
-  max-width: 100%;
-  padding: 3px;
-  border: var(--edge-w, 2px) solid var(--edge);
-  border-radius: var(--r-1);
-  background: var(--surface-2);
-  align-self: flex-start;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
 }
 
-.pp-ranges::-webkit-scrollbar {
-  display: none;
-}
-
-.pp-range {
-  flex: 0 0 auto;
-  min-height: 44px;
-  padding: 0 14px;
-  border: 1px solid transparent;
-  border-radius: var(--r-1);
-  background: none;
-  color: var(--ink-dim);
-  font-size: var(--fs-13, 13px);
-  white-space: nowrap;
-}
-
-.pp-range.is-on {
-  border-color: var(--wb-tint-22);
-  background: var(--action-soft);
-  color: var(--ink);
-  font-weight: 600;
-}
-
-/* 档口筛选：容器是一条可以横着滑的胶囊栏。
-   手机上 6 个档口在 390px 里放不下，旧写法没有 `flex:0 0 auto` + 横向滚动，每个按钮被
-   压缩到 53–60px，档口名竖着断成「西饼 / 档 / 16」三行。现在按钮不缩、一行不折，放不下就横滑。 */
-.pp-modes {
-  display: flex;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 3px;
-  border: var(--edge-w, 2px) solid var(--edge);
-  border-radius: var(--r-1);
-  background: var(--surface-2);
-  align-self: flex-start;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-}
-
-.pp-modes::-webkit-scrollbar {
-  display: none;
-}
-
-.pp-mode {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 0 14px;
-  border: 1px solid transparent;
-  border-radius: var(--r-1);
-  background: none;
-  color: var(--ink-dim);
-  font-size: var(--fs-13, 13px);
-  white-space: nowrap;
-}
-
-/* 选中态：v3 把档口选择复用了 v2 的视图 tab（模板给 `is-active`、样式写 `is-on`），
-   于是**任何一个档口都没有高亮**——切成哪个档只看得到数字变。类名对齐在模板里，
-   这里用 action-soft 底 + 淡边框标出来（不用实底：一排 6 个里一个亮绿太抢）。 */
-.pp-mode.is-on {
-  border-color: var(--wb-tint-22);
-  background: var(--action-soft);
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.pp-mode b {
+.pp-field-label {
   font-size: var(--fs-12, 12px);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ink-faint);
-  font-variant-numeric: tabular-nums;
-}
-
-.pp-mode.is-on b {
-  color: var(--action);
 }
 
 .pp-error {

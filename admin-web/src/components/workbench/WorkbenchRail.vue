@@ -16,7 +16,7 @@ import SvgIcon from '../SvgIcon.vue'
 defineProps({
   /** `[{ path, title, icon?, shortTitle? }]` —— 组内页；标题一律来自页面清单（不许硬编码）。 */
   items: { type: Array, default: () => [] },
-  /** rail 的 `aria-label`（本组名，如「现场」「人事」）。 */
+  /** rail 的 `aria-label`（本组名，如「卫生」「人事」）。 */
   label: { type: String, default: '' },
 })
 
@@ -61,7 +61,7 @@ function isCurrent(page) {
   flex: 0 0 auto;
   position: sticky;
   top: var(--head-h);
-  /* 铺满一屏：内容少的页（三张卡的现场日常、空列表）原来只有列表那么高，
+  /* 铺满一屏：内容少的页（三张卡的卫生日常、空列表）原来只有列表那么高，
      浅橙底在半空断开，看着像一块砖贴在暖白纸上。 */
   align-self: stretch;
   min-height: calc(100vh - var(--head-h));

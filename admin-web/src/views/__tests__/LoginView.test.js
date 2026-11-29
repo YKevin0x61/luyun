@@ -36,7 +36,7 @@ const ROUTES = [
   { path: '/workbench/staff/today', component: { template: '<div />' } },
   { path: '/workbench/staff/month', component: { template: '<div />' } },
   { path: '/workbench/staff/clean', component: { template: '<div />' } },
-  { path: '/workbench/hr/roster', component: { template: '<div />' } },
+  { path: '/workbench/hr/employees', component: { template: '<div />' } },
   // 越权落点（D4：超级管理员栏拿到进不去的 `?next=` 时落这里，原目标一起带过去）。
   { path: '/workbench/forbidden', component: { template: '<div />' } },
   // 票 07：配方阅读面（扫码的目标页）。
@@ -211,7 +211,7 @@ describe('/login 面板：两个 Tab 与默认栏', () => {
   })
 
   // D13：`?next=` 指向管理端专属页时开超级管理员栏。这类目标只认管理端 cookie，开员工栏
-  // 等于让人在手机号表单上白填一次（审查实测：`/login?next=/workbench/hr/roster` 开的是
+  // 等于让人在手机号表单上白填一次（审查实测：`/login?next=/workbench/hr/employees` 开的是
   // 员工栏）。没记住过偏好也一样 —— 那正是审查里撞到的那一档。
   it('D13：?next 是管理端专属页时开超级管理员栏（没记住偏好也一样）', async () => {
     fetchMock.mockResolvedValueOnce(ADMIN_LOGGED_OUT())
@@ -379,7 +379,7 @@ describe('/login 面板：超级管理员栏', () => {
     })
 
     // `?next=/hygiene/roster` 是搬家前的老地址：入口换成新分组之后的花名册页（票 05）。
-    expect(router.currentRoute.value.path).toBe('/workbench/hr/roster')
+    expect(router.currentRoute.value.path).toBe('/workbench/hr/employees')
   })
 
   it('登录落点用 replace：后退不会退回登录页（超级管理员栏与员工栏同一套 history 语义）', async () => {
@@ -394,7 +394,7 @@ describe('/login 面板：超级管理员栏', () => {
       'input[type="text"]': 'admin',
       'input[type="password"]': 's3cret',
     })
-    expect(router.currentRoute.value.path).toBe('/workbench/hr/roster')
+    expect(router.currentRoute.value.path).toBe('/workbench/hr/employees')
 
     // 登录页（`router.push` 进来的那一格）被落点**替换**掉，不在后退历史里：
     // 再按一次浏览器后退，回到的是进登录页之前的那一页（这里是初始的 `/`）。

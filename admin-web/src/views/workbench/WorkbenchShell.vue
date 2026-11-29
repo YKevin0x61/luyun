@@ -2,7 +2,7 @@
 // **统一的壳**（③-2 / ADR 0105：三壳合一）。
 //
 // 在此之前工作台有三套壳，各自实现导航 / 身份 / 退出 / 手机页头：`WorkbenchLayout`（首页 /
-// 后勤 / 我的）、`SchedulingLayout`（人事）、`HygieneAdminLayout`（现场）。三份的差异
+// 后勤 / 我的）、`SchedulingLayout`（人事）、`HygieneAdminLayout`（卫生）。三份的差异
 // 只有「怎么摆」，共用件与导航表本来就已经是同一份 —— 于是这一票把「怎么摆」也收拢到一处：
 // 三个壳都变成这一个外壳的薄包装，各自只留自己的附加件（实时点、本组牌子、页内边距）。
 //
@@ -54,7 +54,7 @@ const props = defineProps({
   group: { type: String, default: '' },
   /** 本组条目（手写名单优先，如卫生八页带图标）；不给就从页面清单派生。 */
   items: { type: Array, default: null },
-  /** rail 的 `aria-label`；不给就用组名（现场那一组读「工作台 · 现场」）。 */
+  /** rail 的 `aria-label`；不给就用组名（卫生那一组读「工作台 · 卫生」）。 */
   label: { type: String, default: '' },
 })
 
@@ -103,7 +103,7 @@ function mobileTierNow() {
 }
 const mobile = ref(mobileTierNow())
 
-/** 现在是不是**内边距宽档**（≥900px）：共享样式表里给现场八页换一套内边距的那条媒体查询
+/** 现在是不是**内边距宽档**（≥900px）：共享样式表里给卫生八页换一套内边距的那条媒体查询
  *  （票 04）。它与 720 那条不是一回事 —— 721–899 之间底栏已经收起来了，但那八页仍吃 base
  *  那份内边距。同样首帧就要对（宽屏上闪一帧窄档的版比手机上更显眼）。 */
 function wideTierNow() {
@@ -120,7 +120,7 @@ let wideMq = null
 
 /** 档位变了（拖窗口 / 转屏）就重算，并顺手重读安全区（它本来就随横竖屏变）。
  *  少了这一步，桌面窗口被拖到 720 以下时底栏会冒出来、内容区却不给它让位；宽档同理
- *  （拖过 900 时现场八页要换成另一套内边距）。 */
+ *  （拖过 900 时卫生八页要换成另一套内边距）。 */
 function onTierChange(event) {
   mobile.value = event.matches
   safeBottomPx.value = readSafeBottomPx()
@@ -150,7 +150,7 @@ onBeforeUnmount(() => {
  *    （2026-10-13 基线实测），按身份给管理端算 0 会当场少掉一段让位。
  *  - `--wb-inset-top` / `--wb-inset-inline`（票 04）：按页面清单里的 `group` 查表给
  *    （`utils/workbenchInsets.js` 的 `contentInsetFor`），值就是收口前那一处的原文 ——
- *    现场八页原来在共享样式表的 `.hy-main`、工作台首页原来在页面自己的 `.wbh`；其余几组
+ *    卫生八页原来在共享样式表的 `.hy-main`、工作台首页原来在页面自己的 `.wbh`；其余几组
  *    今天的内边距长在页面自己身上，表里给 0（每一组的依据写在那一行上）。**铺满的页**
  *    （清单里的 `flush`，A4 预览那一类）不吃这一份。
  *  - 顶栏（桌面 `.wb-top` 是 sticky、手机 `WorkbenchMobileHead` 是普通流）自己占位，
@@ -177,7 +177,7 @@ const contentInsetStyle = computed(() => {
 // `identity` 是 null，导航不渲染 —— 不给一个可能点不通的入口。
 const identity = computed(() => identityStore.identity)
 const audience = computed(() => workbenchAudienceFor(identity.value))
-// 能力键只在员工那一档用得上（`staffCap` 页：排班三页与损耗分析，2026-10-14）。
+// 能力键只在员工那一档用得上（`staffCap` 页：排班四页与损耗分析，2026-10-14）。
 const caps = computed(() => identityStore.staffCaps)
 const navItems = computed(() => workbenchNavFor(identity.value, caps.value))
 
@@ -232,7 +232,7 @@ watch(identity, keepViewAllowed)
       <!-- 牌子写的是「工作台」，就指工作台首页（B2）。 -->
       <router-link class="wb-brand" :to="WORKBENCH_HOME">{{ WORKBENCH_TITLE }}</router-link>
       <WorkbenchIdentitySwitcher class="wb-id-switcher" />
-      <!-- 工作台级导航（今天 / 人事 / 现场 / 后勤 / 我的）：表与高亮都在
+      <!-- 工作台级导航（今天 / 人事 / 卫生 / 后勤 / 我的）：表与高亮都在
            `components/workbench/WorkbenchNav.vue` 里，三个壳渲染的是同一颗。 -->
       <WorkbenchNav class="wb-nav" />
       <!-- 本组的附加件（人事壳那个实时点）。 -->
@@ -329,7 +329,7 @@ watch(identity, keepViewAllowed)
    手机档底栏在时 = 底栏高 + 安全区（今天那条
    `calc(57px + env(safe-area-inset-bottom, 0px))` 的等价物，01 票基线实测 57px），
    自带底栏的页与桌面档都是 0。顶与横向按**页面清单里的 `group`** 查表给（票 04）：值就是
-   收口前那一处的原文（现场八页的 `.hy-main`、工作台首页的 `.wbh`；其余几组今天长在页面
+   收口前那一处的原文（卫生八页的 `.hy-main`、工作台首页的 `.wbh`；其余几组今天长在页面
    自己身上，表里是 0），「铺满」的页不吃这一份。 */
 .wb-main {
   display: flex;

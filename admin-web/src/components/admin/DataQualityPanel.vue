@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useConfirm } from '../../composables/useConfirm'
 import { api } from '../../api/client'
 import { useEscapeClose } from '../../composables/useEscapeClose'
 import { useNudgePull } from '../../composables/useNudgePull'
@@ -12,6 +13,7 @@ const emit = defineEmits(['close'])
 // 这个面板是整屏 modal，键盘关不掉时用户只能去够右上角的 ✕。
 useEscapeClose(() => true, () => emit('close'))
 
+const { confirm } = useConfirm()
 const loading = ref(true)
 const error = ref('')
 const health = ref({})
@@ -133,7 +135,7 @@ async function startReconcile() {
 
 async function fixMissing() {
   const bizDate = progress.value.biz_date || reconcileDate.value || '当前营业日'
-  if (!window.confirm(`确认对 ${bizDate} 的漏抓差异进行修复？将补写漏抓订单，并重新对账一次。`)) return
+  if (!(await confirm(`确认对 ${bizDate} 的漏抓差异进行修复？将补写漏抓订单，并重新对账一次。`, { confirmLabel: '开始修复' }))) return
   error.value = ''
   resultError.value = ''
   starting.value = true

@@ -16,6 +16,8 @@ import { useRoute } from 'vue-router'
 import { api } from '../../api/client'
 import { useStationsStore } from '../../stores/stations'
 import { useNudgePull } from '../../composables/useNudgePull'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
+import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
 
 const props = defineProps({
   // 销售报表里嵌的是只读版：同一套列表与详情，但不给改（spec §2 决策 3）
@@ -30,6 +32,20 @@ const coverage = ref(null)
 const groups = ref([])
 const prepItems = ref([]) // 备货品主数据（岗位/单位/分类都挂在它上面）
 const positionOptions = ref([]) // 岗位清单（后端唯一一份，含它映射到哪个档口）
+
+const positionChoices = computed(() => [
+  { value: '', label: '— 未定 —' },
+  ...positionOptions.value.map((position) => ({ value: position.name, label: position.name })),
+])
+const categoryChoices = [
+  { value: '', label: '— 未补 —' },
+  { value: '半成品', label: '半成品' },
+  { value: '原料', label: '原料' },
+]
+const kindChoices = [
+  { value: 'made', label: '半成品' },
+  { value: 'bought', label: '原料' },
+]
 const prepQuery = ref('')   // 备货品手输的关键字（打字即筛，不用在 72 项里翻）
 const newItem = reactive({ open: false, name: '', unit: '', position: '', kind: 'made', saving: false, err: '' })
 const comboOpen = ref(false)
@@ -499,7 +515,7 @@ onMounted(async () => {
             </button>
           </div>
           <label v-if="tab === 'pending' && !readonly" class="pr-switch">
-            <input v-model="showAllDormant" type="checkbox">
+            <LuyunCheckbox v-model="showAllDormant" />
             带上 90 天没卖的菜
           </label>
         </div>
@@ -626,18 +642,21 @@ onMounted(async () => {
               </label>
               <label class="pr-f">
                 <span>岗位 <em>默认跟备货品</em></span>
-                <select v-model="draft.position" class="pr-input" :disabled="readonly">
-                  <option value="">— 未定 —</option>
-                  <option v-for="p in positionOptions" :key="p.name" :value="p.name">{{ p.name }}</option>
-                </select>
+                <LuyunSelect
+                  v-model="draft.position"
+                  aria-label="岗位"
+                  :options="positionChoices"
+                  :disabled="readonly"
+                />
               </label>
               <label class="pr-f">
                 <span>分类 <em>默认跟备货品</em></span>
-                <select v-model="draft.category" class="pr-input" :disabled="readonly">
-                  <option value="">— 未补 —</option>
-                  <option value="半成品">半成品</option>
-                  <option value="原料">原料</option>
-                </select>
+                <LuyunSelect
+                  v-model="draft.category"
+                  aria-label="分类"
+                  :options="categoryChoices"
+                  :disabled="readonly"
+                />
               </label>
             </div>
 
@@ -665,7 +684,7 @@ onMounted(async () => {
                 <span class="pr-var-fac">{{ v.factor }} {{ v.unit }}</span>
               </button>
               <label class="pr-chk">
-                <input v-model="syncVariants" type="checkbox">
+                <LuyunCheckbox v-model="syncVariants" />
                 保存时同步改所有变体
               </label>
             </div>
@@ -725,10 +744,7 @@ onMounted(async () => {
           </label>
           <label class="pr-f">
             <span>半成品 / 原料</span>
-            <select v-model="newItem.kind" class="pr-input">
-              <option value="made">半成品</option>
-              <option value="bought">原料</option>
-            </select>
+            <LuyunSelect v-model="newItem.kind" aria-label="半成品 / 原料" :options="kindChoices" />
           </label>
         </div>
         <div class="pr-modal-row">
@@ -736,10 +752,7 @@ onMounted(async () => {
                以前这里还有一个「分类」下拉（选项一模一样），两个控件填出过互相矛盾的值。 -->
           <label class="pr-f wide">
             <span>岗位</span>
-            <select v-model="newItem.position" class="pr-input">
-              <option value="">— 未定 —</option>
-              <option v-for="p in positionOptions" :key="p.name" :value="p.name">{{ p.name }}</option>
-            </select>
+            <LuyunSelect v-model="newItem.position" aria-label="岗位" :options="positionChoices" />
           </label>
         </div>
         <p v-if="newItem.err" class="pr-error">{{ newItem.err }}</p>

@@ -2,6 +2,8 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { api } from '../../api/client'
 import { workbenchDocumentTitle } from '../../utils/workbenchCopy'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
+import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
 
 /**
  * 备货品主数据（2026-10-27）。
@@ -48,6 +50,29 @@ const positions = computed(() => {
   }
   return [...seen].sort((a, b) => a.localeCompare(b, 'zh-CN'))
 })
+
+const positionFilterChoices = computed(() => [
+  { value: '', label: '全部岗位' },
+  ...positions.value.map((position) => ({ value: position, label: position })),
+])
+const positionFormChoices = computed(() => [
+  { value: '', label: '— 未定 —' },
+  ...positions.value.map((position) => ({ value: position, label: position })),
+])
+const kindFilterChoices = [
+  { value: '', label: '全部归属' },
+  { value: 'made', label: '半成品' },
+  { value: 'bought', label: '原料' },
+]
+const kindFormChoices = [
+  { value: 'made', label: '半成品' },
+  { value: 'bought', label: '原料' },
+]
+const statusFilterChoices = [
+  { value: '', label: '全部状态' },
+  { value: 'active', label: '在用' },
+  { value: 'inactive', label: '已停用' },
+]
 
 const counts = computed(() => ({
   total: items.value.length,
@@ -182,22 +207,27 @@ onMounted(load)
         placeholder="搜备货品名…"
         aria-label="搜备货品名"
       >
-      <select v-model="positionFilter" class="pi-filter" aria-label="按岗位筛选">
-        <option value="">全部岗位</option>
-        <option v-for="position in positions" :key="position" :value="position">
-          {{ position }}
-        </option>
-      </select>
-      <select v-model="kindFilter" class="pi-filter" aria-label="按归属筛选">
-        <option value="">全部归属</option>
-        <option value="made">半成品</option>
-        <option value="bought">原料</option>
-      </select>
-      <select v-model="statusFilter" class="pi-filter" aria-label="按状态筛选">
-        <option value="">全部状态</option>
-        <option value="active">在用</option>
-        <option value="inactive">已停用</option>
-      </select>
+      <div class="pi-filter-wrap">
+        <LuyunSelect
+          v-model="positionFilter"
+          aria-label="按岗位筛选"
+          :options="positionFilterChoices"
+        />
+      </div>
+      <div class="pi-filter-wrap pi-filter-wrap-sm">
+        <LuyunSelect
+          v-model="kindFilter"
+          aria-label="按归属筛选"
+          :options="kindFilterChoices"
+        />
+      </div>
+      <div class="pi-filter-wrap pi-filter-wrap-sm">
+        <LuyunSelect
+          v-model="statusFilter"
+          aria-label="按状态筛选"
+          :options="statusFilterChoices"
+        />
+      </div>
     </div>
 
     <p v-if="errorText" class="pi-error" role="status">{{ errorText }}</p>
@@ -241,24 +271,16 @@ onMounted(load)
           </label>
           <label class="pi-field">
             <span>岗位</span>
-            <select v-model="form.position" class="pi-input">
-              <option value="">— 未定 —</option>
-              <option v-for="position in positions" :key="position" :value="position">
-                {{ position }}
-              </option>
-            </select>
+            <LuyunSelect v-model="form.position" aria-label="岗位" :options="positionFormChoices" />
           </label>
         </div>
         <div class="pi-field-row">
           <label class="pi-field">
             <span>半成品 / 原料</span>
-            <select v-model="form.kind" class="pi-input">
-              <option value="made">半成品</option>
-              <option value="bought">原料</option>
-            </select>
+            <LuyunSelect v-model="form.kind" aria-label="半成品 / 原料" :options="kindFormChoices" />
           </label>
           <label class="pi-field pi-check">
-            <input v-model="form.active" type="checkbox">
+            <LuyunCheckbox v-model="form.active" />
             <span>在用</span>
           </label>
         </div>
@@ -392,6 +414,14 @@ onMounted(load)
   background: var(--surface-2);
   color: var(--ink-dim);
   font-size: var(--fs-12, 12px);
+}
+
+.pi-filter-wrap {
+  width: 140px;
+}
+
+.pi-filter-wrap-sm {
+  width: 130px;
 }
 
 .pi-rows {

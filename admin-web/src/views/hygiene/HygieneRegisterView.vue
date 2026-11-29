@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import LuyunDatePicker from '../../components/ui/LuyunDatePicker.vue'
+import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
 import { useHygieneDayStore } from '../../stores/hygieneDay'
 import { parseApiDetail, staffRequest } from '../../utils/hygieneStaff'
 
@@ -18,8 +19,9 @@ const hireDate = ref('')
 const noHealthCert = ref(false)
 
 /** 勾上「暂时没有」就把日期格清掉：两个都留着，服务端会拿到一份自相矛盾的请求
- *  （有日期又声明没有），前端不该生产这种组合。 */
-function toggleNoHealthCert() {
+ *  （有日期又声明没有），前端不该生产这种组合。自绘 checkbox 的 update 给的是布尔值。 */
+function toggleNoHealthCert(on) {
+  noHealthCert.value = Boolean(on)
   if (noHealthCert.value) healthCertDate.value = ''
   clearError()
 }
@@ -249,12 +251,11 @@ async function submit() {
                  这一格挡在注册门外。勾上会清空并锁住上面那格 —— 两个都留着是一份自相
                  矛盾的请求。没勾又没填，仍然是「请选择健康证办理日期」。 -->
             <label class="hy-staff-nocert reg-check" for="regNoHealthCert">
-              <input
+              <LuyunCheckbox
                 id="regNoHealthCert"
-                v-model="noHealthCert"
-                type="checkbox"
-                @change="toggleNoHealthCert"
-              >
+                :model-value="noHealthCert"
+                @update:model-value="toggleNoHealthCert($event)"
+              />
               <span>暂时没有健康证</span>
             </label>
           </div>
@@ -354,7 +355,7 @@ async function submit() {
 .reg-row :deep(.luyun-date-picker) { width: 100%; }
 .reg-row :deep(.input) { min-height: 44px; border-radius: var(--r-1); }
 .reg-check { display: flex; align-items: center; gap: 8px; min-height: 48px; font-size: 11px; color: var(--ink-dim); cursor: pointer; }
-.reg-check input { width: 16px; height: 16px; accent-color: var(--action); }
+.reg-check .luyun-checkbox { flex: 0 0 auto; }
 .reg-actions { padding: 14px 12px 12px; border-top: 1px solid var(--wb-ink-a08); }
 .reg-done { display: flex; flex-direction: column; gap: 12px; padding: 14px 12px; }
 .reg-done p { margin: 0; font-size: 11px; color: var(--ink-dim); }

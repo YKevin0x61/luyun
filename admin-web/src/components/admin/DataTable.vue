@@ -14,6 +14,8 @@ import DataQualityPanel from './DataQualityPanel.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import BatchEditModal from './BatchEditModal.vue'
 import LuyunNumberInput from '../ui/LuyunNumberInput.vue'
+import LuyunSelect from '../ui/LuyunSelect.vue'
+import LuyunCheckbox from '../ui/LuyunCheckbox.vue'
 import TableIcon from './TableIcon.vue'
 
 const {
@@ -88,6 +90,11 @@ const allPageSelected = computed(() =>
 const somePageSelected = computed(() =>
   !allPageSelected.value && rows.value.some((row) => selectedRowIds.value.has(rowKey(row))),
 )
+// 搜索字段下拉：空值是「不指定字段」，其余与表头同一套中文列名。
+const searchFieldChoices = computed(() => [
+  { value: '', label: '-- 搜索字段 --' },
+  ...columns.value.map((column) => ({ value: column, label: getColumnLabel(currentTable.value, column) })),
+])
 
 function clearSelection() {
   selectedRowIds.value = new Set()
@@ -371,10 +378,12 @@ function formatCellText(col, val) {
           :aria-expanded="sidebarOpen ? 'true' : 'false'"
           @click="toggleSidebar"
         ><TableIcon name="menu" :size="14" /> {{ getTableLabel(currentTable) }}</button>
-        <select class="select" v-model="searchField" style="width:140px">
-          <option value="">-- 搜索字段 --</option>
-          <option v-for="c in columns" :key="c" :value="c">{{ getColumnLabel(currentTable, c) }}</option>
-        </select>
+        <LuyunSelect
+          v-model="searchField"
+          aria-label="搜索字段"
+          :options="searchFieldChoices"
+          class="dt-search-field"
+        />
         <input class="input" v-model="searchValue" placeholder="搜索内容" @keyup.enter="doSearch" style="width:180px" />
         <button class="btn" @click="doSearch"><SvgIcon name="search" :size="13" /> 搜索</button>
         <button class="btn btn-sm" @click="clearSearch" :disabled="!searchField && !searchValue">清除</button>
@@ -424,14 +433,12 @@ function formatCellText(col, val) {
           <thead>
             <tr>
               <th v-if="!tableReadOnly" class="dt-col-select">
-                <input
-                  type="checkbox"
-                  class="dt-checkbox"
-                  :checked="allPageSelected"
+                <LuyunCheckbox
+                  :model-value="allPageSelected"
                   :indeterminate="somePageSelected"
                   :title="allPageSelected ? '取消全选本页' : '全选本页'"
                   aria-label="全选本页"
-                  @change="toggleSelectAllPage"
+                  @update:model-value="toggleSelectAllPage"
                 />
               </th>
               <th class="dt-col-key">序号</th>
@@ -471,12 +478,10 @@ function formatCellText(col, val) {
               <!-- 行首复选框：多选状态本来就有（点行也能选），此前只是没渲染勾选框，
                    工具栏的「全选本页」因此无从对应。只读表不渲染选择列。 -->
               <td v-if="!tableReadOnly" class="dt-col-select" data-col="选择" @click.stop>
-                <input
-                  type="checkbox"
-                  class="dt-checkbox"
-                  :checked="selectedRowIds.has(rowKey(row))"
+                <LuyunCheckbox
+                  :model-value="selectedRowIds.has(rowKey(row))"
                   :aria-label="rowLabel(row)"
-                  @change="toggleRowSelection(rowKey(row))"
+                  @update:model-value="toggleRowSelection(rowKey(row))"
                 />
               </td>
               <td class="dt-col-key" style="color:var(--text-dim)">{{ rowKey(row) }}</td>
@@ -794,15 +799,9 @@ function formatCellText(col, val) {
   color: var(--accent);
 }
 
-/* 选择列的行首勾选框。多选状态本来就有（点行也能选），此前只是没渲染勾选框，
-   工具栏的「全选本页」因此无从对应。 */
-.dt-checkbox {
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  vertical-align: middle;
-  accent-color: var(--accent);
-  cursor: pointer;
+/* 工具栏的搜索字段下拉。 */
+.dt-search-field {
+  width: 140px;
 }
 
 /* 每行一个「删除」：以前一屏 17 个红框按钮，整张表像在报警。降为文字按钮，危险色只

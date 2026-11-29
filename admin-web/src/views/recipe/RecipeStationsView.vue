@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useConfirm } from '../../composables/useConfirm'
 import { useRouter } from 'vue-router'
 import { api } from '../../api/client'
 import { useRecipeAdmin } from '../../composables/useRecipeAdmin'
@@ -36,6 +37,7 @@ useScopedStylesheet('/recipe.css')
 
 // 顶栏那两颗管理端入口的判据（票 07）：工作台身份，不是「有没有登录」。
 const { isAdmin } = useRecipeAdmin()
+const { alert } = useConfirm()
 
 const SEARCH_DEBOUNCE_MS = 120
 
@@ -114,7 +116,7 @@ function onItemClick(slug, evt) {
 function printSelected() {
   const slugs = Object.keys(selected.value)
   if (!slugs.length) {
-    window.alert('请先勾选岗位')
+    alert('请先勾选岗位')
     return
   }
   router.push({ path: RECIPE_PRINT_PATH, query: { slugs: slugs.join(',') } })

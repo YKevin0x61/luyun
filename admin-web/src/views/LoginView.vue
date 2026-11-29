@@ -716,10 +716,38 @@ onMounted(() => {
   cursor: pointer;
 }
 .remember-row input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--login-accent);
+  /* 自绘复选框（2026-11-30）：accent-color 只换颜色，形状还是系统的方块/勾，
+     与前台的自绘件不是一套；这里 appearance:none 后自己画，勾用边框旋转。
+     颜色全部取已有登录页令牌，不新增色值。 */
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1.5px solid var(--login-input-line);
+  border-radius: 5px;
+  background: var(--login-input-bg);
   cursor: pointer;
+  display: inline-grid;
+  place-content: center;
+  transition: background .12s ease, border-color .12s ease;
+}
+.remember-row input[type="checkbox"]::after {
+  content: '';
+  width: 5px;
+  height: 9px;
+  border: solid var(--login-accent-ink);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) scale(0);
+  transition: transform .12s ease;
+}
+.remember-row input[type="checkbox"]:checked {
+  background: var(--login-accent);
+  border-color: var(--login-accent);
+}
+.remember-row input[type="checkbox"]:checked::after { transform: rotate(45deg) scale(1); }
+.remember-row input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--login-accent);
+  outline-offset: 2px;
 }
 
 .remember-hint {

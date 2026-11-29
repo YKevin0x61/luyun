@@ -38,7 +38,7 @@ async function mountButton({ identity = 'super', path = '/workbench' } = {}) {
     routes: [
       { path: '/login', component: { template: '<div />' } },
       { path: '/workbench', component: { template: '<div />' } },
-      { path: '/workbench/hr/calendar', component: { template: '<div />' } },
+      { path: '/workbench/hr/scheduling', component: { template: '<div />' } },
     ],
   })
   await router.push(path)

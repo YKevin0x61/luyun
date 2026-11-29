@@ -1,5 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useConfirm } from '../../composables/useConfirm'
 import { useRoute } from 'vue-router'
 import QRCode from 'qrcode'
 import { api } from '../../api/client'
@@ -48,6 +49,7 @@ const SCALE_TOGGLE_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="
 useScopedStylesheet('/recipe.css')
 
 const route = useRoute()
+const { alert } = useConfirm()
 const slug = computed(() => route.query.slug || '')
 
 const title = ref('')
@@ -362,7 +364,7 @@ async function onReaderToggle(card) {
     await api.post(`/api/recipes/recipes/${id}/toggle-active`, {})
     await load()
   } catch (e) {
-    window.alert(e.message || '无法更新配方状态')
+    alert(e.message || '无法更新配方状态')
   }
 }
 
@@ -475,7 +477,7 @@ async function persistGridOrder(grid) {
       { ids },
     )
   } catch (e) {
-    window.alert(e.message || '排序保存失败')
+    alert(e.message || '排序保存失败')
     await load()
   } finally {
     reorderBusy = false

@@ -25,6 +25,14 @@ from db_core.backend.pg import DatabaseUnavailable
 from db_core.business_day import business_day_window
 from api import orders, dishes, dish_stations, semi_rules, report_dishes, prep_plan, wecom_push
 from api.admin import router as admin_router
+# 菜品教学视频（ADR 0160 / 0161）：读面（列表 / 播放 / 埋点）自己带 require_any_identity_session，
+# 注册处不挂管理员凭据；管理面（上传 / 换版本 / 数据页）在注册处统一挂 verify_admin_token。
+from api.teaching import admin_router as teaching_admin_router
+from api.teaching import reader_router as teaching_reader_router
+# 培训系统：读者面自己带 require_any_identity_session，管理面自己带「培训管理」能力门，
+# 都不能挂 verify_admin_token —— 有培训权限的店长是员工会话，没有 API token。
+from api.training import admin_router as training_admin_router
+from api.training import router as training_router
 from api.recipes import reader_router as recipes_reader_router
 from api.recipes import router as recipes_router
 from api.credentials import router as credentials_router
@@ -186,6 +194,10 @@ hygiene_work = None
 hygiene_attire = None
 # 管理端数据与照片视图（ADR-0087）：只读，与 hygiene_work 一起在 lifespan 里建。
 hygiene_archive = None
+# 教学视频的串行转码队列（ADR 0160）：lifespan 里建，api/teaching.py 从这里取。
+teaching_queue = None
+# 培训实操视频的串行转码队列：与教学视频分开，lifespan 里建，practical.py 从这里取。
+training_transcode_queue = None
 
 # ---------------------------------------------------------------------------
 # 常驻后台 task 的显式清单（PERF-06）
@@ -201,15 +213,17 @@ hygiene_archive = None
 #   9 更新健康确认（启动后一次性的协程，最长 15 分钟；写更新作业状态，见 P0-3）
 # 辅助 task（幂等或本身可多实例，但仍是常驻协程）：
 #   9 内存监控  10 内存清理  11 磁盘守护  12 realtime Redis 订阅  13 日志落库消费者
+#   14 教学视频转码（队列内部起 task；顺带每 6 小时清一次过期原片）
 #   —— 这份名单（含标签）的唯一来源是下面的 `_AUXILIARY_RESIDENT_TASKS`，
 #   `AUXILIARY_RESIDENT_TASK_COUNT` 必须与它等长（有测试钉着）。
 #
-# 8/9/10/12 由各自的组件在内部创建（`memory_manager.start_background_tasks()`、
-# `disk_guard.start()`、`log_storage.start()`），11 由 `realtime_hub.start_bus()` 起；
+# 8/9/10/12/14 由各自的组件在内部创建（`memory_manager.start_background_tasks()`、
+# `disk_guard.start()`、`log_storage.start()`、`TranscodeQueue.start()`），11 由
+# `realtime_hub.start_bus()` 起；
 # 它们都登记进 `_resident_tasks` 供计数，句柄由各组件自己管（见
 # `_register_auxiliary_resident_tasks`）。
 BUSINESS_LOOP_TASK_COUNT = 9
-AUXILIARY_RESIDENT_TASK_COUNT = 5
+AUXILIARY_RESIDENT_TASK_COUNT = 7
 RESIDENT_TASK_TOTAL = BUSINESS_LOOP_TASK_COUNT + AUXILIARY_RESIDENT_TASK_COUNT
 
 # 本次 lifespan 实际注册的常驻 task，元素是 (label, task)。启动日志按它计数，
@@ -241,6 +255,8 @@ _AUXILIARY_RESIDENT_TASKS: "tuple[tuple[str, Callable[[], object]], ...]" = (
     ("磁盘守护", lambda: disk_guard.task),
     ("realtime Redis 订阅", lambda: realtime_hub.bus and realtime_hub.bus.task),
     ("日志落库消费者", lambda: log_storage.consumer_task),
+    ("教学视频转码", lambda: teaching_queue.task if teaching_queue else None),
+    ("培训实操转码", lambda: training_transcode_queue.task if training_transcode_queue else None),
 )
 
 # 辅助 task 的标签集合：关闭时由各组件自己收尾（要 flush 日志、要断 Redis），
@@ -373,6 +389,7 @@ async def lifespan(app: FastAPI):
     global db_manager, dish_catalog, restaurant_scraper, scraper_task, wecom_push_task, prep_snapshot_task
     global reconcile_scheduler_task, unmapped_watchdog_task
     global recipe_store, employee_accounts, hygiene_work, hygiene_attire, hygiene_overdue_task
+    global teaching_queue, training_transcode_queue
     global hygiene_archive
     global hygiene_variant_task, hygiene_maintenance_task
 
@@ -538,6 +555,60 @@ async def lifespan(app: FastAPI):
             )
             startup_results.append("任务实例物化")
 
+        # 教学视频串行转码队列（ADR 0160）。ffmpeg 缺失**不拦启动**：页面照常能看，
+        # 只是不能上传（上传接口回 503 并提示装 ffmpeg）—— 否则补依赖的唯一入口
+        # （系统更新）都进不去，成了死循环。启动时把上次被打断的 transcoding 置失败，
+        # 页面上就有「重试」可点。
+        if db_manager and background_enabled and db_manager.is_connected():
+            from services.teaching.store import TeachingStore
+            from services.teaching.transcode import (
+                TranscodeQueue,
+                ffmpeg_available,
+                recover_stale,
+            )
+
+            teaching_queue = TranscodeQueue(lambda: db_manager)
+            try:
+                stale = await recover_stale(TeachingStore(db_manager))
+                if stale:
+                    logger.warning(
+                        "⚠️ 教学视频：%d 个版本上次没转完，已置失败并给重试入口", stale
+                    )
+            except Exception as exc:  # noqa: BLE001 —— 自愈失败不该挡住启动
+                logger.warning("⚠️ 教学视频：清理中断的转码状态失败（不影响启动）: %s", exc)
+            teaching_queue.start()
+            startup_results.append("教学视频转码队列")
+            if not ffmpeg_available():
+                logger.error(
+                    "❌ 找不到 ffmpeg/ffprobe：教学视频能看、不能上传（装好 ffmpeg 再重启）"
+                )
+
+        # 培训实操视频转码队列（spec §10）：与教学视频分开排队，免得一条 20 分钟的
+        # 实操视频把员工正在等的课件转码堵在后面。恢复逻辑同教学：上次中断的转码置失败。
+        if db_manager and background_enabled and db_manager.is_connected():
+            from services.training.common import StoreBase as TrainingStoreBase
+            from services.training.transcode import (
+                TrainingTranscodeQueue,
+                ffmpeg_available as training_ffmpeg_available,
+                recover_stale as recover_training_stale,
+            )
+
+            training_transcode_queue = TrainingTranscodeQueue(lambda: db_manager)
+            try:
+                stale = await recover_training_stale(TrainingStoreBase(db_manager))
+                if stale:
+                    logger.warning(
+                        "⚠️ 培训实操：%d 条视频上次没转完，已置失败并给重试入口", stale
+                    )
+            except Exception as exc:  # noqa: BLE001 —— 自愈失败不该挡住启动
+                logger.warning("⚠️ 培训实操：清理中断的转码状态失败（不影响启动）: %s", exc)
+            training_transcode_queue.start()
+            startup_results.append("培训实操转码队列")
+            if not training_ffmpeg_available():
+                logger.error(
+                    "❌ 找不到 ffmpeg/ffprobe：培训实操视频能提交、不能转码（装好 ffmpeg 再重启）"
+                )
+
         # 启动日志持久化（PostgreSQL logs 表，与业务表同库）
         if background_enabled and await log_storage.start():
             startup_results.append("日志存储")
@@ -673,6 +744,20 @@ async def lifespan(app: FastAPI):
                 await task
             except asyncio.CancelledError:
                 logger.info("✅ %s已停止", label)
+        # 关闭教学视频转码队列（它自己管 task，不入统一 cancel 清单）
+        if teaching_queue:
+            try:
+                await teaching_queue.stop()
+                logger.info("✅ 教学视频转码队列已停止")
+            except Exception as e:
+                logger.error(f"❌ 关闭教学视频转码队列失败: {e}")
+        if training_transcode_queue:
+            try:
+                await training_transcode_queue.stop()
+                logger.info("✅ 培训实操转码队列已停止")
+            except Exception as e:
+                logger.error(f"❌ 关闭培训实操转码队列失败: {e}")
+
         # 关闭餐厅爬虫
         if restaurant_scraper:
             try:
@@ -1220,6 +1305,9 @@ app.include_router(auth_router)          # 登录 / 初始化
 app.include_router(hygiene_router)       # 员工端走 require_staff_session，管理端走 require_session
 app.include_router(health_cert_router)   # 健康证官方查询：管理端 require_session
 app.include_router(recipes_reader_router)  # 配方阅读面：任一身份（管理端或员工会话）
+app.include_router(teaching_reader_router)  # 教学视频读面：任一身份（含员工埋点上报）
+# 培训员工面：任一身份进门；写操作自己再判员工身份（管理端预览不记进度）。
+app.include_router(training_router)
 app.include_router(prep_plan.reader_router)  # 备货计划读面：任一身份（票 08）
 # 备货复盘备注：任一身份能进门（员工要拿到 403，而不是 verify_admin_token 的 401），
 # 端点里再判管理员；见 api/prep_plan.py 的 manager_router。
@@ -1249,6 +1337,9 @@ app.include_router(tables_router, dependencies=[Depends(verify_admin_token)])
 app.include_router(analytics_router, dependencies=[Depends(verify_admin_token)])
 app.include_router(export_router, dependencies=[Depends(verify_admin_token)])
 app.include_router(recipes_router, dependencies=[Depends(verify_admin_token)])
+app.include_router(teaching_admin_router, dependencies=[Depends(verify_admin_token)])
+# 培训管理面自己带「管理端或培训管理能力」门，不挂 verify_admin_token。
+app.include_router(training_admin_router)
 # —— 管理面：各自在 APIRouter(dependencies=...) 里已带凭据 ——
 app.include_router(wecom_push.router)
 app.include_router(admin_router)
@@ -1398,7 +1489,7 @@ async def kds_manifest():
 # 票 11 起工作台（`/workbench*`）进了那份白名单（不再靠"白名单之外一律兜底"活着），
 # 同时把已搬走的 `/prep-plan`、`/recipe*` 从白名单里清掉：留着它们，旧地址会在反代层
 # 拿到一个 200 的空壳，而不是 ADR 0092 定的"自然 404"。
-# 工作台：票 05 起按组分在 `/workbench/hr/*`（人事：月历 / 待办 / 班次表 / 花名册）、
+# 工作台：票 05 起按组分在 `/workbench/hr/*`（人事：排班 / 考勤 / 员工 / 培训四个域）、
 # `/workbench/floor/*`（现场：卫生七页）与 `/workbench/kitchen/*`（后勤：票 07 的配方、
 # 票 08 的备货计划）三组；平铺的那批旧地址已删干净、不留别名。
 # 票 06 起系统配置页从 `/setup` 改名 `/settings` —— 它一直不是首次初始化页（建管理员账号
@@ -1421,26 +1512,27 @@ SPA_PAGE_ROUTES = (
     # 不留别名、不做重定向（`?next=` 里的老地址由前端 `utils/loginNext.js` 在入口换成新地址）。
     # 票 03 起员工三页在「我的」组里，`/workbench/forbidden` 是越权落点 —— 它也是一页，
     # `SPA_PAGE_ROUTES` 里必须有它，否则硬导航 404。
-    # `/workbench` 本身是子应用根（票 06 换成「今天」首页），今天仍渲染排班月历、不许 404。
+    # `/workbench` 本身是子应用根（票 06 换成「今天」首页），今天仍渲染「今天」、不许 404。
     # 这一批**每一条都得在**：漏一条就是"管理端点得进去、手机上一刷新 404"——
     # `/hygiene-data` 那次正是这么栽的。前端侧由 `tests/test_spa_page_routes.py` 双向盯住。
     "/workbench",
-    "/workbench/hr/calendar",
-    "/workbench/hr/inbox",
-    "/workbench/hr/shifts",
-    "/workbench/hr/roster",
-    # 人事提醒（票 05）：工龄奖该调名单 + 档案待补。同一批：漏一条就是硬导航 404。
-    "/workbench/hr/reminders",
-    # 加班补钟审批（2026-11-03 用户裁定）：加班与补钟的唯一管理页 —— 原「加班统计」
-    # （`/workbench/hr/overtime`）并入这里，旧路径删干净。页面清单里
-    # `audience: admin + staffCap: schedule` —— 超管直进，勾了「人事管理」的店长也能进。
-    # 同一批：漏一条就是直连 uvicorn 硬导航 404。
-    "/workbench/hr/overtime-review",
-    # 考勤表（考勤表导出票 01）：人事组的第七页 —— 当月一人一张卡。同一批：漏一条就是
-    # 直连 uvicorn 硬导航 404（前端侧由 tests/test_spa_page_routes.py 双向盯住）。
+    # 人事（2026-11-29 用户裁定）：九个并列入口收成四个域，域根就是默认 tab。
+    # 排班：scheduling（月历）/ scheduling/inbox（待办）/ scheduling/shifts（班次表）/
+    # scheduling/overtime（加班补钟，2026-11-29 从考勤域挪来）。
+    "/workbench/hr/scheduling",
+    "/workbench/hr/scheduling/inbox",
+    "/workbench/hr/scheduling/shifts",
+    "/workbench/hr/scheduling/overtime",
+    # 考勤：attendance（考勤表）/ attendance/holidays（节假日）。
     "/workbench/hr/attendance",
-    # 节假日日历（考勤表导出 票 02）：超管逐日标「这天是法定节假日」+ 名称，一年一个网格。
-    "/workbench/hr/holidays",
+    "/workbench/hr/attendance/holidays",
+    # 员工：employees（花名册）/ employees/reminders（人事提醒）。花名册与提醒只给管理端。
+    "/workbench/hr/employees",
+    "/workbench/hr/employees/reminders",
+    # 培训（培训系统 2026-11-29）：人事组的第四个域，页内七栏（总览 / 课程 / 视频库 / 题库 /
+    # 考试 / 档案 / 数据），课程编辑器与视频库都在页内，不新增路由。员工端六页在「我的」组。
+    # 同一批：漏一条就是直连 uvicorn 硬导航 404。
+    "/workbench/hr/training",
     "/workbench/floor/zones",
     # 日常清单（2026-10-19 用户裁定：手机单独一页、电脑端仍是工作区页的右栏）。
     "/workbench/floor/zone-items",
@@ -1450,7 +1542,7 @@ SPA_PAGE_ROUTES = (
     "/workbench/floor/boards",
     "/workbench/floor/attire",
     "/workbench/floor/data",
-    # 卫生趋势（2026-10-05 用户裁定）：现场组的第八页 —— 前面七页都是「当下」、数据页是
+    # 卫生趋势（2026-10-05 用户裁定）：卫生组的第八页 —— 前面七页都是「当下」、数据页是
     # 台账，这一页回答「这周比上周好还是差」。同一批：漏一条就是直连 uvicorn 硬导航 404。
     "/workbench/floor/trend",
     # 票 07：后勤组的配方五页 —— 从独立域 `/recipe*` 搬进来（阅读面列表 / 沉浸阅读 /
@@ -1494,11 +1586,22 @@ SPA_PAGE_ROUTES = (
     "/workbench/kitchen/purchase/catalog",
     "/workbench/kitchen/purchase/analysis",
     "/workbench/kitchen/purchase/import",
+    # 菜品教学视频（ADR 0160）的独立五页在培训系统里下线：视频库并进培训管理
+    # 的「课程」页，员工端改走 `/workbench/staff/training/videos`。旧地址自然 404、
+    # 不留别名（`?next=` 里的老地址由前端换）。
     # 工作台「任务」（2026-11-11）：管理端两页（任务 / 定期任务）与员工端「我的任务」。
     # 同这一批：漏一条就是直连 uvicorn 硬导航 404（前端侧由 tests/test_spa_page_routes.py 双向盯住）。
     "/workbench/tasks",
     "/workbench/tasks/recurring",
     "/workbench/staff/tasks",
+    # 员工培训六页（2026-11-29）：我的培训 / 课程 / 章节 / 考试 / 视频库 / 档案。
+    # 章节与考试是沉浸页（standalone），仍套工作台壳。漏一条就是硬导航 404。
+    "/workbench/staff/training",
+    "/workbench/staff/training/course",
+    "/workbench/staff/training/chapter",
+    "/workbench/staff/training/exam",
+    "/workbench/staff/training/videos",
+    "/workbench/staff/training/archive",
     "/workbench/staff/today",
     "/workbench/staff/month",
     # 加班与补钟（票 01）：员工自己提一笔、看自己的记录与月度净时长。同这一批：
@@ -1529,6 +1632,14 @@ async def recipe_css():
     spa_css = os.path.join(spa_dir, "recipe.css")
     target = spa_css if os.path.exists(spa_css) else os.path.join(public_dir, "recipe.css")
     return FileResponse(target, media_type="text/css")
+
+@app.get("/training.css")
+async def training_css():
+    """培训页作用域样式（useScopedStylesheet 加载 /training.css）：优先取 dist 内构建产物。"""
+    spa_css = os.path.join(spa_dir, "training.css")
+    target = spa_css if os.path.exists(spa_css) else os.path.join(public_dir, "training.css")
+    return FileResponse(target, media_type="text/css")
+
 
 @app.get("/hygiene-admin.css")
 async def hygiene_admin_css():

@@ -20,6 +20,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRoute, useRouter } from 'vue-router'
 import { api } from '../../api/client.js'
 import LuyunDatePicker from '../../components/ui/LuyunDatePicker.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
 import { formatMonthDay, formatMonthDayChinese, formatQty, pad2, ratioText, severityText, todayText, weekdayText } from './purchaseUi.js'
 import PurchaseNav from './PurchaseNav.vue'
 
@@ -566,6 +567,10 @@ const suppliers = computed(() => {
   }
   return [...names].sort((a, b) => a.localeCompare(b, 'zh-Hans'))
 })
+const supplierFilterChoices = computed(() => [
+  { value: '', label: '全部供应商' },
+  ...suppliers.value.map((name) => ({ value: name, label: name })),
+])
 
 const filteredProducts = computed(() => {
   const query = productQuery.value.trim().toLowerCase()
@@ -644,6 +649,11 @@ watch(tab, (value) => {
 
 // ── 单品历史 ────────────────────────────────────────────────────────────────
 const PERIODS = [7, 14, 30, 60, 90, 180]
+const sortByChoices = [
+  { value: 'severity', label: '按严重度' },
+  { value: 'quantity', label: '按数量' },
+]
+const periodChoices = PERIODS.map((value) => ({ value, label: value + ' 天' }))
 const period = ref(14)
 const history = ref(null)
 const historyLoading = ref(false)
@@ -1165,10 +1175,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="pa-filter-row">
             <input v-model="keyword" type="search" class="pa-input" placeholder="筛选商品名称 / 编码 / 供应商" aria-label="筛选商品" />
-            <select v-model="sortBy" class="pa-select" aria-label="排序方式">
-              <option value="severity">按严重度</option>
-              <option value="quantity">按数量</option>
-            </select>
+            <LuyunSelect v-model="sortBy" aria-label="排序方式" :options="sortByChoices" />
           </div>
         </section>
 
@@ -1299,16 +1306,16 @@ onBeforeUnmount(() => {
         <div class="pa-filter-grid">
           <label class="pa-field">
             <span>供应商</span>
-            <select v-model="supplierFilter" class="pa-select">
-              <option value="">全部供应商</option>
-              <option v-for="name in suppliers" :key="name" :value="name">{{ name }}</option>
-            </select>
+            <LuyunSelect v-model="supplierFilter" aria-label="供应商" :options="supplierFilterChoices" />
           </label>
           <label class="pa-field">
             <span>周期</span>
-            <select class="pa-select" :value="period" @change="changePeriod(Number($event.target.value))">
-              <option v-for="value in PERIODS" :key="value" :value="value">{{ value }} 天</option>
-            </select>
+            <LuyunSelect
+              :model-value="period"
+              aria-label="周期"
+              :options="periodChoices"
+              @update:model-value="changePeriod(Number($event))"
+            />
           </label>
         </div>
         <div v-if="recentProducts.length" class="pa-recent">

@@ -217,7 +217,7 @@ def _spa_shell_index() -> Iterator[None]:
 class SpaPageRouteContractTest(unittest.TestCase):
     def test_router_registers_workbench_data(self):
         """缺陷锚点：前端确实注册了 `/workbench/floor/data`（票 05 前的 `/hygiene-data`，
-        票 04 起在 `/workbench/*`，票 05 起落进「现场」组）。"""
+        票 04 起在 `/workbench/*`，票 05 起落进「卫生」组）。"""
         self.assertIn("/workbench/floor/data", _router_page_paths())
 
     def test_router_parse_covers_every_registration_form(self):
@@ -227,9 +227,10 @@ class SpaPageRouteContractTest(unittest.TestCase):
         # （它的陈旧性由 `admin-web/src/router/__tests__/pageRoutes.test.js:199` 的 stale
         # 清单钉住），字面量组因此降到 9。**阈值下调要留痕：再少一条就该红。**
         self.assertGreaterEqual(len(by_form["path:"]), 9)
-        # 票 05：人事组四页与现场组七页各走一条工厂；花名册（人事）与数据页（现场）
-        # 分属两边 —— 工厂名换了，解析面照样要认得出路径。
-        self.assertIn("/workbench/hr/roster", by_form["workbenchHrPage"])
+        # 票 05：人事组与卫生组七页各走一条工厂。2026-11-29 人事九页收成四个域
+        # （排班 / 考勤 / 员工 / 培训），域根仍走 workbenchHrPage —— 解析面照样要认得出。
+        self.assertIn("/workbench/hr/scheduling", by_form["workbenchHrPage"])
+        self.assertIn("/workbench/hr/employees", by_form["workbenchHrPage"])
         self.assertIn("/workbench/floor/data", by_form["hygieneAdminPage"])
         self.assertEqual(
             {"hygieneStaffAuthPage": sorted(by_form["hygieneStaffAuthPage"])},
@@ -265,6 +266,11 @@ class SpaPageRouteContractTest(unittest.TestCase):
 
         票 08 把备货计划从管理后台的 `/prep-plan` 搬进同一组
         （`/workbench/kitchen/prep-plan`）：新地址进 new_paths，旧地址进 old_paths。
+
+        2026-11-29 人事九页收成四个域（排班 / 考勤 / 员工 / 培训），每个域一个页壳、
+        页内用 tab 切分面：九条 tab 地址都还是正式地址，旧的九条平铺地址（花名册 /
+        加班补钟审批 / 节假日日历等）进 old_paths，自然 404、不留别名。同日加班补钟
+        又从考勤域挪到排班域，挪动前的 /workbench/hr/attendance/overtime 也一并作废。
         """
         import main as main_module
 
@@ -272,12 +278,17 @@ class SpaPageRouteContractTest(unittest.TestCase):
             # 子应用根：票 06 之前仍渲染排班月历（清单里 group 标 home 的那一行），
             # 不许 404。
             "/workbench",
-            # 人事组（票 05）。
-            "/workbench/hr/calendar",
-            "/workbench/hr/inbox",
-            "/workbench/hr/shifts",
-            "/workbench/hr/roster",
-            # 现场组（票 05）。
+            # 人事四域（2026-11-29）：每个域根就是默认 tab。
+            "/workbench/hr/scheduling",
+            "/workbench/hr/scheduling/inbox",
+            "/workbench/hr/scheduling/shifts",
+            "/workbench/hr/scheduling/overtime",
+            "/workbench/hr/attendance",
+            "/workbench/hr/attendance/holidays",
+            "/workbench/hr/employees",
+            "/workbench/hr/employees/reminders",
+            "/workbench/hr/training",
+            # 卫生组（票 05）。
             "/workbench/floor/zones",
             "/workbench/floor/daily",
             "/workbench/floor/deep-clean",
@@ -285,7 +296,7 @@ class SpaPageRouteContractTest(unittest.TestCase):
             "/workbench/floor/boards",
             "/workbench/floor/attire",
             "/workbench/floor/data",
-            # 卫生趋势（2026-10-05 用户裁定）：现场组的第八页 —— 同批登记，漏一条就是
+            # 卫生趋势（2026-10-05 用户裁定）：卫生组的第八页 —— 同批登记，漏一条就是
             # 「点得进去、刷新 404」。
             "/workbench/floor/trend",
             # 票 03：员工三页搬进「我的」组，越权落点也是工作台里的一页。
@@ -333,6 +344,15 @@ class SpaPageRouteContractTest(unittest.TestCase):
             "/workbench/boards",
             "/workbench/data",
             "/workbench/attire",
+            # 2026-11-29：人事九页收成四个域之前的平铺地址。
+            "/workbench/hr/calendar",
+            "/workbench/hr/inbox",
+            "/workbench/hr/shifts",
+            "/workbench/hr/roster",
+            "/workbench/hr/reminders",
+            "/workbench/hr/overtime-review",
+            "/workbench/hr/attendance/overtime",
+            "/workbench/hr/holidays",
             # 票 07：配方五页的旧址（独立域 `/recipe*` 时代的正式地址）。
             "/recipe",
             "/recipe/detail",

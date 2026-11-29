@@ -196,6 +196,37 @@ PURCHASE_TABLES = (
     "purchase_product_code_changes",
 )
 
+# 菜品教学视频（迁移 0065，`.scratch/teaching-videos/`，ADR 0160 / 0161）：视频条目、
+# 版本、观看会话。三张表只有 `services/teaching/` 一个写入口，与 RECIPE_TABLES 同一个
+# 理由不进 ALL_TABLES —— 不该出现在 Admin 的通用业务表写入口；数据浏览器里只读列出
+# （分组「教学视频」）。
+TEACHING_TABLES = (
+    "teaching_videos",
+    "teaching_video_versions",
+    "teaching_watch_sessions",
+)
+
+# 培训系统（迁移 0066，.scratch/training-system/，ADR 0162–0165）：员工岗位、课程
+# 版本、章节、报名、进度、题库与考试、实操签核、设置。与 TEACHING_TABLES 同一个理由
+# 不进 ALL_TABLES —— 唯一写口是 services/training/，Admin 数据浏览器只读列出
+# （分组「培训」）。
+TRAINING_TABLES = (
+    "employee_stations",
+    "training_courses",
+    "training_course_versions",
+    "training_course_stations",
+    "training_chapters",
+    "training_questions",
+    "training_exams",
+    "training_enrollments",
+    "training_chapter_progress",
+    "training_exam_assignments",
+    "training_exam_tasks",
+    "training_exam_attempts",
+    "training_practical_submissions",
+    "training_settings",
+)
+
 # Admin DataTable exposes these tables read-only; their owning feature pages
 # remain the only supported write paths.
 ADMIN_READ_ONLY_TABLES = (
@@ -210,6 +241,8 @@ ADMIN_READ_ONLY_TABLES = (
     *WASTAGE_TABLES,
     *STAFF_MEAL_TABLES,
     *PURCHASE_TABLES,
+    *TEACHING_TABLES,
+    *TRAINING_TABLES,
 )
 
 # 表按域分组的口径：Admin 数据浏览器与「备份 → 这个包里装了什么」共用同一份，
@@ -246,6 +279,8 @@ TABLE_GROUPS = (
         "dining_traffic",
     )),
     ("recipe", "配方库", RECIPE_TABLES),
+    ("teaching", "教学视频", TEACHING_TABLES),
+    ("training", "培训", TRAINING_TABLES),
     ("hygiene", "卫生管理", HYGIENE_TABLES),
     ("scheduling", "排班", SCHEDULING_TABLES),
     ("wecom", "企微推送", (

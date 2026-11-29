@@ -5,6 +5,7 @@ import { getColumnLabel, isTimestampColumn } from '../../utils/adminLabels'
 import SvgIcon from '../SvgIcon.vue'
 import LuyunCheckbox from '../ui/LuyunCheckbox.vue'
 import LuyunNumberInput from '../ui/LuyunNumberInput.vue'
+import LuyunSelect from '../ui/LuyunSelect.vue'
 
 const props = defineProps({
   schema: { type: Array, required: true },
@@ -30,6 +31,12 @@ const editableColumns = computed(() =>
 
 const currentColumn = computed(() =>
   editableColumns.value.find((col) => col.name === selectedColumn.value) || null,
+)
+const columnChoices = computed(() =>
+  editableColumns.value.map((col) => ({ value: col.name, label: getColumnLabel(props.table, col.name) })),
+)
+const stationChoices = computed(() =>
+  stationsStore.list.map((station) => ({ value: station.id, label: station.name })),
 )
 
 function isNumericType(type) {
@@ -120,12 +127,12 @@ function submit() {
 
       <div class="form-row">
         <label>修改字段</label>
-        <select class="select" v-model="selectedColumn" required>
-          <option value="" disabled>-- 选择字段 --</option>
-          <option v-for="col in editableColumns" :key="col.name" :value="col.name">
-            {{ getColumnLabel(table, col.name) }}
-          </option>
-        </select>
+        <LuyunSelect
+          v-model="selectedColumn"
+          aria-label="修改字段"
+          :options="columnChoices"
+          placeholder="-- 选择字段 --"
+        />
       </div>
 
       <div v-if="currentColumn" class="form-row">
@@ -134,10 +141,13 @@ function submit() {
           <code style="color:var(--accent);margin-left:4px">{{ currentColumn.type }}</code>
         </label>
 
-        <select v-if="inputMode === 'station'" class="select" v-model="stationValue">
-          <option value="">-- 选择档口 --</option>
-          <option v-for="s in stationsStore.list" :key="s.id" :value="s.id">{{ s.name }}</option>
-        </select>
+        <LuyunSelect
+          v-if="inputMode === 'station'"
+          v-model="stationValue"
+          aria-label="选择档口"
+          :options="stationChoices"
+          placeholder="-- 选择档口 --"
+        />
 
         <label v-else-if="inputMode === 'toggle'" class="luyun-check-row" style="font-weight:500">
           <LuyunCheckbox v-model="toggleValue" />

@@ -24,17 +24,17 @@ const ROSTER_SOURCE = readFileSync(join(here, '../../hygiene/HygieneRosterView.v
 
 // 工作台三个壳的关系（B1 的小步之后）：
 //   - `WorkbenchLayout`（首页 / 后勤 / 我的）：一条顶栏，工作台级导航；
-//   - 人事壳（`SchedulingLayout`）与现场壳（`HygieneAdminLayout`）：各自的外壳还在，
+//   - 人事壳（`SchedulingLayout`）与卫生壳（`HygieneAdminLayout`）：各自的外壳还在，
 //     但**都渲染同一颗工作台级导航**（`components/workbench/WorkbenchNav.vue`，
 //     表来自 `utils/workbenchNav.js`）—— 于是「今天」在 11 个页面上都点得到（B2），
-//     两组原先互相开的那两扇单门（「现场 ›」/ rail 里的「人事」）随之撤掉：它们是
+//     两组原先互相开的那两扇单门（「卫生 ›」/ rail 里的「人事」）随之撤掉：它们是
 //     这一排导航的真子集，留着就是同一件事写两遍。
 // 断的是渲染出来的东西：有几条链接、href 是哪、当前项亮不亮。
 
 /** 页面壳的替身：花名册那一页的根节点跟真页面一样叫 `.roster-page`（下面有一条断言
  *  看壳的作用域标记有没有落到它身上）。 */
 function pageStub(page) {
-  const cls = page.path === '/workbench/hr/roster' ? 'roster-page' : 'page-stub'
+  const cls = page.path === '/workbench/hr/employees' ? 'roster-page' : 'page-stub'
   return { path: page.path, component: { template: `<div class="${cls}">${page.title}</div>` } }
 }
 
@@ -124,7 +124,7 @@ afterEach(() => {
 
 describe('人事壳（工作台级导航 + 本组四页）', () => {
   it('本组四页都在顶栏导航里，链接指向新地址（不是平铺的旧地址）', async () => {
-    const { wrapper } = await mountShell('hr', '/workbench/hr/calendar')
+    const { wrapper } = await mountShell('hr', '/workbench/hr/scheduling')
 
     const hrefs = wrapper.findAll('.wb-rail-item').map((item) => item.attributes('href'))
     expect(hrefs).toEqual(workbenchPagesOf('hr').map((page) => page.path))
@@ -133,20 +133,20 @@ describe('人事壳（工作台级导航 + 本组四页）', () => {
     }
   })
 
-  it('顶栏带上整排工作台级导航：今天 / 人事 / 现场 / 后勤 / 我的都在，落点正确（B1/B2）', async () => {
-    // 这一组原来只有本组四页的导航与一扇「现场 ›」，**没有任何一条回工作台首页的链接**
+  it('顶栏带上整排工作台级导航：今天 / 人事 / 卫生 / 后勤 / 我的都在，落点正确（B1/B2）', async () => {
+    // 这一组原来只有本组四页的导航与一扇「卫生 ›」，**没有任何一条回工作台首页的链接**
     // （href 全集里不含 `/workbench`）。现在顶栏并进整排工作台级导航（与
     // `WorkbenchLayout` 同一颗组件、同一张表），「今天」在人事四页上都点得到。
-    const { wrapper } = await mountShell('hr', '/workbench/hr/calendar', { identity: 'super' })
+    const { wrapper } = await mountShell('hr', '/workbench/hr/scheduling', { identity: 'super' })
 
     const hrefs = wrapper.findAll('.wb-nav-item').map((item) => item.attributes('href'))
     // 身份过滤照旧按**落点那一页**的 `audience` 走：店长这一档没有「我的」那一格
     // （员工三页是 `staff`），与 `WorkbenchLayout` 里的判定同一份代码。
-    // 2026-11-17：人事 / 现场 / 后勤 / 任务 组内都有多页，收成下拉钮；只有「今天」直链。
+    // 2026-11-17：人事 / 卫生 / 后勤 / 任务 组内都有多页，收成下拉钮；只有「今天」直链。
     expect(hrefs).toEqual([WORKBENCH_HOME])
     expect(wrapper.find(`.wb-nav-item[href="${WORKBENCH_HOME}"]`).exists()).toBe(true)
     expect(wrapper.findAll('.wb-nav-trigger').map((item) => item.text().replace('▾', '').trim()))
-      .toEqual(['人事', '现场', '后勤', '任务'])
+      .toEqual(['人事', '卫生', '后勤', '任务'])
     const kitchen = wrapper.findAll('.wb-nav-cell.is-dropdown')
       .find((cell) => cell.text().includes('后勤'))
     await kitchen.get('.wb-nav-trigger').trigger('click')
@@ -158,15 +158,15 @@ describe('人事壳（工作台级导航 + 本组四页）', () => {
   })
 
   it('牌子写「工作台」就指工作台首页（不再指本组首页）', async () => {
-    const { wrapper } = await mountShell('hr', '/workbench/hr/calendar')
+    const { wrapper } = await mountShell('hr', '/workbench/hr/scheduling')
 
     const brand = wrapper.get('.wb-brand')
     expect(brand.text()).toBe('工作台')
     expect(brand.attributes('href')).toBe(WORKBENCH_HOME)
   })
 
-  it('旧的「现场 ›」那扇门没了：跨组由工作台级导航接手（同一件事不写两遍）', async () => {
-    const { wrapper } = await mountShell('hr', '/workbench/hr/calendar')
+  it('旧的「卫生 ›」那扇门没了：跨组由工作台级导航接手（同一件事不写两遍）', async () => {
+    const { wrapper } = await mountShell('hr', '/workbench/hr/scheduling')
 
     expect(wrapper.find('.sched-field').exists()).toBe(false)
   })
@@ -174,18 +174,18 @@ describe('人事壳（工作台级导航 + 本组四页）', () => {
   it('顶栏挂着身份切换器（票 04 交接：店长在自己的页面里也要看得到自己在哪一档）', async () => {
     // 切换器现在**只显示当前身份**（2026-10-05 裁定），所以这个用例要给一个真的会话来定档；
     // 探针没回来、一个档位都不可用时它不渲染 —— 那是有意的（宁可空着，也不闪一个假身份）。
-    const { wrapper } = await mountShell('hr', '/workbench/hr/calendar', { identity: 'super' })
+    const { wrapper } = await mountShell('hr', '/workbench/hr/scheduling', { identity: 'super' })
 
     expect(wrapper.find('.wb-id').exists()).toBe(true)
     expect(wrapper.get('.wb-id').text()).toContain('超级管理员')
   })
 
   it('高亮跟着新分组走：站在花名册上，花名册那一格亮', async () => {
-    const { wrapper } = await mountShell('hr', '/workbench/hr/roster')
+    const { wrapper } = await mountShell('hr', '/workbench/hr/employees')
 
     const on = wrapper.findAll('.wb-rail-item').filter((item) => item.classes().includes('is-on'))
     expect(on).toHaveLength(1)
-    expect(on[0].attributes('href')).toBe('/workbench/hr/roster')
+    expect(on[0].attributes('href')).toBe('/workbench/hr/employees')
   })
 
   it('花名册的内边距由页面自己给：壳那条补丁随票 04 退场（值一字不差地搬过去）', () => {
@@ -214,21 +214,21 @@ describe('人事壳（工作台级导航 + 本组四页）', () => {
     // ③-2 之前这一条断的是「`.roster-page` 带着壳的作用域标记」（壳用直接子选择器给内边距）。
     // 三壳合一之后页面挂在统一壳的 `<main class="wb-main">` 里，作用域标记挂在那一层 ——
     // 所以这里断**挂载关系**（页面确实在壳的内容区里），内边距那条规则由上面那条源码断言钉住。
-    const { wrapper } = await mountShell('hr', '/workbench/hr/roster')
+    const { wrapper } = await mountShell('hr', '/workbench/hr/employees')
     expect(wrapper.get('.wb-main .roster-page').exists()).toBe(true)
   })
 })
 
-describe('现场壳（rail 八项 + 内容区顶上的工作台级导航）', () => {
-  it('rail 渲染的是现场壳自己那份名单，花名册不在其中（它现在是人事页）', async () => {
+describe('卫生壳（rail 八项 + 内容区顶上的工作台级导航）', () => {
+  it('rail 渲染的是卫生壳自己那份名单，花名册不在其中（它现在是人事页）', async () => {
     const { wrapper } = await mountShell('floor', '/workbench/floor/daily')
 
     const hrefs = wrapper.findAll('.wb-rail-item').map((item) => item.attributes('href'))
-    // **现场壳的 rail 不是从页面清单派生的**：人事壳那一侧才是 `workbenchPagesOf('hr')`，
-    // 现场壳读的是 `utils/hygieneCopy.js` 里手写的 `HYGIENE_ADMIN_NAV`。所以往现场组加页要
+    // **卫生壳的 rail 不是从页面清单派生的**：人事壳那一侧才是 `workbenchPagesOf('hr')`，
+    // 卫生壳读的是 `utils/hygieneCopy.js` 里手写的 `HYGIENE_ADMIN_NAV`。所以往卫生组加页要
     // **同时**动清单与那份手写名单 —— 只动一边，下面第二条断言就红。
     expect(hrefs).toEqual(HYGIENE_ADMIN_NAV.map((item) => item.path))
-    expect(hrefs).not.toContain('/workbench/hr/roster')
+    expect(hrefs).not.toContain('/workbench/hr/employees')
     // 两份名单**此刻是一致的**（2026-10-05 补上「卫生趋势」那一行之后）：这条把关系钉住，
     // 将来谁只往清单里加页、忘了 rail（页面敲 URL 进得去、导航里没入口），这里立刻红。
     expect([...HYGIENE_ADMIN_NAV].map((item) => item.path).sort()).toEqual(
@@ -236,7 +236,7 @@ describe('现场壳（rail 八项 + 内容区顶上的工作台级导航）', ()
     )
   })
 
-  it('内容区顶上是整排工作台级导航：今天 / 人事 / 现场 / 后勤 / 我的（B1/B2）', async () => {
+  it('内容区顶上是整排工作台级导航：今天 / 人事 / 卫生 / 后勤 / 我的（B1/B2）', async () => {
     // 这一组原来右边那扇「人事」门是**唯一**的跨组出口，回工作台的链接一条都没有。
     // 现在整排工作台导航在内容区顶上那条横条里（那一条右侧原先大片空着）。
     const { wrapper } = await mountShell('floor', '/workbench/floor/daily', { identity: 'super' })
@@ -248,17 +248,17 @@ describe('现场壳（rail 八项 + 内容区顶上的工作台级导航）', ()
     expect(hrefs).toEqual([WORKBENCH_HOME])
     expect(wrapper.find(`.wb-nav-item[href="${WORKBENCH_HOME}"]`).exists()).toBe(true)
     expect(wrapper.findAll('.wb-nav-trigger').map((item) => item.text().replace('▾', '').trim()))
-      .toEqual(['人事', '现场', '后勤', '任务'])
+      .toEqual(['人事', '卫生', '后勤', '任务'])
     const kitchen = wrapper.findAll('.wb-nav-cell.is-dropdown')
       .find((cell) => cell.text().includes('后勤'))
     await kitchen.get('.wb-nav-trigger').trigger('click')
     expect(kitchen.findAll('.wb-nav-menu-item').map((item) => item.attributes('href'))).toEqual([
       RECIPE_HOME_PATH, PREP_PLAN_PATH, STAFF_MEAL_PATH, PURCHASE_HOME_PATH, WASTAGE_ANALYSIS_PATH,
     ])
-    // rail 自己的名字跟着组名走：工作台 · 现场（2026-10-19 信息架构重排第二层：
-    // 管理端那一格从「卫生验收」收口成「现场」，与工作台导航里那一格同一个词 ——
+    // rail 自己的名字跟着组名走：工作台 · 卫生（2026-10-19 信息架构重排第二层：
+    // 管理端那一格从「卫生验收」收口成「现场」、2026-11-29 用户裁定改回「卫生」，与工作台导航里那一格同一个词 ——
     // 名单在 `utils/workbenchNav.js` 的 ADMIN_NAV_GROUPS 一处）。
-    expect(wrapper.get('.wb-rail').attributes('aria-label')).toBe('工作台 · 现场')
+    expect(wrapper.get('.wb-rail').attributes('aria-label')).toBe('工作台 · 卫生')
   })
 
   it('rail 里那扇单门「人事」没了：跨组由工作台级导航接手', async () => {
@@ -267,7 +267,7 @@ describe('现场壳（rail 八项 + 内容区顶上的工作台级导航）', ()
     expect(wrapper.find('.hy-tab-cross').exists()).toBe(false)
   })
 
-  it('品牌链接指工作台首页（牌子写的是「工作台」，不是现场组那一页）', async () => {
+  it('品牌链接指工作台首页（牌子写的是「工作台」，不是卫生组那一页）', async () => {
     const { wrapper } = await mountShell('floor', '/workbench/floor/boards')
 
     const brands = wrapper.findAll('.wb-brand')
@@ -288,7 +288,7 @@ describe('现场壳（rail 八项 + 内容区顶上的工作台级导航）', ()
 // spec 故事 37 / 47）。两个管理壳各挂一颗，行为只有一处（`useWorkbenchLogout`）。
 describe('工作台的外壳都有退出入口', () => {
   it('人事壳：点一下退管理端会话，落登录页并带上原页', async () => {
-    const { wrapper, router } = await mountShell('hr', '/workbench/hr/calendar', { identity: 'super' })
+    const { wrapper, router } = await mountShell('hr', '/workbench/hr/scheduling', { identity: 'super' })
 
     const exit = wrapper.get('.wb-exit')
     expect(exit.text()).toContain('退出')
@@ -298,10 +298,10 @@ describe('工作台的外壳都有退出入口', () => {
     const logout = callsTo('/api/auth/logout')
     expect(logout).toHaveLength(1)
     expect(router.currentRoute.value.path).toBe('/login')
-    expect(router.currentRoute.value.query.next).toBe('/workbench/hr/calendar')
+    expect(router.currentRoute.value.query.next).toBe('/workbench/hr/scheduling')
   })
 
-  it('现场壳：同一颗按钮、同一条行为', async () => {
+  it('卫生壳：同一颗按钮、同一条行为', async () => {
     const { wrapper, router } = await mountShell('floor', '/workbench/floor/daily', { identity: 'super' })
 
     await wrapper.get('.wb-exit').trigger('click')

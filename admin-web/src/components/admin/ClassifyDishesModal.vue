@@ -1,8 +1,9 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api } from '../../api/client'
 import { useStationsStore } from '../../stores/stations'
 import SvgIcon from '../SvgIcon.vue'
+import LuyunSelect from '../ui/LuyunSelect.vue'
 
 const emit = defineEmits(['close', 'saved'])
 const stationsStore = useStationsStore()
@@ -13,6 +14,9 @@ const error = ref('')
 const dishes = ref([]) // [{ name, isNew }]
 const assignments = ref({}) // name -> stationId
 const bulkStation = ref('')
+const stationChoices = computed(() =>
+  stationsStore.list.map((station) => ({ value: station.id, label: station.name })),
+)
 
 async function load() {
   loading.value = true
@@ -86,10 +90,12 @@ async function saveAll() {
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
           <span style="font-size:11px;color:var(--text-dim)">共 <b style="color:var(--text)">{{ dishes.length }}</b> 个菜品</span>
           <div style="margin-left:auto;display:flex;gap:6px">
-            <select class="select" v-model="bulkStation">
-              <option value="">— 批量选档口 —</option>
-              <option v-for="s in stationsStore.list" :key="s.id" :value="s.id">{{ s.name }}</option>
-            </select>
+            <LuyunSelect
+              v-model="bulkStation"
+              aria-label="批量选档口"
+              :options="stationChoices"
+              placeholder="— 批量选档口 —"
+            />
             <button class="btn btn-primary btn-sm" @click="applyBulk">批量应用</button>
           </div>
         </div>
@@ -113,15 +119,13 @@ async function saveAll() {
                 </td>
                 <td style="padding:6px 4px;font-size:12px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" :title="d.name">{{ d.name }}</td>
                 <td style="width:120px;padding:6px 4px">
-                  <select
-                    class="select"
-                    style="width:100%;font-size:11px"
-                    :value="assignments[d.name] || ''"
-                    @change="assign(d.name, $event.target.value)"
-                  >
-                    <option value="">— 选择档口 —</option>
-                    <option v-for="s in stationsStore.list" :key="s.id" :value="s.id">{{ s.name }}</option>
-                  </select>
+                  <LuyunSelect
+                    :model-value="assignments[d.name] || ''"
+                    aria-label="选择档口"
+                    :options="stationChoices"
+                    placeholder="— 选择档口 —"
+                    @update:model-value="assign(d.name, $event)"
+                  />
                 </td>
                 <td style="width:32px;padding:6px 10px 6px 4px;text-align:right">
                   <button class="btn btn-sm" title="向下填充" @click="fillDown(idx)"><SvgIcon name="chevron-down" :size="12" /></button>

@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { acceptTask, cancelTask, getTaskInstance, getTaskAssignees, reassignTask, rejectTask } from '../../api/tasks'
 import { POOL_OPTIONS, assigneeEmptyHint, assigneeText, filterEmployees, formatDeadlineLabel, photoHint, statusLabel, statusTone } from '../../utils/tasks'
+import LuyunCheckbox from '../ui/LuyunCheckbox.vue'
+import LuyunSelect from '../ui/LuyunSelect.vue'
 
 // 任务详情（票 02）：列表点进来的只读弹层，发布者/有任务管理能力的人可以在
 // 「还没有提交」时编辑或撤回。票 03 起这里再长出提交照片与验收区。
@@ -50,6 +52,10 @@ const reassignError = ref('')
 const catalogEmployees = computed(() =>
   filterEmployees(reassignCatalog.value.employees || [], reassignKeyword.value),
 )
+const reassignZoneChoices = computed(() => [
+  { value: '', label: '选工作区' },
+  ...(reassignCatalog.value.zones || []).map((zone) => ({ value: String(zone.id), label: zone.name })),
+])
 
 async function openReassign() {
   reassigning.value = true
@@ -346,10 +352,9 @@ async function doReject() {
                 :key="employee.id"
                 class="task-reassign-member"
               >
-                <input
-                  type="checkbox"
-                  :checked="reassignSelected.includes(employee.id)"
-                  @change="toggleReassignMember(employee.id)"
+                <LuyunCheckbox
+                  :model-value="reassignSelected.includes(employee.id)"
+                  @update:model-value="toggleReassignMember(employee.id)"
                 />
                 {{ employee.name }}
               </label>
@@ -358,21 +363,17 @@ async function doReject() {
             </div>
           </template>
           <template v-else>
-            <select v-model="reassignPoolKind" class="task-reassign-select">
-              <option v-for="option in POOL_OPTIONS" :key="option.value" :value="option.value">
-                {{ option.label }}
-              </option>
-            </select>
-            <select
+            <LuyunSelect
+              v-model="reassignPoolKind"
+              aria-label="从哪个池里找人"
+              :options="POOL_OPTIONS"
+            />
+            <LuyunSelect
               v-if="reassignPoolKind === 'zone_on_duty'"
               v-model="reassignZoneId"
-              class="task-reassign-select"
-            >
-              <option value="">选工作区</option>
-              <option v-for="zone in reassignCatalog.zones || []" :key="zone.id" :value="String(zone.id)">
-                {{ zone.name }}
-              </option>
-            </select>
+              aria-label="工作区"
+              :options="reassignZoneChoices"
+            />
           </template>
           <p v-if="reassignError" class="task-error" role="alert">{{ reassignError }}</p>
         </section>

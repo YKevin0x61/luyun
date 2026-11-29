@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { api } from '../../api/client'
 import SvgIcon from '../SvgIcon.vue'
 import { useModalA11y } from '../../composables/useModalA11y'
+import LuyunSelect from '../ui/LuyunSelect.vue'
 
 const props = defineProps({
   mode: { type: String, default: 'report' }, // 'report' | 'semi'
@@ -13,6 +14,13 @@ const boxRef = useModalA11y(() => emit('close'))
 
 const webhooks = ref([])
 const selectedWebhook = ref('')
+const webhookChoices = computed(() => [
+  { value: '', label: '— 选择 webhook —' },
+  ...webhooks.value.map((webhook) => ({
+    value: webhook.id,
+    label: webhook.name + ' · ' + webhook.webhook_url_masked,
+  })),
+])
 const sending = ref(false)
 const status = ref('加载 webhook...')
 const canSend = computed(() => Boolean(selectedWebhook.value) && !sending.value)
@@ -73,10 +81,7 @@ async function send() {
       <p style="font-size:12px;color:var(--text-dim);margin-bottom:8px">
         {{ mode === 'semi' ? '发送的是当前日期、档口筛选下的半成品用量。' : '发送的是当前日期、档口筛选下的文字版报表。' }}
       </p>
-      <select class="select" v-model="selectedWebhook" style="width:100%">
-        <option value="">— 选择 webhook —</option>
-        <option v-for="w in webhooks" :key="w.id" :value="w.id">{{ w.name }} · {{ w.webhook_url_masked }}</option>
-      </select>
+      <LuyunSelect v-model="selectedWebhook" aria-label="选择 webhook" :options="webhookChoices" />
       <p style="font-size:12px;color:var(--text-dim);margin-top:8px">{{ status }}</p>
       <div class="modal-footer">
         <button class="btn" @click="emit('close')">关闭</button>

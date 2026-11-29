@@ -219,10 +219,21 @@ describe('表单控件的程序化名称（U10）', () => {
 
     await openTab(wrapper, '发送记录')
     for (const label of ['按内容类型筛选', '按目标渠道筛选', '按状态筛选']) {
-      expect(wrapper.find(`select[aria-label="${label}"]`).exists(), `缺 ${label}`).toBe(true)
+      const trigger = wrapper.find(`.luyun-select-trigger[aria-label="${label}"]`)
+      expect(trigger.exists(), `缺 ${label}`).toBe(true)
+      // 自绘下拉的程序化名称落在触发按钮与 listbox 两处
+      await trigger.trigger('click')
+      expect(
+        wrapper.find(`[role="listbox"][aria-label="${label}"]`).exists(),
+        `${label} 打开后没有对应的 listbox`,
+      ).toBe(true)
+      await trigger.trigger('click')
     }
 
     await openTab(wrapper, '变更历史')
-    expect(wrapper.find('select[aria-label="按对象类型筛选"]').exists()).toBe(true)
+    const trigger = wrapper.find('.luyun-select-trigger[aria-label="按对象类型筛选"]')
+    expect(trigger.exists(), '缺 按对象类型筛选').toBe(true)
+    await trigger.trigger('click')
+    expect(wrapper.find('[role="listbox"][aria-label="按对象类型筛选"]').exists()).toBe(true)
   })
 })

@@ -12,10 +12,10 @@ import {
  * 花名册的「管理权限」（2026-10 改版：动作搬进编辑抽屉）。
  *
  * 三件事在这一组里压死：
- * 1. **管理权限可勾的只有员工端真有执行点的八项**（厨房采购单独一勾）；只读那七项
+ * 1. **管理权限可勾的只有员工端真有执行点的九项**（厨房采购单独一勾）；只读那七项
  *    **整块不渲染** —— 名字、说明、连 `title` 都不给（design §3.4）。页面不显示 ≠ 键可以抹掉，
  *    见第 4 条。
- * 2. **「管理权限」是开关**（2026-11-17 用户裁定）：关着时下面八项灰掉不可勾，关掉会
+ * 2. **「管理权限」是开关**（2026-11-17 用户裁定）：关着时下面九项灰掉不可勾，关掉会
  *    清空已勾的项；厨房采购是独立的一勾，普通员工也能直接勾，不受这个开关管（ADR 0158）。
  *    开关只活在草稿里，页面仍不 PATCH `permission`（服务端按 admin_caps 派生标签）。
  * 3. **勾选不发请求**：点「保存」才发**一次** PATCH，`admin_caps` 是整组（归一化成契约顺序），
@@ -104,7 +104,7 @@ async function openDrawer(wrapper) {
 const MANAGEMENT_DEFS = ADMIN_CAP_STAFF_DEFS.filter((cap) => cap.key !== 'purchase')
 
 function capBoxes(wrapper) {
-  return wrapper.findAll('.roster-cap input')
+  return wrapper.findAll('.roster-cap [role="checkbox"]')
 }
 
 function saveButton(wrapper) {
@@ -112,7 +112,7 @@ function saveButton(wrapper) {
 }
 
 describe('花名册 · 管理权限（抽屉）', () => {
-  it('可勾的管理权限是员工端真正生效的八项；厨房采购单独一勾，普通员工也能直接勾', async () => {
+  it('可勾的管理权限是员工端真正生效的九项；厨房采购单独一勾，普通员工也能直接勾', async () => {
     const wrapper = await mountRoster()
     await openDrawer(wrapper)
 
@@ -123,18 +123,18 @@ describe('花名册 · 管理权限（抽屉）', () => {
     // 普通员工（admin_caps 为空）：管理权限的具体权限整块不渲染，但厨房采购始终可勾。
     expect(wrapper.findAll('.roster-caps')).toHaveLength(0)
     expect(wrapper.text()).not.toContain('具体权限')
-    const purchase = wrapper.get('.roster-purchase input')
-    expect(purchase.element.checked).toBe(false)
-    expect(purchase.element.disabled).toBe(false)
+    const purchase = wrapper.get('.roster-purchase [role="checkbox"]')
+    expect(purchase.attributes('aria-checked')).toBe('false')
+    expect(purchase.attributes('disabled')).toBeUndefined()
 
     // 打开开关才轮到勾管理权限。
-    await wrapper.get('.roster-cap-toggle-input').setValue(true)
+    await wrapper.get('.roster-cap-toggle-input').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('管理员')
     expect(wrapper.findAll('.roster-cap').map((node) => node.text()))
       .toEqual(MANAGEMENT_DEFS.map((item) => item.label))
-    expect(capBoxes(wrapper)).toHaveLength(8)
-    expect(capBoxes(wrapper).every((box) => box.element.disabled)).toBe(false)
+    expect(capBoxes(wrapper)).toHaveLength(9)
+    expect(capBoxes(wrapper).every((box) => box.attributes('disabled') === undefined)).toBe(true)
     // 只是打开开关、一项没勾：提示出来（这种草稿保存后仍是普通员工）。
     expect(wrapper.text()).toContain('勾一项才算管理员')
 
@@ -146,18 +146,18 @@ describe('花名册 · 管理权限（抽屉）', () => {
     const wrapper = await mountRoster()
     await openDrawer(wrapper)
 
-    expect(capBoxes(wrapper).filter((box) => box.element.checked)).toHaveLength(2)
+    expect(capBoxes(wrapper).filter((box) => box.attributes('aria-checked') === 'true')).toHaveLength(2)
     expect(wrapper.text()).toContain('管理员')
 
-    await wrapper.get('.roster-cap-toggle-input').setValue(false)
+    await wrapper.get('.roster-cap-toggle-input').trigger('click')
     await flushPromises()
 
     // 关掉后具体权限整块消失；再打开回来，之前勾的两项已经清空。
     expect(wrapper.findAll('.roster-caps')).toHaveLength(0)
     expect(wrapper.text()).toContain('普通员工')
-    await wrapper.get('.roster-cap-toggle-input').setValue(true)
+    await wrapper.get('.roster-cap-toggle-input').trigger('click')
     await flushPromises()
-    expect(capBoxes(wrapper).filter((box) => box.element.checked)).toHaveLength(0)
+    expect(capBoxes(wrapper).filter((box) => box.attributes('aria-checked') === 'true')).toHaveLength(0)
 
     await saveButton(wrapper).trigger('click')
     await flushPromises()
@@ -171,7 +171,7 @@ describe('花名册 · 管理权限（抽屉）', () => {
     const wrapper = await mountRoster()
     await openDrawer(wrapper)
     // 普通员工时具体权限整块不显示，先开成管理员再看渲染出来的内容。
-    await wrapper.get('.roster-cap-toggle-input').setValue(true)
+    await wrapper.get('.roster-cap-toggle-input').trigger('click')
     await flushPromises()
 
     // 只看「管理权限」那一块（整页里「花名册」这四个字到处都是 —— 页面标题、分组名、
@@ -190,13 +190,13 @@ describe('花名册 · 管理权限（抽屉）', () => {
     const wrapper = await mountRoster()
     await openDrawer(wrapper)
     // 普通员工默认勾不动，先把自己开成管理员。
-    await wrapper.get('.roster-cap-toggle-input').setValue(true)
+    await wrapper.get('.roster-cap-toggle-input').trigger('click')
     await flushPromises()
     const boxes = capBoxes(wrapper)
 
     // 故意与契约顺序反着勾：先「整改单」（第 3 项）再「日常验收」（第 1 项）。
-    await boxes[2].setValue(true)
-    await boxes[0].setValue(true)
+    await boxes[2].trigger('click')
+    await boxes[0].trigger('click')
     await flushPromises()
 
     // 勾选期间一个请求都不该发。
@@ -223,10 +223,10 @@ describe('花名册 · 管理权限（抽屉）', () => {
     await openDrawer(wrapper)
 
     // 界面上看不见 data / boards 的勾。
-    expect(capBoxes(wrapper)).toHaveLength(8)
+    expect(capBoxes(wrapper)).toHaveLength(9)
 
     // 再加一项「专项验收」，然后保存。
-    await capBoxes(wrapper)[1].setValue(true)
+    await capBoxes(wrapper)[1].trigger('click')
     await flushPromises()
     await saveButton(wrapper).trigger('click')
     await flushPromises()
@@ -242,15 +242,15 @@ describe('花名册 · 管理权限（抽屉）', () => {
   it('保存中开关禁用，成功后草稿同步成服务端返回值，并给一次 role="status" 的反馈', async () => {
     const wrapper = await mountRoster()
     await openDrawer(wrapper)
-    await wrapper.get('.roster-cap-toggle-input').setValue(true)
+    await wrapper.get('.roster-cap-toggle-input').trigger('click')
     await flushPromises()
-    await capBoxes(wrapper)[2].setValue(true)
+    await capBoxes(wrapper)[2].trigger('click')
     await flushPromises()
 
     patchGate = new Promise((resolve) => { patchGateRelease = resolve })
     await saveButton(wrapper).trigger('click')
     await flushPromises()
-    expect(capBoxes(wrapper)[2].element.disabled).toBe(true)
+    expect(capBoxes(wrapper)[2].attributes('disabled')).toBeDefined()
 
     patchGateRelease()
     await flushPromises()
@@ -259,9 +259,9 @@ describe('花名册 · 管理权限（抽屉）', () => {
     // 服务端只回了 daily_review：界面跟着它走，不再是我勾的那一项。
     expect(patchCalls).toHaveLength(1)
     const boxes = capBoxes(wrapper)
-    expect(boxes[0].element.checked).toBe(true)
-    expect(boxes[2].element.checked).toBe(false)
-    expect(boxes[0].element.disabled).toBe(false)
+    expect(boxes[0].attributes('aria-checked')).toBe('true')
+    expect(boxes[2].attributes('aria-checked')).toBe('false')
+    expect(boxes[0].attributes('disabled')).toBeUndefined()
 
     // 保存成功要有一次可见反馈（真机实测：原来页面上什么都不变）。
     const hint = wrapper.get('.roster-saved')
@@ -311,9 +311,9 @@ describe('花名册 · 管理权限（抽屉）', () => {
     expect(chip.attributes('title')).toBe('员工能力与管理权限的实际项数')
 
     await openDrawer(wrapper)
-    const purchase = wrapper.get('.roster-purchase input')
-    expect(purchase.element.checked).toBe(true)
-    expect(purchase.element.disabled).toBe(false)
+    const purchase = wrapper.get('.roster-purchase [role="checkbox"]')
+    expect(purchase.attributes('aria-checked')).toBe('true')
+    expect(purchase.attributes('disabled')).toBeUndefined()
     // 管理权限一项都没有：开关关着，具体权限整块不显示。
     expect(wrapper.findAll('.roster-caps')).toHaveLength(0)
 
@@ -324,7 +324,7 @@ describe('花名册 · 管理权限（抽屉）', () => {
     const wrapper = await mountRoster()
     await openDrawer(wrapper)
 
-    await wrapper.get('.roster-purchase input').setValue(true)
+    await wrapper.get('.roster-purchase [role="checkbox"]').trigger('click')
     await flushPromises()
     expect(patchCalls).toHaveLength(0)
 

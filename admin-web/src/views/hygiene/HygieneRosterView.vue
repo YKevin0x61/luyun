@@ -21,6 +21,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import QRCode from 'qrcode'
 import ConfirmDialog from '../../components/admin/ConfirmDialog.vue'
 import LuyunDatePicker from '../../components/ui/LuyunDatePicker.vue'
+import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
 import { api } from '../../api/client'
 import { useHygieneRealtime } from '../../composables/useHygieneRealtime'
 import {
@@ -241,7 +242,7 @@ function onKeydown(event) {
 
 onMounted(() => {
   // 本页原来没设过标题，浏览器 tab 一直停在「厨务管家 · 管理后台」（真机走查）。
-  document.title = workbenchDocumentTitle(pageTitle('/workbench/hr/roster'))
+  document.title = workbenchDocumentTitle(pageTitle('/workbench/hr/employees'))
   hygieneDay.load().catch(() => {})
   loadRoster()
   document.addEventListener('keydown', onKeydown)
@@ -295,6 +296,15 @@ function toggleAdminEnabled(on) {
   if (!draft.value || busy.value) return
   draft.value.admin_enabled = Boolean(on)
   if (!on) draft.value.admin_caps = []
+}
+
+/** 具体权限的一项：保持数组语义，仍按契约顺序归一（与原生多选 checkbox 的 v-model 同口径）。 */
+function toggleAdminCap(key, on) {
+  if (!draft.value || busy.value) return
+  const next = new Set(draft.value.admin_caps)
+  if (on) next.add(key)
+  else next.delete(key)
+  draft.value.admin_caps = normalizeCaps([...next])
 }
 
 function salaryValue(raw) {
@@ -1121,7 +1131,7 @@ async function copyInvite() {
                 class="roster-purchase-check"
                 title="普通员工也能勾：按岗位下单、看全店采购单与今日汇总；改单与管理页仍只认管理端"
               >
-                <input v-model="draft.purchase_enabled" type="checkbox" :disabled="busy">
+                <LuyunCheckbox v-model="draft.purchase_enabled" :disabled="busy" />
                 <span>给这名员工开厨房采购</span>
               </label>
               <p class="roster-purchase-note">只开这一项不会变成管理员。改单、完成核对、商品与供应商、采购分析、数据迁移仍只认管理端。</p>
@@ -1133,15 +1143,12 @@ async function copyInvite() {
                 <span v-if="adminCapsHint" class="roster-field-note">{{ adminCapsHint }}</span>
               </span>
               <span class="roster-cap-toggle" :class="{ 'is-on': draft.admin_enabled }">
-                <input
-                  type="checkbox"
-                  role="switch"
+                <LuyunCheckbox
+                  :model-value="Boolean(draft.admin_enabled)"
                   class="roster-cap-toggle-input"
-                  :aria-checked="draft.admin_enabled ? 'true' : 'false'"
-                  :checked="Boolean(draft.admin_enabled)"
                   :disabled="busy"
-                  @change="toggleAdminEnabled($event.target.checked)"
-                >
+                  @update:model-value="toggleAdminEnabled($event)"
+                />
                 <span class="roster-cap-toggle-track" aria-hidden="true"></span>
                 <span class="roster-cap-toggle-text">{{ draft.admin_enabled ? '管理员' : '普通员工' }}</span>
               </span>
@@ -1156,12 +1163,11 @@ async function copyInvite() {
                   class="roster-cap"
                   :title="cap.note"
                 >
-                  <input
-                    v-model="draft.admin_caps"
-                    type="checkbox"
-                    :value="cap.key"
+                  <LuyunCheckbox
+                    :model-value="draft.admin_caps.includes(cap.key)"
                     :disabled="busy"
-                  >
+                    @update:model-value="toggleAdminCap(cap.key, $event)"
+                  />
                   <span>{{ cap.label }}</span>
                 </label>
               </div>
@@ -1778,8 +1784,8 @@ async function copyInvite() {
 .roster-page .roster-purchase { min-width: 0; margin: 0; padding: .55rem .7rem; border: var(--edge-w, 2px) solid var(--edge); border-radius: .5rem; background: var(--surface-2); display: flex; flex-direction: column; gap: .3rem; }
 .roster-page .roster-purchase-title { padding: 0; font-size: .76rem; font-weight: 600; color: var(--ink-faint); }
 .roster-page .hy-person-fields .roster-purchase-check { flex-direction: row; align-items: center; gap: .5rem; min-height: 44px; font-size: .8rem; color: var(--ink); cursor: pointer; }
-.roster-page .roster-purchase-check input { flex: 0 0 auto; width: 16px; height: 16px; margin: 0; accent-color: var(--action); }
-.roster-page .roster-purchase-check input:disabled { cursor: not-allowed; }
+.roster-page .roster-purchase-check .luyun-checkbox { flex: 0 0 auto; margin: 0; }
+.roster-page .roster-purchase-check .luyun-checkbox:disabled { cursor: not-allowed; }
 .roster-page .roster-purchase-note { margin: 0; color: var(--ink-faint); font-size: .72rem; font-weight: 500; line-height: 1.45; }
 .roster-page .roster-caps-title { padding: 0; font-size: .76rem; font-weight: 600; color: var(--ink-faint); }
 .roster-page .roster-caps-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: .15rem .7rem; max-width: 44rem; }
@@ -1787,9 +1793,9 @@ async function copyInvite() {
   display: flex; flex-direction: row; align-items: center; gap: .4rem;
   min-height: 34px; font-weight: 600; color: var(--ink); cursor: pointer;
 }
-.roster-page .roster-cap input { flex: 0 0 auto; width: 16px; height: 16px; margin: 0; accent-color: var(--action); }
+.roster-page .roster-cap .luyun-checkbox { flex: 0 0 auto; margin: 0; }
 .roster-page .roster-cap span { min-width: 0; }
-/* 管理权限开关：滑轨 + 圆点。原生 checkbox 透明铺满整条 —— 键盘、读屏、触控都还靠它，
+/* 管理权限开关：滑轨 + 圆点。自绘 checkbox 透明铺满整条 —— 键盘、读屏、触控都还靠它，
    44px 的触控下限也由它撑着（designGuard 只拦 min-height < 44 的控件）。 */
 .roster-page .roster-cap-toggle { position: relative; display: inline-flex; align-items: center; gap: .6rem; min-height: 44px; padding: .3rem .8rem .3rem .4rem; border: var(--edge-w, 2px) solid var(--edge); border-radius: .5rem; background: var(--surface-2); }
 .roster-page .roster-cap-toggle-input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
@@ -1803,8 +1809,8 @@ async function copyInvite() {
 .roster-page .roster-cap-toggle.is-on .roster-cap-toggle-track::after { transform: translateX(18px); }
 .roster-page .roster-cap-toggle-input:focus-visible ~ .roster-cap-toggle-track { outline: 2px solid var(--action); outline-offset: 2px; }
 .roster-page .roster-cap-toggle-text { font-weight: 600; }
-.roster-page .roster-cap input:disabled { cursor: not-allowed; }
-.roster-page .roster-cap:has(input:disabled) { cursor: not-allowed; color: var(--ink-faint); }
+.roster-page .roster-cap .luyun-checkbox:disabled { cursor: not-allowed; }
+.roster-page .roster-cap:has(.luyun-checkbox:disabled) { cursor: not-allowed; color: var(--ink-faint); }
 
 @keyframes roster-slide {
   from { transform: translateX(16px); opacity: .6; }

@@ -65,7 +65,7 @@ afterEach(() => {
 
 describe('花名册 · ?q= 预填搜索', () => {
   it('带着 ?q=王强 进来：搜索框预填、列表只剩王强', async () => {
-    window.history.replaceState({}, '', '/workbench/hr/roster?q=王强')
+    window.history.replaceState({}, '', '/workbench/hr/employees?q=王强')
 
     const wrapper = mount(HygieneRosterView, { global: { plugins: [createPinia()] } })
     await flushPromises()
@@ -80,7 +80,7 @@ describe('花名册 · ?q= 预填搜索', () => {
   })
 
   it('没有 ?q= 时不预填，整份名单都在', async () => {
-    window.history.replaceState({}, '', '/workbench/hr/roster')
+    window.history.replaceState({}, '', '/workbench/hr/employees')
 
     const wrapper = mount(HygieneRosterView, { global: { plugins: [createPinia()] } })
     await flushPromises()

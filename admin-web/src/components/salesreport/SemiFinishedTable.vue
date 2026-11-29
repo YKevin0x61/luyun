@@ -1,8 +1,10 @@
 <script setup>
 import { computed, ref } from 'vue'
+import { useConfirm } from '../../composables/useConfirm'
 import { buildSemiReportText, downloadTextFile } from '../../utils/salesReportText'
 import SvgIcon from '../SvgIcon.vue'
 
+const { alert } = useConfirm()
 const props = defineProps({
   semiFinished: { type: Array, default: () => [] },
   reportData: { type: Object, default: null },
@@ -23,7 +25,7 @@ const filtered = computed(() => {
 
 function download() {
   if (!props.reportData) {
-    window.alert('请先查询报表')
+    alert('请先查询报表')
     return
   }
   const { start, end } = props.reportData.date_range
@@ -32,12 +34,12 @@ function download() {
 
 function doPrint() {
   if (!props.reportData) {
-    window.alert('请先查询报表')
+    alert('请先查询报表')
     return
   }
   const win = window.open('', '_blank')
   if (!win) {
-    window.alert('浏览器阻止了打印窗口')
+    alert('浏览器阻止了打印窗口')
     return
   }
   const text = buildSemiReportText(props.reportData)

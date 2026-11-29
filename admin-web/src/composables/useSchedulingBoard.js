@@ -91,7 +91,17 @@ export function useSchedulingBoard() {
       monthValue.value = data.month
       // 选中那天：今天在这个月就选今天，否则选 1 号（原型 B 一进来就是「今天」那格）。
       const inMonth = (data.days || []).some((day) => day.business_date === data.today)
-      selectedDate.value = inMonth && data.today ? data.today : (data.days[0] || {}).business_date || ''
+      // 静默重读（实时 nudge 触发的）是**同步数据**，用户并没有换月：选中的那天还在这
+      // 个月里就不能跟着跳走。否则店长刚在月历里点开某天改完，写入广播回来的那条 nudge
+      // 会把他踢回今天 / 1 号，看上去像「改了没生效」或者「页面自己乱了」。
+      // 换月（非静默）仍按上面那条规则重新落座，选中那天已经不在这个月也照样重选。
+      const keepDay =
+        silent && selectedDate.value && (data.days || []).some((day) => day.business_date === selectedDate.value)
+      selectedDate.value = keepDay
+        ? selectedDate.value
+        : inMonth && data.today
+          ? data.today
+          : (data.days[0] || {}).business_date || ''
       await loadDay(selectedDate.value)
     } catch (err) {
       if (seq !== calendarSeq) return
@@ -602,6 +612,29 @@ export function useSchedulingBoard() {
     }
   }
 
+  /** 销掉已批请假里的某一天（2026-11-29）：那天店长又跟人说好来上班了。
+   *  不是排班写口 —— 已批的假在六个写口里是硬闸（`leave_approved`），走审批侧的反向
+   *  动作。`shiftId` 空 = 按轮转规则回填；给了班次就顺手把那一天改成那个班。
+   *  同 `saveOverride`：只返回结果，重读交给页面，失败把服务端原话写进 `editError`。 */
+  async function revokeLeaveDay({ requestId, day, shiftId } = {}) {
+    overrideBusy.value = true
+    editError.value = ''
+    try {
+      const payload = { business_date: day }
+      if (shiftId !== '' && shiftId !== null && shiftId !== undefined) {
+        payload.shift_id = Number(shiftId)
+      }
+      await api.post(`/api/scheduling/requests/${requestId}/revoke`, payload)
+      return true
+    } catch (err) {
+      // 「这一天已经销过假了」「这天已经不是请假了」这类原话照转，别用「操作失败」盖掉。
+      editError.value = err.message || '这天的假没销掉'
+      return false
+    } finally {
+      overrideBusy.value = false
+    }
+  }
+
   /** 换周时把上一批的撤销快照丢掉（它属于看不见的那一周）。 */
   function dropUndo() {
     pickUndo.value = null
@@ -661,6 +694,7 @@ export function useSchedulingBoard() {
     undo,
     saveOverride,
     deleteOverride,
+    revokeLeaveDay,
     dropUndo,
     dispose,
   }

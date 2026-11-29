@@ -43,7 +43,9 @@ class ResidentTaskAccountingTest(unittest.TestCase):
             main_module.RESIDENT_TASK_TOTAL,
             main_module.BUSINESS_LOOP_TASK_COUNT + main_module.AUXILIARY_RESIDENT_TASK_COUNT,
         )
-        self.assertEqual(main_module.RESIDENT_TASK_TOTAL, 14)
+        # 2026-11-29 教学视频转码队列（辅助 task，队列内部起 task）加入清单：14 → 15；
+        # 同一轮培训系统的实操视频转码队列再 +1：15 → 16。
+        self.assertEqual(main_module.RESIDENT_TASK_TOTAL, 16)
         # 断言**内容集合**而不只是数量：标签是注册与关闭共用的键，少一个/写错一个字
         # 都会让某个常驻 task 在关闭时被当成业务循环 cancel，或反过来漏登记。
         self.assertEqual(
@@ -54,6 +56,8 @@ class ResidentTaskAccountingTest(unittest.TestCase):
                 "磁盘守护",
                 "realtime Redis 订阅",
                 "日志落库消费者",
+                "教学视频转码",
+                "培训实操转码",
             },
         )
 

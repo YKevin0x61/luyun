@@ -4,6 +4,7 @@ import { getColumnLabel, isAutoColumn } from '../../utils/adminLabels'
 import { useEscapeClose } from '../../composables/useEscapeClose'
 import SvgIcon from '../SvgIcon.vue'
 import LuyunCheckbox from '../ui/LuyunCheckbox.vue'
+import LuyunSelect from '../ui/LuyunSelect.vue'
 
 const props = defineProps({
   schema: { type: Array, required: true },
@@ -22,6 +23,13 @@ const form = reactive({
   default_value: '',
 })
 const error = ref('')
+const columnTypeChoices = [
+  { value: 'TEXT', label: 'TEXT' },
+  { value: 'INTEGER', label: 'INTEGER' },
+  { value: 'REAL', label: 'REAL' },
+  { value: 'NUMERIC', label: 'NUMERIC' },
+  { value: 'BLOB', label: 'BLOB' },
+]
 
 function submitAdd() {
   error.value = ''
@@ -85,13 +93,11 @@ function requestDrop(columnName) {
       </div>
       <div class="form-row">
         <label>类型</label>
-        <select class="select" v-model="form.column_type">
-          <option value="TEXT">TEXT</option>
-          <option value="INTEGER">INTEGER</option>
-          <option value="REAL">REAL</option>
-          <option value="NUMERIC">NUMERIC</option>
-          <option value="BLOB">BLOB</option>
-        </select>
+        <LuyunSelect
+          v-model="form.column_type"
+          aria-label="字段类型"
+          :options="columnTypeChoices"
+        />
       </div>
       <div class="form-row">
         <label class="luyun-check-row" style="display:flex;align-items:center;gap:6px">

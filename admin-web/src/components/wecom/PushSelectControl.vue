@@ -19,6 +19,7 @@ import {
 import { ControlWrapper, useVanillaControl } from '@jsonforms/vue-vanilla'
 
 import { splitEmptySelectOption } from '../../utils/jsonFormsControls'
+import LuyunSelect from '../ui/LuyunSelect.vue'
 
 const props = defineProps({ ...rendererProps() })
 
@@ -50,8 +51,27 @@ const isFocused = ref(false)
 const options = computed(() => (control.value && control.value.options) || [])
 const emptyOption = computed(() => splitEmptySelectOption(options.value))
 
-function onChange(event) {
-  active.value.onChange(event)
+// 自绘下拉的选项：第一项固定是「清空/空值」那一项（文案取 schema 里空值选项的 title，
+// 没有就是空文案，与 vanilla 硬编码的那个空 option 等价），其余照 control.options 展平。
+const selectChoices = computed(() => [
+  { value: '', label: emptyOption.value.emptyLabel },
+  ...emptyOption.value.options.map((optionElement) => ({
+    value: optionElement.value,
+    label: optionElement.label,
+  })),
+])
+
+/**
+ * 自绘下拉只回传「选中的值」。vanilla 的 onChange 读的是原生 DOM 事件的 target.value
+ * 与 target.selectedIndex，所以这里合成一个同形状的 target：selectedIndex 供 adaptTarget
+ * 判断「是不是点了第一项（清空）」。选中值本身仍按 String 比较定位，避免 const 是数字
+ * 时取不到下标。
+ */
+function onPick(value) {
+  const selectedIndex = selectChoices.value.findIndex(
+    (optionElement) => String(optionElement.value) === String(value),
+  )
+  active.value.onChange({ target: { value, selectedIndex: Math.max(selectedIndex, 0) } })
 }
 </script>
 
@@ -62,24 +82,12 @@ function onChange(event) {
     :is-focused="isFocused"
     :applied-options="appliedOptions"
   >
-    <select
+    <LuyunSelect
       :id="control.id + '-input'"
-      :class="styles.control.select"
-      :value="control.data"
+      :model-value="control.data ?? ''"
+      :options="selectChoices"
       :disabled="!control.enabled"
-      :autofocus="appliedOptions.focus"
-      @change="onChange"
-      @focus="isFocused = true"
-      @blur="isFocused = false"
-    >
-      <option key="empty" value="" :class="styles.control.option">{{ emptyOption.emptyLabel }}</option>
-      <option
-        v-for="optionElement in emptyOption.options"
-        :key="optionElement.value"
-        :value="optionElement.value"
-        :label="optionElement.label"
-        :class="styles.control.option"
-      ></option>
-    </select>
+      @update:model-value="onPick"
+    />
   </ControlWrapper>
 </template>

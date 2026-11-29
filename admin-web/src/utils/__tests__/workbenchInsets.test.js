@@ -99,7 +99,7 @@ describe('两个常量就是今天的两个数', () => {
 // `.wbh`），值可以是 CSS 表达式 —— 壳只是把它套在内容容器上，解算式仍是浏览器的事。
 // 900px 是那一组样式自己的断点（原来那条 `@media (min-width: 900px)`），不是壳的 720 档。
 describe('contentInsetFor：按组查表给出横向与上内边距', () => {
-  it('现场八页 = 共享样式表 `.hy-main` 那条（base `var(--hy-page)` / 桌面 clamp）', () => {
+  it('卫生八页 = 共享样式表 `.hy-main` 那条（base `var(--hy-page)` / 桌面 clamp）', () => {
     expect(contentInsetFor('floor', { wide: false })).toEqual({
       top: 'var(--hy-page)',
       inline: 'max(var(--hy-page), var(--safe-l), var(--safe-r))',

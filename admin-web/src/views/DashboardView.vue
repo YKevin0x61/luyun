@@ -32,7 +32,7 @@ const lastUpdateText = computed(() => {
       <SystemAlertBanner :summary="summary" />
       <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(160px, 1fr))">
         <!-- 工作台（2026-10-04：排班与卫生合并成一个子系统）：落点先给排班月历，
-             现场那一组从工作台窄栏的「现场」进。 -->
+             卫生那一组从工作台窄栏的「卫生」进。 -->
         <router-link :to="WORKBENCH_HOME" class="card app-shortcut">
           <span class="app-shortcut-title">{{ WORKBENCH_TITLE }}</span>
           <span class="app-shortcut-desc">{{ WORKBENCH_DASHBOARD_BLURB }}</span>

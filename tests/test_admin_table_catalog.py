@@ -95,7 +95,9 @@ def test_catalog_includes_physical_tables_and_groups(admin_client):
     assert group_keys == [
         # 2026-10-26 按业务域重排：原来的「业务数据」把点餐、备货、企微历史表混在
         # 一格，侧边栏滚两屏才找到「企微推送」。
-        "dining", "prep", "recipe", "hygiene", "scheduling",
+        "dining", "prep", "recipe", "teaching",  # 教学视频（迁移 0065）
+        "training",   # 培训系统（迁移 0066）：课程 / 章节 / 报名 / 考试 / 实操
+        "hygiene", "scheduling",
         "wecom",      # 旧任务三张 + 迁移 0016 的订阅 / 出站 / 审计
         "hr",         # 加班与补钟（人事）+ 法定节假日 / 月度考勤台账
         "wastage",

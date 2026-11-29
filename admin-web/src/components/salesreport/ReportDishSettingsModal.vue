@@ -1,8 +1,9 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api } from '../../api/client'
 import SvgIcon from '../SvgIcon.vue'
 import { useModalA11y } from '../../composables/useModalA11y'
+import LuyunSelect from '../ui/LuyunSelect.vue'
 
 const emit = defineEmits(['close', 'changed'])
 const boxRef = useModalA11y(() => emit('close'))
@@ -34,6 +35,10 @@ function availableOptions() {
   const kw = searchKeyword.value.trim().toLowerCase()
   return allDishNames.value.filter((n) => !existing.has(n) && (!kw || n.toLowerCase().includes(kw)))
 }
+const availableChoices = computed(() => [
+  { value: '', label: '— 从菜品库选择添加 —' },
+  ...availableOptions().map((name) => ({ value: name, label: name })),
+])
 
 async function addSelected() {
   if (!selectedDish.value) return
@@ -102,10 +107,13 @@ function onDrop(idx) {
       </p>
       <input class="input" v-model="searchKeyword" placeholder="搜索菜品名称..." style="width:100%;margin-bottom:8px">
       <div style="display:flex;gap:8px;margin-bottom:10px">
-        <select class="select" v-model="selectedDish" style="flex:1;min-width:0">
-          <option value="">— 从菜品库选择添加 —</option>
-          <option v-for="n in availableOptions()" :key="n" :value="n">{{ n }}</option>
-        </select>
+        <div class="dish-select-wrap">
+          <LuyunSelect
+            v-model="selectedDish"
+            aria-label="选择菜品"
+            :options="availableChoices"
+          />
+        </div>
         <button class="btn btn-primary" @click="addSelected">添加</button>
       </div>
       <div style="display:flex;flex-direction:column;gap:4px;max-height:300px;overflow-y:auto" class="luyun-scrollbar">
@@ -132,3 +140,10 @@ function onDrop(idx) {
     </div>
   </div>
 </template>
+
+<style scoped>
+.dish-select-wrap {
+  flex: 1;
+  min-width: 0;
+}
+</style>

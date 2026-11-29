@@ -43,6 +43,24 @@
      口径：正文 / 状态 / 按钮 ≥ `--fs-12`；`--fs-11` 只留给密集数据格（月历数字、
      图表轴、表格表头），白名单与存量棘轮见 `__tests__/designGuard.test.js`。 */
   --fs-11: 11px; --fs-12: 12px; --fs-13: 13px; --fs-14: 14px; --fs-16: 16px; --fs-20: 20px; --fs-24: 24px;
+  /* 自绘控件（components/ui/*）的语义名（2026-11-30）：这批名字定义在工作台令牌层
+     （theme.workbench.css 的 html[data-workbench]），但后台页（/admin、/logs、
+     /sales-report…）没有 data-workbench，组件直接引用会静默失效 —— --surface-1 未定义
+     时浮层背景透明，和下层文字叠在一起（/logs 的 logger 下拉实测）。这里给同一批名字的
+     后台答案，值全部指向已有的后台令牌，不新增色值：后台是深色钢面，不是纸色贴纸风，
+     所以描边收成 1px、硬阴影去掉。 */
+  --surface-0: var(--bg);
+  --surface-1: var(--card);
+  --surface-2: var(--card2);
+  --ink: var(--text);
+  --ink-dim: var(--text-dim);
+  --ink-faint: var(--text-dim);
+  --edge: var(--border);
+  --edge-w: 1px;
+  --action: var(--accent);
+  --action-soft: var(--card2);
+  --paper-shadow: none;
+  --r-1: 8px;
 }
 
 * { box-sizing: border-box; }

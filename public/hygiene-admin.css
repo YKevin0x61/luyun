@@ -2412,7 +2412,7 @@ html[data-workbench][data-wb-theme="dark"] .hygiene-staff {
    44×44 —— 一排 24–29px 的目标紧挨着，误触率高。
    规则只加在**手机档**（≤720）：桌面是鼠标，没有理由把界面撑胖。
    外壳自己那几颗（工作台 / 人事 / 现场的顶栏胶囊、切换器、退出）在各自组件的 scoped
-   样式里，这里管的是**共享件**与现场壳的横条。 */
+   样式里，这里管的是**共享件**与卫生壳的横条。 */
 @media (max-width: 720px) {
   .hygiene-admin .hy-back,
   .hygiene-admin .hy-back-top {
@@ -2432,7 +2432,7 @@ html[data-workbench][data-wb-theme="dark"] .hygiene-staff {
     min-height: 44px;
     padding: 0 .9rem;
   }
-  /* 现场壳的横条在手机上放不下三件（牌子 / 工作台级导航 / 切换器 + 退出 + 后台）：
+  /* 卫生壳的横条在手机上放不下三件（牌子 / 工作台级导航 / 切换器 + 退出 + 后台）：
      让**装饰性**的品牌先让位 —— 页内每一页都有自己的 h1，牌子在这一档只是重复；
      工作台级导航（含「今天」）因此进得来，横条行数不变。 */
   .hygiene-admin .hy-brand-top {

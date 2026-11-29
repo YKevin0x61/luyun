@@ -117,7 +117,7 @@ describe('resolveLoginNext', () => {
   })
 
   it('管理员身份照旧放行任意站内管理路径（含 query 与配方阅读面）', () => {
-    expect(resolveLoginNext('/workbench/hr/roster')).toBe('/workbench/hr/roster')
+    expect(resolveLoginNext('/workbench/hr/employees')).toBe('/workbench/hr/employees')
     expect(resolveLoginNext('/admin?tab=orders')).toBe('/admin?tab=orders')
     // 票 07：配方阅读面是 `both`，管理端登录后回那条配方也要放行（扫码的人里也有店长）。
     expect(resolveLoginNext('/workbench/kitchen/recipe/detail?slug=congee'))
@@ -141,7 +141,7 @@ describe('resolveLoginNext（D4）：员工专属目标交给调用方的兜底�
 
   it('进得去的目标一个都不受影响（兜底只在身份不匹配时生效）', () => {
     const forbidden = '/workbench/forbidden'
-    expect(resolveLoginNext('/workbench/hr/roster', forbidden)).toBe('/workbench/hr/roster')
+    expect(resolveLoginNext('/workbench/hr/employees', forbidden)).toBe('/workbench/hr/employees')
     expect(resolveLoginNext('/workbench', forbidden)).toBe('/workbench')
     expect(resolveLoginNext('/workbench/kitchen/recipe/detail?slug=x', forbidden))
       .toBe('/workbench/kitchen/recipe/detail?slug=x')
@@ -181,7 +181,7 @@ describe('resolveStaffNext', () => {
 
   it('管理端页面不算员工落点（连名字像的也不算）', () => {
     expect(resolveStaffNext('/admin')).toBe('/workbench')
-    expect(resolveStaffNext('/workbench/hr/roster')).toBe('/workbench')
+    expect(resolveStaffNext('/workbench/hr/employees')).toBe('/workbench')
     expect(resolveStaffNext('/workbench/floor/zones')).toBe('/workbench')
     expect(resolveStaffNext('/workbench/staffx')).toBe('/workbench')
     expect(resolveStaffNext('/login?next=/admin')).toBe('/workbench')
@@ -204,15 +204,15 @@ describe('resolveStaffNext', () => {
   it('2026-10-14：带 staffCap 的店长页也是员工落点（员工会话 + 那项能力能进）', () => {
     // 员工会话在排班页 / 损耗分析页上过期、重新登录后要回到那一页 —— 不认它就会静默落到
     // 工作台首页，而且没有任何报错。
-    expect(resolveStaffNext('/workbench/hr/calendar')).toBe('/workbench/hr/calendar')
-    expect(resolveStaffNext('/workbench/hr/inbox')).toBe('/workbench/hr/inbox')
-    expect(resolveStaffNext('/workbench/hr/shifts')).toBe('/workbench/hr/shifts')
+    expect(resolveStaffNext('/workbench/hr/scheduling')).toBe('/workbench/hr/scheduling')
+    expect(resolveStaffNext('/workbench/hr/scheduling/inbox')).toBe('/workbench/hr/scheduling/inbox')
+    expect(resolveStaffNext('/workbench/hr/scheduling/shifts')).toBe('/workbench/hr/scheduling/shifts')
     expect(resolveStaffNext('/workbench/kitchen/loss')).toBe('/workbench/kitchen/loss')
     // 2026-11-10：备货复盘 / 岗位二维码也进了可授权只读页，员工会话 + 那项能力进得去。
     expect(resolveStaffNext('/workbench/kitchen/prep-plan/review')).toBe('/workbench/kitchen/prep-plan/review')
     expect(resolveStaffNext('/workbench/kitchen/recipe/qr')).toBe('/workbench/kitchen/recipe/qr')
     // 花名册没有 staffCap（身份证与底薪不下发员工端）：仍不是员工落点。
-    expect(resolveStaffNext('/workbench/hr/roster')).toBe('/workbench')
+    expect(resolveStaffNext('/workbench/hr/employees')).toBe('/workbench')
   })
 
   it('票 07：老地址 ?next=/recipe* 换成新地址之后才算员工落点', () => {
@@ -304,8 +304,8 @@ describe('resolveLoginTab（面板默认开在哪一栏）', () => {
     // 排班三页与损耗分析：管理端与「勾了那项能力的员工」都进得去。写死员工栏会让管理端
     // 在手机号表单上白填一次；写死管理员栏会让员工找不到自己的入口。
     for (const path of [
-      '/workbench/hr/calendar',
-      '/workbench/hr/shifts?month=2026-10',
+      '/workbench/hr/scheduling',
+      '/workbench/hr/scheduling/shifts?month=2026-10',
       '/workbench/kitchen/loss',
     ]) {
       expect(resolveLoginTab(path, 'admin'), path).toBe('admin')
@@ -316,7 +316,7 @@ describe('resolveLoginTab（面板默认开在哪一栏）', () => {
 
   it('管理端路径、站外地址、登录页自身都不强制员工栏', () => {
     expect(resolveLoginTab('/admin', 'admin')).toBe('admin')
-    expect(resolveLoginTab('/workbench/hr/roster', 'admin')).toBe('admin')
+    expect(resolveLoginTab('/workbench/hr/employees', 'admin')).toBe('admin')
     expect(resolveLoginTab('/workbench/floor/daily', 'admin')).toBe('admin')
     expect(resolveLoginTab('//evil.example', 'admin')).toBe('admin')
     expect(resolveLoginTab('//evil.example/workbench/staff/today', 'admin')).toBe('admin')
@@ -353,18 +353,18 @@ describe('resolveLoginTab：`?next=/`（门店首页）打开默认员工栏', (
 
   it('只放首页这一条：其它管理端专属页仍强制管理员栏（D13 判据不变）', () => {
     expect(resolveLoginTab('/admin', null)).toBe('admin')
-    expect(resolveLoginTab('/workbench/hr/roster', null)).toBe('admin')
+    expect(resolveLoginTab('/workbench/hr/employees', null)).toBe('admin')
     expect(resolveLoginTab('/sales-report', 'staff')).toBe('admin')
   })
 })
 
 // D13：`?next=` 指向**管理端专属页**时开管理员栏。
 // 原来只按「是不是员工落点 / 配方阅读面」判，其余一律跟记住值走、没记住值就落员工栏 ——
-// 于是 `/login?next=/workbench/hr/roster` 这种只认管理端 cookie 的目标，开出来是手机号
+// 于是 `/login?next=/workbench/hr/employees` 这种只认管理端 cookie 的目标，开出来是手机号
 // 表单：员工会误填一次，管理端还得自己找 tab。身份只从页面清单那一行读，不另写前缀表。
 describe('resolveLoginTab（D13）：?next 是管理端专属页时强制管理员栏', () => {
   it('没有记住值时也开管理员栏（这正是原来会开错的那一档）', () => {
-    expect(resolveLoginTab('/workbench/hr/roster', null)).toBe('admin')
+    expect(resolveLoginTab('/workbench/hr/employees', null)).toBe('admin')
     expect(resolveLoginTab('/sales-report', null)).toBe('admin')
     expect(resolveLoginTab('/workbench/floor/daily', null)).toBe('admin')
     expect(resolveLoginTab('/workbench/kitchen/recipe/manage', null)).toBe('admin')
@@ -373,12 +373,12 @@ describe('resolveLoginTab（D13）：?next 是管理端专属页时强制管理�
   it('优先于「记住的是员工栏」：目标进不去就不该开员工栏让人白填', () => {
     // 2026-10-14 起月历 / 待办 / 班次表带 `staffCap`，不再属于「只认管理端」那一档
     // （它们按记住值走，见下面那条）。这里拿不带 staffCap 的花名册当例子。
-    expect(resolveLoginTab('/workbench/hr/roster', 'staff')).toBe('admin')
+    expect(resolveLoginTab('/workbench/hr/employees', 'staff')).toBe('admin')
     expect(resolveLoginTab('/admin?tab=orders', 'staff')).toBe('admin')
   })
 
   it('带 query 与老地址（先迁移再判身份）都认', () => {
-    expect(resolveLoginTab('/workbench/hr/roster?tab=profile', null)).toBe('admin')
+    expect(resolveLoginTab('/workbench/hr/employees?tab=profile', null)).toBe('admin')
     expect(resolveLoginTab('/hygiene/daily', null)).toBe('admin')
     // 老地址先迁移、再按迁移**之后**那一页判身份：`/workbench/roster` 换到花名册
     // （不带 `staffCap`，强制管理员栏）；`/scheduling/inbox` 换到排班待办（2026-10-14 起
@@ -444,12 +444,12 @@ describe('老地址的 ?next= 迁移（票 03/04/05/07/08）', () => {
       .toBe('/workbench/kitchen/recipe/detail?slug=changfen')
   })
 
-  it('票 05：工作台平铺的地址换成「人事 / 现场」两组的新地址', () => {
+  it('票 05：工作台平铺的地址换成「人事 / 卫生」两组的新地址', () => {
     // 票 04 那版平铺的 `/workbench/*` 是**正式地址**，这一票刚把它们按组重排 ——
     // 手机里存着的、上一次登录写进 URL 的都可能是这一批。
-    expect(resolveLoginNext('/workbench/roster')).toBe('/workbench/hr/roster')
-    expect(resolveLoginNext('/workbench/inbox')).toBe('/workbench/hr/inbox')
-    expect(resolveLoginNext('/workbench/shifts?tab=add')).toBe('/workbench/hr/shifts?tab=add')
+    expect(resolveLoginNext('/workbench/roster')).toBe('/workbench/hr/employees')
+    expect(resolveLoginNext('/workbench/inbox')).toBe('/workbench/hr/scheduling/inbox')
+    expect(resolveLoginNext('/workbench/shifts?tab=add')).toBe('/workbench/hr/scheduling/shifts?tab=add')
     expect(resolveLoginNext('/workbench/zones')).toBe('/workbench/floor/zones')
     expect(resolveLoginNext('/workbench/daily')).toBe('/workbench/floor/daily')
     expect(resolveLoginNext('/workbench/attire')).toBe('/workbench/floor/attire')
@@ -473,10 +473,10 @@ describe('老地址的 ?next= 迁移（票 03/04/05/07/08）', () => {
     expect(resolveLoginNext('/hygiene/daily')).toBe('/workbench/floor/daily')
     expect(resolveLoginNext('/hygiene/deep-clean')).toBe('/workbench/floor/deep-clean')
     // 花名册是人事页（票 05 起），老地址也照新分组换。
-    expect(resolveLoginNext('/hygiene/roster')).toBe('/workbench/hr/roster')
-    expect(resolveLoginNext('/scheduling')).toBe('/workbench/hr/calendar')
-    expect(resolveLoginNext('/scheduling/inbox')).toBe('/workbench/hr/inbox')
-    expect(resolveLoginNext('/scheduling/shifts?tab=add')).toBe('/workbench/hr/shifts?tab=add')
+    expect(resolveLoginNext('/hygiene/roster')).toBe('/workbench/hr/employees')
+    expect(resolveLoginNext('/scheduling')).toBe('/workbench/hr/scheduling')
+    expect(resolveLoginNext('/scheduling/inbox')).toBe('/workbench/hr/scheduling/inbox')
+    expect(resolveLoginNext('/scheduling/shifts?tab=add')).toBe('/workbench/hr/scheduling/shifts?tab=add')
     expect(resolveLoginNext('/hygiene/daily#top')).toBe('/workbench/floor/daily#top')
   })
 
@@ -489,7 +489,7 @@ describe('老地址的 ?next= 迁移（票 03/04/05/07/08）', () => {
 
   it('新地址、别的后台页、站外地址都不受影响', () => {
     expect(resolveLoginNext('/workbench/floor/daily')).toBe('/workbench/floor/daily')
-    expect(resolveLoginNext('/workbench/hr/calendar')).toBe('/workbench/hr/calendar')
+    expect(resolveLoginNext('/workbench/hr/scheduling')).toBe('/workbench/hr/scheduling')
     expect(resolveLoginNext('/logs')).toBe('/logs')
     // 新地址（票 08 起备货计划住在工作台里）原样留着。
     expect(resolveLoginNext('/workbench/kitchen/prep-plan?day=2026-10-04'))

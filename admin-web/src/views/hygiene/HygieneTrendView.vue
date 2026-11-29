@@ -5,7 +5,7 @@ import { hygieneDocumentTitle } from '../../utils/hygieneCopy'
 
 /** 卫生趋势（2026-10-05 用户裁定：超级管理员要能看到趋势）。
  *
- *  现场那七页全是「当下」（今天的队列、当前的待办），数据页是「台账与导出」——
+ *  卫生那七页全是「当下」（今天的队列、当前的待办），数据页是「台账与导出」——
  *  没有一处回答「这一周比上一周好还是差」。这一页就是那个回答：
  *  汇总一行 → 按天一次通过率曲线 → 按工作区 / 按驳回原因两张小表。
  *
@@ -30,7 +30,7 @@ import { hygieneDocumentTitle } from '../../utils/hygieneCopy'
 const WINDOWS = [7, 30, 84]
 const DEFAULT_DAYS = 30
 
-// 标签页标题自己写（`HygieneHomeView` / `ForbiddenView` 那几页同样这么做）：现场壳是拿
+// 标签页标题自己写（`HygieneHomeView` / `ForbiddenView` 那几页同样这么做）：卫生壳是拿
 // `utils/hygieneCopy.js` 里那份手写的 rail 名单认「现在是哪一页」的，那一份里还没有这页，
 // 认不出来就退回第一项 —— 不写这一行，浏览器标签上会挂着「卫生工作区」。
 // （rail 名单补上这一页之后，这一行与外壳写的是同一个字符串，可以删。）
@@ -61,7 +61,7 @@ onBeforeUnmount(() => {
   resizeObserver = null
 })
 
-// 不订实时 nudge（现场那几页订，是因为它们显示的是「现在该干什么」）：趋势接口要在服务端
+// 不订实时 nudge（卫生那几页订，是因为它们显示的是「现在该干什么」）：趋势接口要在服务端
 // 扫整个窗口的事件，别人每交一张照片就替全店重算一次不值当。想看新数，按「刷新」。
 async function load() {
   loading.value = true

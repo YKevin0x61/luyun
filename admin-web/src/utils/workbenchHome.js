@@ -40,15 +40,15 @@ import { WASTAGE_REGISTER_PATH } from './wastagePaths.js'
 /** 首页每个数字点进去的地方 —— 一处定义，模板与测试都引它，不各写一遍字面量。 */
 export const HOME_LINKS = {
   /** 今天谁上班 → 排班月历（那天点开就是各班是谁）。 */
-  duty: '/workbench/hr/calendar',
+  duty: '/workbench/hr/scheduling',
   /** 待批请假 → 排班待办（店长批请假的地方）。 */
-  leaves: '/workbench/hr/inbox',
+  leaves: '/workbench/hr/scheduling/inbox',
   /** 待验收 → 日常验收。 */
   reviews: '/workbench/floor/daily',
   /** 逾期整改 → 整改单。 */
   fixes: '/workbench/floor/fix',
   /** 人事提醒 → 人事提醒页（本月该调的工龄奖、本月生日、健康证到期都在这页）。 */
-  reminders: '/workbench/hr/reminders',
+  reminders: '/workbench/hr/employees/reminders',
   /** 我的待办条数 → 卫生待办（日常 / 专项 / 整改三个 tab 都在这儿）。 */
   myItems: '/workbench/staff/clean',
   /** 我的申请待回应 → 「今天」页那张卡。 */
@@ -194,7 +194,7 @@ export function managerTodoRows({ inbox = null, queue = null, fix = null, tasks 
       kind: '请假',
       title: `${req.employee_name || '（没有名字）'} · ${span || ''}`.trim(),
       meta: (req.days || []).length ? `${req.days.length} 天 · 待批` : '待批',
-      to: '/workbench/hr/inbox',
+      to: '/workbench/hr/scheduling/inbox',
       tone: 'warn',
     })
   }

@@ -183,7 +183,7 @@ function confirmRemove() {
 }
 
 onMounted(() => {
-  // 名字与 `pageRoutes.json` 里 `/workbench/hr/holidays` 那一行同步。
+  // 名字与 `pageRoutes.json` 里 `/workbench/hr/attendance/holidays` 那一行同步。
   document.title = workbenchDocumentTitle(TITLE)
   load()
 })

@@ -17,16 +17,16 @@
  * DOM 顺序就是手机上的阅读顺序（概览 → 审批 → 代录 → 台账 → 加班费）。
  */
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import ConfirmDialog from '../../components/admin/ConfirmDialog.vue'
 import LuyunDatePicker from '../../components/ui/LuyunDatePicker.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
 import { api } from '../../api/client'
 import { hasCap } from '../../utils/adminCaps'
 import { isLoggedIn } from '../../utils/authStatus'
 import { staffRequest } from '../../utils/hygieneStaff'
 import { staffCapsProbe } from '../../utils/staffCaps'
 import { useNudgePull } from '../../composables/useNudgePull'
-import { WORKBENCH_HR_HOME, workbenchDocumentTitle } from '../../utils/workbenchCopy'
+import { workbenchDocumentTitle } from '../../utils/workbenchCopy'
 import {
   HALF_HOURS_MAX,
   MAX_REASON,
@@ -40,7 +40,6 @@ import {
   submittedByText,
 } from '../../utils/overtimeEntry'
 
-const router = useRouter()
 
 /** 两套端点：同一个服务层，两条门。`{id}` 由调用处拼。 */
 const ENDPOINTS = {
@@ -109,6 +108,10 @@ const canBackfill = computed(
     !formBusy.value,
 )
 const pickable = computed(() => employees.value.filter((person) => !person.resigned))
+const employeeOptions = computed(() => [
+  { value: '', label: '选一个人' },
+  ...pickable.value.map((person) => ({ value: person.id, label: person.name })),
+])
 const pendingCount = computed(() => queue.value.length + pendingDeductions.value.length)
 
 /** 确认框里那句话：说清批的是谁/哪天/多少、批完会怎样。两项都从当前行取，不再查一次。 */
@@ -372,7 +375,7 @@ onMounted(() => {
 
 // 这一页本来就是「等别人动作」的地方：员工提了、撤了，队列要跟着变。
 useNudgePull({
-  id: 'workbench-hr-overtime-review',
+  id: 'workbench-hr-scheduling-overtime',
   topics: ['overtime'],
   pull: () => {
     if (canReview.value) load()
@@ -391,7 +394,6 @@ useNudgePull({
           员工在手机上提的加班、补钟与存假抵扣都在这里批；只有批过的才算数。
         </p>
       </div>
-      <button class="btn" type="button" @click="router.push(WORKBENCH_HR_HOME)">回到月历</button>
     </header>
 
     <p v-if="state === 'loading'" class="oHint">正在读等着批的登记…</p>
@@ -552,12 +554,7 @@ useNudgePull({
             <form class="oForm" @submit.prevent="backfill">
               <label class="oField">
                 <span class="oLabel">补谁</span>
-                <select v-model="form.employee_id" class="oInput">
-                  <option value="">选一个人</option>
-                  <option v-for="person in pickable" :key="person.id" :value="person.id">
-                    {{ person.name }}
-                  </option>
-                </select>
+                <LuyunSelect v-model="form.employee_id" :options="employeeOptions" />
               </label>
               <label class="oField">
                 <span class="oLabel">哪一天</span>
@@ -839,6 +836,7 @@ useNudgePull({
   background: transparent; font-size: 13px; color: var(--ink);
 }
 .oField .oInput { flex: 1; }
+.oField > .luyun-select { flex: 1; min-width: 0; }
 /* 日期组件渲染出来的是 `.dp--input`，组件默认给左边的日历图标留了位（别覆盖 padding）。 */
 .oField :deep(.luyun-date-picker) { flex: 1; }
 .oField :deep(.luyun-date-picker .dp--input) { width: 100%; font-size: 13px; }

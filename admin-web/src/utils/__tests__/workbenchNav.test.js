@@ -21,7 +21,7 @@ import { PURCHASE_HOME_PATH } from '../purchasePaths.js'
 
 // 票 04：导航的判据从「这一页的身份」换成「**此刻的身份**」，于是工作台身份那两档
 // （`super` / `staff`）要先映射成清单里的身份词（`admin` / `staff`）。
-// 票 05：工作台的两组（人事 / 现场）落位 —— 组表、落点、组里的页都从页面清单派生。
+// 票 05：工作台的两组（人事 / 卫生）落位 —— 组表、落点、组里的页都从页面清单派生。
 // 这里压的是映射、分组与过滤本身；「顶上那条栏跟着换」在 `workbenchShell.test.js` 里按渲染断言。
 
 describe('工作台身份 → 清单身份', () => {
@@ -35,13 +35,13 @@ describe('工作台身份 → 清单身份', () => {
 })
 
 describe('两套一级导航表（2026-10-19 信息架构重排第二层）', () => {
-  it('管理端：今天 / 人事 / 现场 / 后勤 / 任务 —— 员工那两格不在里面', () => {
+  it('管理端：今天 / 人事 / 卫生 / 后勤 / 任务 —— 员工那两格不在里面', () => {
     expect(ADMIN_NAV_GROUPS.map((group) => group.key)).toEqual([
       'home', 'hr', 'floor', 'kitchen', 'tasks',
     ])
-    // 名字收口：`floor` 从「卫生验收」改回「现场」；`kitchen` 从「配方」改成「后勤」。
+    // 名字收口：`floor` 从「卫生验收」到「现场」再到「卫生」（2026-11-29 用户裁定，两个身份同一个词）；`kitchen` 从「配方」改成「后勤」。
     expect(ADMIN_NAV_GROUPS.map((group) => group.label)).toEqual([
-      '今天', '人事', '现场', '后勤', '任务',
+      '今天', '人事', '卫生', '后勤', '任务',
     ])
     expect(ADMIN_NAV_GROUPS.map((group) => group.key)).not.toContain('hygiene')
     expect(ADMIN_NAV_GROUPS.map((group) => group.key)).not.toContain('me')
@@ -58,7 +58,7 @@ describe('两套一级导航表（2026-10-19 信息架构重排第二层）', ()
     expect(STAFF_NAV_GROUPS.map((group) => group.label)).toEqual([
       '今天', '人事', '卫生', '后勤', '我的',
     ])
-    // 身份隔离：员工那两格只在员工表；管理端那一格（现场）不在员工表。
+    // 身份隔离：员工那两格只在员工表；管理端那一格（卫生）不在员工表。
     expect(STAFF_NAV_GROUPS.map((group) => group.key)).toContain('hygiene')
     expect(STAFF_NAV_GROUPS.map((group) => group.key)).toContain('me')
     expect(STAFF_NAV_GROUPS.map((group) => group.key)).not.toContain('floor')
@@ -87,10 +87,10 @@ describe('两套一级导航表（2026-10-19 信息架构重排第二层）', ()
     expect(workbenchDocumentTitle(null)).toBe('工作台')
   })
 
-  it('人事落点是排班月历、现场落点是日常验收、后勤落点是配方列表（常量只写一次）', () => {
+  it('人事落点是排班月历、卫生落点是日常验收、后勤落点是配方列表（常量只写一次）', () => {
     // 两个壳（`SchedulingLayout` / `HygieneAdminLayout`）与页内跳转都引这两个常量，
     // 谁都不许再写一遍字面量。后勤那一格的落点是清单里那一条（票 07）。
-    expect(WORKBENCH_HR_HOME).toBe('/workbench/hr/calendar')
+    expect(WORKBENCH_HR_HOME).toBe('/workbench/hr/scheduling')
     expect(WORKBENCH_FIELD_HOME).toBe('/workbench/floor/daily')
     expect(ADMIN_NAV_GROUPS.find((group) => group.key === 'hr').to).toBe(WORKBENCH_HR_HOME)
     expect(ADMIN_NAV_GROUPS.find((group) => group.key === 'floor').to).toBe(WORKBENCH_FIELD_HOME)
@@ -98,21 +98,14 @@ describe('两套一级导航表（2026-10-19 信息架构重排第二层）', ()
       .toBe('/workbench/kitchen/recipe')
   })
 
-  it('组里的页从清单派生（人事八页、现场九页，顺序照清单）', () => {
+  it('组里的页从清单派生（人事四个域、卫生九页，顺序照清单）', () => {
+    // 2026-11-29 用户裁定：人事九个并列入口收成四个域，域内分面由模块 tab 承载：
+    // 排班（月历 / 待办 / 班次表）、考勤（考勤表 / 加班补钟 / 节假日）、员工（花名册 / 人事提醒）。
     expect(workbenchPagesOf('hr').map((page) => page.path)).toEqual([
-      '/workbench/hr/calendar',
-      '/workbench/hr/inbox',
-      '/workbench/hr/shifts',
-      '/workbench/hr/roster',
-      // 人事提醒（overtime-and-reminders 票 05）：工龄奖该调名单 + 档案待补。
-      '/workbench/hr/reminders',
-      // 加班补钟审批（2026-11-03）：加班与补钟的唯一管理页（原「加班统计」并入这里），
-      // 超管与勾了「人事管理」的店长共用。
-      '/workbench/hr/overtime-review',
-      // 考勤表（考勤表导出 票 01）：当月一人一张卡。人事组第七页 —— 导航顺序照清单。
+      '/workbench/hr/scheduling',
       '/workbench/hr/attendance',
-      // 节假日日历（考勤表导出 票 02）：法定节假日补休的唯一依据，逐日标记。第八页。
-      '/workbench/hr/holidays',
+      '/workbench/hr/employees',
+      '/workbench/hr/training',
     ])
     expect(workbenchPagesOf('floor').map((page) => page.path)).toEqual([
       '/workbench/floor/zones',
@@ -124,23 +117,22 @@ describe('两套一级导航表（2026-10-19 信息架构重排第二层）', ()
       '/workbench/floor/fix',
       '/workbench/floor/boards',
       '/workbench/floor/data',
-      // 卫生趋势（2026-10-05 用户裁定）：现场组的第八页，排在同组最后。
+      // 卫生趋势（2026-10-05 用户裁定）：卫生组的第八页，排在同组最后。
       '/workbench/floor/trend',
     ])
     // 标题也从清单来：外壳的导航与页签不另抄一份名字。
     expect(workbenchPagesOf('hr').map((page) => page.title)).toEqual([
-      '排班月历', '排班待办', '班次表', '花名册', '人事提醒', '加班补钟审批',
-      '考勤表', '节假日日历',
+      '排班', '考勤', '员工', '培训',
     ])
     // 认不出的组给空表（不猜、也不兜底成一整份清单）。
     expect(workbenchPagesOf('nope')).toEqual([])
   })
 
-  it('十七页正好落在人事 / 现场两组里，平铺那批地址一条都不在清单里', () => {
+  it('十八页正好落在人事 / 卫生两组里，平铺那批地址一条都不在清单里', () => {
     const grouped = PAGE_ROUTES.filter((row) => row.group === 'hr' || row.group === 'floor')
-    // 人事八页（+考勤表、+节假日日历，考勤表导出 票 01/02；「加班统计」2026-11-03 并入
-    // 「加班补钟审批」，总页数不变）+ 现场九页（+日常清单，2026-10-19）。
-    expect(grouped).toHaveLength(17)
+    // 人事九页（+培训 2026-11-29；+考勤表、+节假日日历，考勤表导出 票 01/02；「加班统计」
+    // 2026-11-03 并入「加班补钟审批」）+ 卫生九页（+日常清单，2026-10-19）。
+    expect(grouped).toHaveLength(18)
     // 留一半最坏：「点得进去、刷新 404」。
     for (const old of [
       '/workbench/inbox', '/workbench/shifts', '/workbench/roster', '/workbench/zones',
@@ -253,10 +245,12 @@ describe('按身份过滤导航', () => {
       '/workbench/kitchen/recipe', PREP_PLAN_PATH, STAFF_MEAL_PATH, PURCHASE_HOME_PATH,
       WASTAGE_ANALYSIS_PATH,
     ])
-    expect(toOf('staff')).toEqual(['/workbench/kitchen/recipe', PREP_PLAN_PATH, STAFF_MEAL_PATH])
+    expect(toOf('staff')).toEqual([
+      '/workbench/kitchen/recipe', PREP_PLAN_PATH, STAFF_MEAL_PATH,
+    ])
   })
 
-  it('店长这一档：今天 / 人事 / 现场 / 后勤 / 任务五格；员工那一档：今天 / 后勤 / 我的', () => {
+  it('店长这一档：今天 / 人事 / 卫生 / 后勤 / 任务五格；员工那一档：今天 / 后勤 / 我的', () => {
     // 员工那一档就是 spec 故事 8 那三项（配方与备货计划只读），外加两档都看得见的首页「今天」。
     // 按**格**（组）断言：后勤那一格现在是两条链接，数格子才是"一格一组"的那条规矩。
     const keysOf = (identity) => [
@@ -265,7 +259,7 @@ describe('按身份过滤导航', () => {
     // 2026-11-11：管理端多了一级组「任务」（底栏第 5 格）—— 员工端入口在「我的」组里。
     expect(keysOf('super')).toEqual(['home', 'hr', 'floor', 'kitchen', 'tasks'])
     // 员工那一档多了「卫生」（2026-10-05 裁定的重构：他们每天要做的活给一个一级入口），
-    // 而店长的「人事 / 现场」两格对他不可见 —— 卫生那一格反过来只对员工可见。
+    // 而店长的「人事 / 卫生」两格对他不可见 —— 卫生那一格反过来只对员工可见。
     expect(keysOf('staff')).toEqual(['home', 'hygiene', 'kitchen', 'me'])
     // 首页那一页是 `both`（票 06）：两档都进得去，过滤天然放行。
     expect(pageMeta('/workbench').audience).toBe('both')
@@ -308,21 +302,18 @@ describe('按身份过滤导航', () => {
     expect(keysOf('super', [])).toEqual(['home', 'hr', 'floor', 'kitchen', 'tasks'])
   })
 
-  it('组内导航：员工进人事组只看到他能用的五页', () => {
+  it('组内导航：员工进人事组只看到他能用的两个域', () => {
     const hrPages = (audience, caps) => workbenchPagesOf('hr', audience, caps)
       .map((page) => page.path)
-    // 2026-10-31：考勤表并进同一项能力（`schedule`，显示名「人事管理」）；
-    // 2026-11-03：加班补钟审批拆成独立页，同样归那一项。
+    // 2026-11-29：九个入口收成四个域后，员工勾了「人事管理」只会看到排班与考勤两个域；
+    // 员工域（花名册 / 人事提醒）与培训都属管理端那一档，域根不出现，域内 tab 也不会出现。
     expect(hrPages('staff', ['schedule'])).toEqual([
-      '/workbench/hr/calendar',
-      '/workbench/hr/inbox',
-      '/workbench/hr/shifts',
-      '/workbench/hr/overtime-review',
+      '/workbench/hr/scheduling',
       '/workbench/hr/attendance',
     ])
-    // 没勾就一页都不给（花名册 / 人事提醒 / 节假日日历都是管理端那一档）。
+    // 没勾就一页都不给。
     expect(hrPages('staff', [])).toEqual([])
-    expect(hrPages('admin', [])).toHaveLength(8)
+    expect(hrPages('admin', [])).toHaveLength(4)
     // 后勤组：员工带「损耗分析」能力才多那一页（配方的印码与管理面仍是管理端专属）。
     const kitchenPages = (audience, caps) => workbenchPagesOf('kitchen', audience, caps)
       .map((page) => page.path)
@@ -344,8 +335,8 @@ describe('高亮跟着新分组走', () => {
     // 卫生那一页 2026-10-05 从「我的」组挪进了自己的「卫生」组（它有了一级入口，
     // 再挂在「我的」组上会让两格同时亮）。
     expect(workbenchGroupOf('/workbench/staff/clean')).toBe('hygiene')
-    expect(workbenchGroupOf('/workbench/hr/calendar')).toBe('hr')
-    expect(workbenchGroupOf('/workbench/hr/roster')).toBe('hr')
+    expect(workbenchGroupOf('/workbench/hr/scheduling')).toBe('hr')
+    expect(workbenchGroupOf('/workbench/hr/employees')).toBe('hr')
     expect(workbenchGroupOf('/workbench/floor/daily')).toBe('floor')
     expect(workbenchGroupOf('/workbench/floor/data')).toBe('floor')
     // 票 07：后勤组里的沉浸页（阅读 / 打印 / 印码）也算在「后勤」那一格上。
@@ -354,7 +345,7 @@ describe('高亮跟着新分组走', () => {
     // 票 08：站在备货计划上时，「后勤」那一格仍然亮 —— 判据是页面的 `group`，
     // 不是链接自己的路径（后勤那一格现在指着配方列表）。
     expect(workbenchGroupOf(PREP_PLAN_PATH)).toBe('kitchen')
-    // 子应用根（票 06 的首页那一组）不属于人事 / 现场任何一格。
+    // 子应用根（票 06 的首页那一组）不属于人事 / 卫生任何一格。
     expect(workbenchGroupOf('/workbench')).toBe('home')
     // 不在清单里的路径（单测里的临时路由）没有组，也就没有高亮。
     expect(workbenchGroupOf('/nowhere')).toBeNull()

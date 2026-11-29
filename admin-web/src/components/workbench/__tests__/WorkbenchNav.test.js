@@ -10,12 +10,12 @@ import { createPinia, setActivePinia } from 'pinia'
 const here = dirname(fileURLToPath(import.meta.url))
 const read = (rel) => readFileSync(join(here, rel), 'utf8')
 
-// 工作台**级**导航那一颗组件（B1 的小步）：三个壳（工作台 / 人事 / 现场）渲染的是同一颗，
+// 工作台**级**导航那一颗组件（B1 的小步）：三个壳（工作台 / 人事 / 卫生）渲染的是同一颗，
 // 于是「今天」在每一页都点得到（B2）。这里只压它自己：按身份过滤、后勤下拉、高亮判据。
 // 壳里怎么摆（换行、横滑、贴哪边）是各壳的事，不在这一条里断。
 const ROUTES = [
   { path: '/workbench', component: { template: '<div>今天</div>' } },
-  { path: '/workbench/hr/calendar', component: { template: '<div>月历</div>' } },
+  { path: '/workbench/hr/scheduling', component: { template: '<div>月历</div>' } },
   { path: '/workbench/floor/daily', component: { template: '<div>日常</div>' } },
   { path: '/workbench/kitchen/recipe', component: { template: '<div>配方</div>' } },
   { path: '/workbench/kitchen/prep-plan', component: { template: '<div>备货</div>' } },
@@ -59,14 +59,14 @@ afterEach(() => {
   vi.resetModules()
 })
 
-describe('工作台级导航（管理端：今天 / 人事 / 现场 / 后勤 / 任务；员工端：今天 / 卫生 / 后勤 / 我的）', () => {
+describe('工作台级导航（管理端：今天 / 人事 / 卫生 / 后勤 / 任务；员工端：今天 / 卫生 / 后勤 / 我的）', () => {
   it('店长这一档：五个一级格都在，多页组各是一颗下拉钮，「今天」仍指 /workbench', async () => {
-    const { wrapper } = await mountNav('/workbench/hr/calendar', 'super')
+    const { wrapper } = await mountNav('/workbench/hr/scheduling', 'super')
 
-    // 只有一页的「今天」保留直链；人事 / 现场 / 后勤 / 任务 组内都有多页，收成下拉钮。
+    // 只有一页的「今天」保留直链；人事 / 卫生 / 后勤 / 任务 组内都有多页，收成下拉钮。
     expect(wrapper.findAll('.wb-nav-item').map((item) => item.text())).toEqual(['今天'])
     expect(wrapper.findAll('.wb-nav-trigger').map((item) => item.text().replace('▾', '').trim()))
-      .toEqual(['人事', '现场', '后勤', '任务'])
+      .toEqual(['人事', '卫生', '后勤', '任务'])
     expect(wrapper.get('a[href="/workbench"]').text()).toBe('今天')
     // 站在人事组里，「人事」那一格亮（亮在格上，不在链接上 —— 下拉那一格只有一条线）。
     expect(wrapper.get('.wb-nav-cell.is-on .wb-nav-trigger').text()).toContain('人事')
@@ -83,7 +83,8 @@ describe('工作台级导航（管理端：今天 / 人事 / 现场 / 后勤 / �
     const kitchen = wrapper.findAll('.wb-nav-cell.is-dropdown')
       .find((cell) => cell.text().includes('后勤'))
     await kitchen.get('.wb-nav-trigger').trigger('click')
-    // 员工这一档能见的后勤门：配方 / 备货计划 / 员工餐采购（损耗只给管理端）。
+    // 员工这一档能见的后勤门：配方 / 备货计划 / 员工餐采购
+    // （损耗与厨房采购按能力键、配方管理面只给管理端，都不出现）。
     expect(kitchen.findAll('.wb-nav-menu-item').map((item) => item.attributes('href'))).toEqual([
       '/workbench/kitchen/recipe',
       '/workbench/kitchen/prep-plan',
@@ -123,19 +124,27 @@ describe('工作台级导航（管理端：今天 / 人事 / 现场 / 后勤 / �
       .toEqual(['/workbench/kitchen/prep-plan'])
   })
 
-  it('人事 / 现场 / 任务组内多页时也收下拉，菜单项来自页面清单', async () => {
-    const { wrapper } = await mountNav('/workbench/hr/calendar', 'super')
+  it('人事 / 卫生 / 任务组内多页时也收下拉，菜单项来自页面清单', async () => {
+    const { wrapper } = await mountNav('/workbench/hr/scheduling', 'super')
 
     const cells = wrapper.findAll('.wb-nav-cell.is-dropdown')
     const hr = cells.find((cell) => cell.text().includes('人事'))
-    const floor = cells.find((cell) => cell.text().includes('现场'))
+    const floor = cells.find((cell) => cell.text().includes('卫生'))
     const tasks = cells.find((cell) => cell.text().includes('任务'))
     expect(hr && floor && tasks).toBeTruthy()
 
     await hr.get('.wb-nav-trigger').trigger('click')
-    expect(hr.findAll('.wb-nav-menu-item')).toHaveLength(8)
-    expect(hr.findAll('.wb-nav-menu-item').map((item) => item.text())).toContain('排班月历')
-    expect(hr.findAll('.wb-nav-menu-item').map((item) => item.text())).toContain('节假日日历')
+    // 2026-11-29：人事九个并列入口收成四个域，下拉里只出域根（域内分面走页内 tab）。
+    expect(hr.findAll('.wb-nav-menu-item')).toHaveLength(4)
+    expect(hr.findAll('.wb-nav-menu-item').map((item) => item.text())).toEqual([
+      '排班', '考勤', '员工', '培训',
+    ])
+    expect(hr.findAll('.wb-nav-menu-item').map((item) => item.attributes('href'))).toEqual([
+      '/workbench/hr/scheduling',
+      '/workbench/hr/attendance',
+      '/workbench/hr/employees',
+      '/workbench/hr/training',
+    ])
 
     await floor.get('.wb-nav-trigger').trigger('click')
     expect(floor.findAll('.wb-nav-menu-item')).toHaveLength(9)

@@ -16,7 +16,7 @@
  *   · 1 格 = 0.5 小时，单笔上限 ±12 小时；
  *   · 提交后是「待审批」，只有「已批准」那一行算数（票 02 才有人点头）。
  *
- * 审批不在这一页：`/workbench/hr/overtime-review` 是唯一的审批台（2026-11-17 用户
+ * 审批不在这一页：`/workbench/hr/scheduling/overtime` 是唯一的审批台（2026-11-17 用户
  * 裁定）。这一页只保留「登记」本身；有「人事管理」能力的店长仍可替别人代录，但
  * 批准 / 驳回不在这里做。
  *
@@ -25,6 +25,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import LuyunDatePicker from '../../components/ui/LuyunDatePicker.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
 import { useNudgePull } from '../../composables/useNudgePull'
 import { loginRedirectTarget } from '../../utils/loginNext'
 import { staffRequest } from '../../utils/hygieneStaff'
@@ -73,13 +74,20 @@ const note = ref('')
 const cancelBusyId = ref(null)
 
 // 店长（「人事管理」能力键 `schedule`）可以替别人代录；审批不在这页 —— 唯一审批台
-// 是 `/workbench/hr/overtime-review`（2026-11-17 用户裁定）。`can_review` 仍由服务端
+// 是 `/workbench/hr/scheduling/overtime`（2026-11-17 用户裁定）。`can_review` 仍由服务端
 // 算好带下来，页面不自己重写一遍 caps 判据。
 const canReview = ref(false)
 const roster = ref([])
 const rosterError = ref('')
 // 代录：「替谁记」。空串 = 我自己（走员工那条路），否则是别人的员工号。
 const backfillFor = ref('')
+const backfillOptions = computed(() => [
+  { value: '', label: '我自己' },
+  ...roster.value.map((person) => ({
+    value: String(person.id),
+    label: `${person.name}${person.resigned ? '（已离职）' : ''}`,
+  })),
+])
 
 const dayOptions = computed(() =>
   entryDayOptions({ today: today.value, yesterday: yesterday.value })
@@ -368,12 +376,7 @@ useNudgePull({ id: 'me-overtime', topics: ['overtime'], pull: () => load(true) }
 
           <div v-if="canReview && roster.length" class="row">
             <span class="row-lb">替谁记</span>
-            <select v-model="backfillFor" class="input select">
-              <option value="">我自己</option>
-              <option v-for="person in roster" :key="person.id" :value="String(person.id)">
-                {{ person.name }}{{ person.resigned ? '（已离职）' : '' }}
-              </option>
-            </select>
+            <LuyunSelect v-model="backfillFor" :options="backfillOptions" />
           </div>
 
           <div class="row">
@@ -708,6 +711,7 @@ useNudgePull({ id: 'me-overtime', topics: ['overtime'], pull: () => load(true) }
   color: var(--ink-dim);
 }
 .row > .input { flex: 1; min-width: 0; }
+.row > .luyun-select { flex: 1; min-width: 0; }
 .days { display: flex; gap: 8px; }
 .day {
   min-height: 48px;

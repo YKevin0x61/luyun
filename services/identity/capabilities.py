@@ -11,7 +11,7 @@
 
 ## 契约
 
-**能力键名是前后端契约**：这里十六项，前端 `admin-web/src/utils/adminCaps.js` 一份，
+**能力键名是前后端契约**：这里十七项，前端 `admin-web/src/utils/adminCaps.js` 一份，
 两边键名与顺序必须逐字相同；`tests/test_hygiene_admin_caps.py` 会读前端那份文件比对。
 **线上只走键名**（英文下划线风格），中文标签只用于界面显示。
 
@@ -32,7 +32,7 @@ from __future__ import annotations
 import json
 from typing import Iterable, Optional
 
-# ── 十六项能力（键名 = 契约，顺序 = 花名册里的显示顺序）──────────────────────────
+# ── 十七项能力（键名 = 契约，顺序 = 花名册里的显示顺序）──────────────────────────
 # 2026-10-07 曾加过第 11 项 `overtime`（加班与补钟审批），但它与「人事管理」是同一批
 # 店长在员工端做的同一类事，两项并排只会让人勾错一项（用户 2026-11-03 裁定：并入
 # `schedule`）。**键删除、判据改看 `schedule`、迁移 `0045` 把库里的 `overtime` 换成
@@ -54,6 +54,7 @@ CAP_PURCHASE = "purchase"  # 厨房采购：下单、看全店采购单与汇总
 CAP_PREP_REVIEW = "prep_review"  # 备货复盘：只读看偏差、分组对比与多备代价
 CAP_RECIPE_QR = "recipe_qr"  # 岗位二维码：只读查看 / 打印岗位码
 CAP_TASK = "task"  # 任务管理：发布 / 验收 / 改派工作任务
+CAP_TRAINING = "training"  # 培训管理：建课 / 指派 / 看档案 / 签核实操 / 看培训数据
 CAP_ATTIRE = "attire"  # 仪容仪表：看/判仪容打卡、换标准
 CAP_STANDARD = "standard"  # 标准图管理：换标准图、改标注、导出
 CAP_ZONE = "zone"  # 工作区与检查项：加/改/删工作区与检查项
@@ -72,6 +73,7 @@ CAPABILITIES: tuple[str, ...] = (
     CAP_PREP_REVIEW,
     CAP_RECIPE_QR,
     CAP_TASK,
+    CAP_TRAINING,
     CAP_ATTIRE,
     CAP_STANDARD,
     CAP_ZONE,
@@ -91,6 +93,7 @@ CAPABILITY_LABELS: dict[str, str] = {
     CAP_PREP_REVIEW: "备货复盘",
     CAP_RECIPE_QR: "岗位二维码",
     CAP_TASK: "任务管理",
+    CAP_TRAINING: "培训管理",
     CAP_ATTIRE: "仪容仪表",
     CAP_STANDARD: "标准图管理",
     CAP_ZONE: "工作区与检查项",
@@ -110,6 +113,7 @@ CAPABILITY_NOTES: dict[str, str] = {
     CAP_PREP_REVIEW: "只读看备货复盘：偏差口径、分组对比与多备代价",
     CAP_RECIPE_QR: "只读查看并打印各岗位二维码",
     CAP_TASK: "发布、验收与改派工作任务",
+    CAP_TRAINING: "建课、指派学习、看培训档案、签核实操、看培训数据",
     CAP_ATTIRE: "看与判仪容打卡，维护仪容标准",
     CAP_STANDARD: "换标准图、改标注、导出整套标准",
     CAP_ZONE: "加/改/删工作区与检查项",
@@ -122,7 +126,7 @@ CAPABILITY_NOTES: dict[str, str] = {
 #: 升级前那个「管理员」档位等于这三项 —— 迁移 `0015` 的回填值就是它，改这里要同步改迁移。
 LEGACY_ADMIN_CAPABILITIES: tuple[str, ...] = (CAP_DAILY_REVIEW, CAP_DEEP_REVIEW, CAP_FIX)
 
-#: **员工端有执行点的**能力：这九项在员工端（手机或电脑上的员工会话）真正生效 —— 日常验收 / 专项验收 /
+#: **员工端有执行点的**能力：这十项在员工端（手机或电脑上的员工会话）真正生效 —— 日常验收 / 专项验收 /
 #: 整改单在「卫生」页（判据见 `services/hygiene/work.py` 的 `_require_reviewer` /
 #: `_require_fix_*`），**人事管理**在人事组四页与「加班与补钟」页（判据见
 #: `api/scheduling.py` / `api/attendance.py` 的 `_require_scheduler`，以及
@@ -132,6 +136,8 @@ LEGACY_ADMIN_CAPABILITIES: tuple[str, ...] = (CAP_DAILY_REVIEW, CAP_DEEP_REVIEW,
 #: 勾了对应能力的管理员只读使用（判据见 `api/prep_plan.py` 的 `_require_review_reader`
 #: 与 `api/recipes.py` 的 `list_qr_stations`）；**任务管理** 2026-11-11 用户裁定新开，
 #: 发布 / 验收 / 改派任务都看这一项（判据见 `api/tasks.py` 的 `_require_task_manager`）；
+#: **培训管理** 2026-11-29 新增：员工端能签核实操、看培训档案（判据见
+#: `services/training/` 的 `require_training_manager`），管理端建课与设置仍只认超级管理员；
 #: **厨房采购** 2026-11-21 新增，员工端下单页与全店采购单看这一项（判据见
 #: `services/purchase/service.py` 的 `_require_reader`），管理页 / 改单 / 分析仍只认管理端。
 #: 它是**员工岗位能力**：只有这一项时不派生「管理员」（ADR 0158）。
@@ -146,12 +152,13 @@ STAFF_SIDE_CAPABILITIES: tuple[str, ...] = (
     CAP_PREP_REVIEW,
     CAP_RECIPE_QR,
     CAP_TASK,
+    CAP_TRAINING,
 )
 
 #: 其余七项：**键保留、判据暂时没有**。
 #:
 #: 2026-10-06 实测裁定（工作台三视角真机走查）：这七项对应的功能全部是超级管理员在电脑端
-#: 的活（现场八页），员工端没有任何入口，勾了也不会有任何变化 —— 而花名册却把它们
+#: 的活（卫生八页），员工端没有任何入口，勾了也不会有任何变化 —— 而花名册却把它们
 #: 和前三项画在一起，超管勾完以为放权了，被放权的人那边什么都不会发生（静默无效，实测
 #: 复现：勾「数据与归档」→ 保存成功 → 员工端零变化）。
 #:
@@ -176,7 +183,7 @@ SUPERVISOR_ONLY_CAPABILITIES: tuple[str, ...] = (
     CAP_DATA,
 )
 
-#: 两组必须刚好把十六项分完，且顺序与 `CAPABILITIES` 一致 —— 由 `tests/test_hygiene_admin_caps.py` 钉住。
+#: 两组必须刚好把十七项分完，且顺序与 `CAPABILITIES` 一致 —— 由 `tests/test_hygiene_admin_caps.py` 钉住。
 assert set(STAFF_SIDE_CAPABILITIES) | set(SUPERVISOR_ONLY_CAPABILITIES) == set(CAPABILITIES)
 assert tuple(k for k in CAPABILITIES if k in set(STAFF_SIDE_CAPABILITIES)) == STAFF_SIDE_CAPABILITIES
 
@@ -223,3 +230,15 @@ def has_cap(caps: Iterable[str] | None, cap: str) -> bool:
     if not caps or not cap:
         return False
     return cap in set(caps)
+
+
+def is_manager(caps: Iterable[str] | None) -> bool:
+    """这个人算不算管理层：有**任一项非「厨房采购」**的管理能力（ADR 0093 + ADR 0158）。
+
+    `purchase` 是员工岗位能力（2026-11-21 新增）：只有它的人仍是「普通员工」，不派生
+    管理员。**这是全店唯一的判据** —— 花名册的「管理员 / 普通员工」标签、排班周表的
+    「同片管理层置顶」都调这里，别再各写各的 `bool(admin_caps)`：那一列几乎人人非空
+    （有个 `purchase` 就非空），2026-11-29 的周表行序就是这么写坏的 —— "管理层"整列
+    都成立，置顶等于没开，整周回到注册先后。
+    """
+    return any(cap != CAP_PURCHASE for cap in caps or ())

@@ -3,6 +3,7 @@ import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } fr
 import { useRoute, useRouter } from 'vue-router'
 import ConfirmDialog from '../../components/admin/ConfirmDialog.vue'
 import SvgIcon from '../../components/SvgIcon.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
 import HygieneLiveCamera from '../../components/hygiene/HygieneLiveCamera.vue'
 import HygieneImageLightbox from '../../components/hygiene/HygieneImageLightbox.vue'
 import HygieneReviewPair from '../../components/hygiene/HygieneReviewPair.vue'
@@ -895,6 +896,12 @@ const fixZoneOptions = computed(() => {
     name: (listed && listed.name) || current.zone_name || '今天的卫生工作区',
   }]
 })
+
+/** 工作区下拉的选项：只有一个（他自己的区），值是数字 id。 */
+const fixZoneChoices = computed(() => fixZoneOptions.value.map((zone) => ({ value: zone.id, label: zone.name })))
+
+/** 整改类型下拉的选项（原原生 select 的 option 提出来）。 */
+const fixTypeOptions = computed(() => HYGIENE_FIX_TYPES.map((kind) => ({ value: kind, label: kind })))
 
 /** 开整改单：**只认"今天有没有工作区"，不认"今天有没有班"**。
  *
@@ -1931,29 +1938,27 @@ async function decide(action, reason = '') {
           <p v-if="formError" class="staff-alert" role="alert">{{ formError }}</p>
           <label class="staff-field">
             卫生工作区
-            <select
+            <!-- 只有他自己今天那个区：开单只能开在自己的区上（见 `fixZoneOptions`）。
+                 这里曾经列全店名单、默认选中第一个区 —— 那个区不是他的，提交必吃 403。 -->
+            <LuyunSelect
               id="fix-zone"
               v-model="sheet.zoneId"
-              class="staff-input"
+              :options="fixZoneChoices"
+              aria-label="卫生工作区"
               :aria-invalid="formErrorField === 'fix-zone'"
               @change="formError = ''; formErrorField = ''"
-            >
-              <!-- 只有他自己今天那个区：开单只能开在自己的区上（见 `fixZoneOptions`）。
-                   这里曾经列全店名单、默认选中第一个区 —— 那个区不是他的，提交必吃 403。 -->
-              <option v-for="zone in fixZoneOptions" :key="zone.id" :value="zone.id">{{ zone.name }}</option>
-            </select>
+            />
           </label>
           <label class="staff-field">
             类型
-            <select
+            <LuyunSelect
               id="fix-type"
               v-model="sheet.ticketType"
-              class="staff-input"
+              :options="fixTypeOptions"
+              aria-label="类型"
               :aria-invalid="formErrorField === 'fix-type'"
               @change="formError = ''; formErrorField = ''"
-            >
-              <option v-for="kind in HYGIENE_FIX_TYPES" :key="kind" :value="kind">{{ kind }}</option>
-            </select>
+            />
           </label>
           <label class="staff-field">
             时限（小时）

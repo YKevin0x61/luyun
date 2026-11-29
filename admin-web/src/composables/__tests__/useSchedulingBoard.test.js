@@ -158,6 +158,44 @@ describe('loadMonth（原 loadCalendar）', () => {
     await board.loadMonth('2026-10', true)
     expect(board.loading.value).toBe(false)
   })
+
+  it('静默重读不把选中的那天踢回今天/1 号（写入后的 nudge，2026-11-29）', async () => {
+    const board = useSchedulingBoard()
+    routeGet({
+      '/api/scheduling/calendar': calendarPayload({
+        days: [
+          { business_date: '2026-10-01' },
+          { business_date: '2026-10-15' },
+          { business_date: '2026-10-16' },
+        ],
+      }),
+      '/api/scheduling/day': dayPayload(),
+    })
+    await board.loadMonth('2026-10')
+    await board.loadDay('2026-10-16')
+
+    // 店长刚在这天改完，写入广播回来的 nudge 让页面静默重读：选中那天不能跟着跳走。
+    await board.loadMonth('2026-10', true)
+
+    expect(board.selectedDate.value).toBe('2026-10-16')
+    expect(api.get).toHaveBeenLastCalledWith('/api/scheduling/day', { date: '2026-10-16' })
+  })
+
+  it('静默重读时那天已经不在这个月，还是落回今天/1 号', async () => {
+    const board = useSchedulingBoard()
+    routeGet({
+      '/api/scheduling/calendar': calendarPayload({
+        today: '2026-11-02',
+        days: [{ business_date: '2026-10-01' }],
+      }),
+      '/api/scheduling/day': dayPayload('2026-10-01'),
+    })
+    board.selectedDate.value = '2026-12-06'
+
+    await board.loadMonth('2026-10', true)
+
+    expect(board.selectedDate.value).toBe('2026-10-01')
+  })
 })
 
 describe('loadDay', () => {
@@ -1048,6 +1086,50 @@ describe('单日覆盖（当天卡里的编辑器）', () => {
     api.delete.mockRejectedValue({})
     await board.deleteOverride({ employeeId: 7, day: '2026-10-14' })
     expect(board.editError.value).toBe('撤销没成功')
+  })
+})
+
+describe('销假（批过的假里只销一天）', () => {
+  it('不选班次就只发日期；成功交给页面重读', async () => {
+    const board = makeBoard()
+    api.post.mockResolvedValue({})
+    api.get.mockClear()
+
+    const ok = await board.revokeLeaveDay({ requestId: 12, day: '2026-10-14', shiftId: '' })
+
+    expect(ok).toBe(true)
+    expect(api.post).toHaveBeenCalledWith('/api/scheduling/requests/12/revoke', {
+      business_date: '2026-10-14',
+    })
+    // 与单日覆盖同一条约定：board 不抢在页面之前重读。
+    expect(api.get).not.toHaveBeenCalled()
+    expect(board.overrideBusy.value).toBe(false)
+    expect(board.editError.value).toBe('')
+  })
+
+  it('选了班次就带 shift_id（数字，页面给的是字符串）', async () => {
+    const board = makeBoard()
+    api.post.mockResolvedValue({})
+
+    await board.revokeLeaveDay({ requestId: 12, day: '2026-10-14', shiftId: '5' })
+
+    expect(api.post).toHaveBeenCalledWith('/api/scheduling/requests/12/revoke', {
+      business_date: '2026-10-14',
+      shift_id: 5,
+    })
+  })
+
+  it('失败留服务端原话，空报错给一句兜底', async () => {
+    const board = makeBoard()
+    api.post.mockRejectedValue(new Error('这一天已经销过假了：刷新看看现在的排班'))
+
+    expect(await board.revokeLeaveDay({ requestId: 12, day: '2026-10-14' })).toBe(false)
+    expect(board.editError.value).toBe('这一天已经销过假了：刷新看看现在的排班')
+
+    api.post.mockRejectedValue({})
+    await board.revokeLeaveDay({ requestId: 12, day: '2026-10-14' })
+    expect(board.editError.value).toBe('这天的假没销掉')
+    expect(board.overrideBusy.value).toBe(false)
   })
 })
 

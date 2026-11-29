@@ -33,6 +33,7 @@ from db_core.utils import CHINA_TZ
 from services.business_day import current_workbench_date
 from services.holiday_calendar import HolidayCalendar, HolidayError
 from services.identity import EmployeeAccounts
+from services.identity.capabilities import is_manager
 from services.identity.profile import (
     birthday_in_year,
     seniority_due_month,
@@ -431,8 +432,13 @@ def _leave_terms(
         and int(settled) == should_be
         and seniority_due_month(hire_date, today) == month
     ):
+        # 管理层 5 天 / 其他人 3 天。判据走 `is_manager`（ADR 0158：只有 `purchase`
+        # 那一项是员工岗位能力，不派生管理层）—— 这里原先写 `if admin_caps`，采购一勾
+        # 就按管理层给 5 天。
         annual_leave = (
-            ANNUAL_LEAVE_MANAGEMENT if employee.get("admin_caps") else ANNUAL_LEAVE_STAFF
+            ANNUAL_LEAVE_MANAGEMENT
+            if is_manager(employee.get("admin_caps"))
+            else ANNUAL_LEAVE_STAFF
         )
     monthly_rest = min(MONTHLY_REST_MAX, math.floor(actual_days / MONTHLY_REST_STEP))
     pool = (

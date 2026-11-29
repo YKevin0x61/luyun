@@ -49,6 +49,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import LuyunDatePicker from '../../components/ui/LuyunDatePicker.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
 // 页内取景用卫生那套现成的相机（getUserMedia + canvas 出 JPEG）：2026-10-17 用户裁定
 // 「像拍卫生照一样，不跳系统相机」。它同时解决了 iPhone 的 HEIC —— 页内相机拍出来直接是
 // JPEG；走系统相机拿到的是 HEIC，后端认不出格式会拒（用户真机上撞的就是这个）。
@@ -91,6 +92,13 @@ const reason = ref('')
 const remark = ref('')
 /** 可选的「对应备货品」：留空 = 不挂，复盘按品名兜底（0049 的 prep_item_id 可空）。 */
 const prepItems = ref([])
+const prepItemChoices = computed(() => [
+  { value: '', label: '不选（复盘按品名兜底）' },
+  ...prepItems.value.map((item) => ({
+    value: String(item.id),
+    label: item.item_name + (item.unit ? ' · ' + item.unit : ''),
+  })),
+])
 const prepItemId = ref('')
 /** 「从备货单选」面板（2026-11-07）：物料不一定要手打 —— 备货品主数据里已经有品名和单位，
  *  选中就把两件一起填好，还顺带挂上「对应备货品」的关联。只在新建时给入口。 */
@@ -1238,12 +1246,7 @@ onUnmounted(() => {
           <span class="loss-label">
             对应备货品<span class="loss-hint">选填 · 复盘按它对齐数量，不选按品名兜底</span>
           </span>
-          <select v-model="prepItemId" class="loss-input loss-select-tap">
-            <option value="">不选（复盘按品名兜底）</option>
-            <option v-for="item in prepItems" :key="item.id" :value="String(item.id)">
-              {{ item.item_name }}<template v-if="item.unit"> · {{ item.unit }}</template>
-            </option>
-          </select>
+          <LuyunSelect v-model="prepItemId" aria-label="对应备货品" :options="prepItemChoices" />
         </label>
 
         <!-- 现场照片：点选填行那颗按钮**一下**就开全屏相机（2026-11-11）。已经拍了的缩略图

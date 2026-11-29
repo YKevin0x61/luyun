@@ -93,6 +93,11 @@ CONTENT_WASTAGE_PHOTOS = "wastage_photos"
 # 采集器的运行期状态（差分基线 / 外卖去重清单）。不是业务数据，但恢复时若只回滚
 # 库、不回滚它，采集器会以为今天的单都已采过 —— 恢复后到当前的订单会漏采。
 CONTENT_SCRAPER_STATE = "scraper_state"
+# 菜品教学视频（ADR 0160）。冷备包**默认不带**：归档成员是先读进内存再写 tar 的，
+# 几十 GB 的媒体走那条路会直接把进程打挂。视频另存到外置盘走管理页的「导出视频库」
+# （api/teaching.py 的 /admin/export → export_jobs，边读边写）。这个类别保留下来是
+# 为了让清单与页面说得出「视频有多少、这次带没带」，缺项判定不把它当必备内容。
+CONTENT_TEACHING_VIDEOS = "teaching_videos"
 CONTENT_LABELS = {
     CONTENT_CREDENTIALS: "凭据",
     CONTENT_RUNTIME: "运行配置",
@@ -103,6 +108,7 @@ CONTENT_LABELS = {
     CONTENT_OTHER_PHOTOS: "其它照片",
     CONTENT_WASTAGE_PHOTOS: "损耗照片",
     CONTENT_SCRAPER_STATE: "采集状态",
+    CONTENT_TEACHING_VIDEOS: "教学视频",
 }
 
 # 内容类别的等价覆盖关系：PG 后端的整库 pg_dump 同时含业务数据与配方数据
@@ -2199,6 +2205,35 @@ def list_export_archives() -> List[dict]:
 
 # ==================== 冷备归档与状态 ====================
 
+def teaching_video_volume() -> Dict[str, Any]:
+    """教学视频的体积快照：只报数，**不进包**（ADR 0160）。
+
+    冷备的成员是先读进内存再写 tar 的（build_cold_backup_archive 的 members 字典），
+    几十 GB 的媒体走那条路会直接把进程打挂。所以这里只走一遍目录数成品文件，让
+    页面与清单说得出「有多少、多大、这次没带」；真要搬走用管理页的「导出视频库」
+    （边读边写磁盘文件）。
+    """
+    from services.teaching.paths import teaching_root
+
+    root = teaching_root()
+    versions = 0
+    total = 0
+    if root.is_dir():
+        for path in root.rglob("video.mp4"):
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            versions += 1
+            total += size
+    return {
+        "versions": versions,
+        "bytes": total,
+        "included": False,
+        "note": "视频不进冷备包，用管理页的「导出视频库」另存到外置盘",
+    }
+
+
 def build_cold_backup_archive(
     *,
     cred_file_path: Optional[str] = None,
@@ -2308,6 +2343,8 @@ def build_cold_backup_archive(
         "photos_missing": {
             k: v for k, v in photo_info["missing"].items() if v
         },
+        # 教学视频**不在包里**（体积决定）：这段只为让清单与页面说实话。
+        "teaching_videos": teaching_video_volume(),
         "consistency": consistency,
     }
 

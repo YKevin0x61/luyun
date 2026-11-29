@@ -16,8 +16,8 @@ describe('pwaManifest：App 归属判据（票 09 收敛）', () => {
       '/workbench',
       '/workbench/',
       WORKBENCH_ROOT,
-      '/workbench/hr/calendar',
-      '/workbench/hr/roster',
+      '/workbench/hr/scheduling',
+      '/workbench/hr/employees',
       '/workbench/floor/daily',
       '/workbench/staff/today',
       '/workbench/staff/clean',
@@ -119,7 +119,7 @@ describe('pwaManifest：两份清单的内容', () => {
   })
 
   it('判据给的两份清单确实存在，且各自的 worker 从自己的路径下提供', () => {
-    for (const path of ['/workbench/hr/calendar', '/settings']) {
+    for (const path of ['/workbench/hr/scheduling', '/settings']) {
       const selected = selectPwaManifest(path)
       expect(existsSync(join(manifestDir, selected.manifest.split('/').pop())), path).toBe(
         true,
@@ -156,7 +156,7 @@ describe('pwaManifest：DOM 落点', () => {
   it('工作台路径换工作台清单、图标与主题色', () => {
     const { elements, documentRef } = fakeDocument()
 
-    const selected = applyPwaManifest('/workbench/hr/roster', documentRef)
+    const selected = applyPwaManifest('/workbench/hr/employees', documentRef)
 
     expect(selected.role).toBe('workbench')
     expect(elements.manifest.setAttribute).toHaveBeenCalledWith(
@@ -188,7 +188,7 @@ describe('pwaManifest：DOM 落点', () => {
   })
 
   it('ignores an invalid document-like argument', () => {
-    expect(applyPwaManifest('/workbench/hr/roster', '/previous-route')).toMatchObject({
+    expect(applyPwaManifest('/workbench/hr/employees', '/previous-route')).toMatchObject({
       role: 'workbench',
     })
   })

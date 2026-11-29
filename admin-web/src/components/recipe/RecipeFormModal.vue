@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api } from '../../api/client'
 import RecipeCheckbox from './RecipeCheckbox.vue'
+import LuyunSelect from '../ui/LuyunSelect.vue'
 import {
   buildSectionOptions,
   canonicalizeSection,
@@ -441,9 +442,11 @@ onBeforeUnmount(() => {
                 <div class="recipe-form-meta">
                   <div class="recipe-form-field">
                     <label class="recipe-form-ticket-label" for="recipe-form-section">章节</label>
-                    <select id="recipe-form-section" class="form-input" v-model="recipeForm.section">
-                      <option v-for="opt in sectionOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-                    </select>
+                    <LuyunSelect
+                      id="recipe-form-section"
+                      v-model="recipeForm.section"
+                      :options="sectionOptions"
+                    />
                   </div>
                   <div class="recipe-form-field recipe-form-field--servings">
                     <span class="recipe-form-ticket-label" id="recipe-form-servings-label">基准份数</span>

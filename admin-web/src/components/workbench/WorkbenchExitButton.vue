@@ -2,7 +2,7 @@
 import ConfirmDialog from '../admin/ConfirmDialog.vue'
 import { useWorkbenchLogout } from '../../composables/useWorkbenchLogout'
 
-// 工作台那几个外壳（工作台 / 人事 / 现场）共用的退出入口（票 06；票 10 收敛之后
+// 工作台那几个外壳（工作台 / 人事 / 卫生）共用的退出入口（票 06；票 10 收敛之后
 // 它与配方阅读面那颗 `components/recipe/RecipeExitButton.vue` 走的是同一个动作）。
 //
 // 逻辑全在 `composables/useWorkbenchLogout.js`（身份 → 哪条出口的唯一映射），这里只管

@@ -21,7 +21,7 @@ export const TAB_BAR_HEIGHT_PX = 57
  *  `views/workbench/__tests__/shellMobileChrome.test.js`。 */
 export const MOBILE_MAX_WIDTH_PX = 720
 
-/** **内边距宽档的断点**（票 04）：共享样式表里那条给现场八页换一套内边距的
+/** **内边距宽档的断点**（票 04）：共享样式表里那条给卫生八页换一套内边距的
  *  `@media (min-width: 900px)`。它跟 720 那条不是一回事 —— 720 是底栏的档（手机 ↔ 桌面），
  *  900 是那一组样式自己的档（同一套页面在 721–899 之间仍吃 base 那份内边距）。
  *  改共享样式表那条媒体查询时，这个数要跟着改（护栏：`workbenchInsets.test.js` 里
@@ -44,7 +44,7 @@ const NO_CONTENT_INSET = { top: '0px', inline: '0px' }
  *  一个组给一个值，所以「组内几页数值不同」的组只能给 0 —— 给非零值会把组里那些
  *  **自带内边距**的页推走（04 票实测：人事组会推 4–14px），那是改版面，不是收口。 */
 export const GROUP_CONTENT_INSETS = {
-  // 现场八页：原来在 `admin-web/public/hygiene-admin.css` 的 `.hygiene-admin .hy-main`
+  // 卫生八页：原来在 `admin-web/public/hygiene-admin.css` 的 `.hygiene-admin .hy-main`
   //   base：`padding: --hy-page` 那一档 + 左右各自对安全区取 max
   //   ≥900px：`padding: clamp(1.1rem,2.2vw,2rem) clamp(1.2rem,3vw,2.6rem) 2rem` 的上 / 横向
   // 左右在壳上只有一根横向度量（分两根的话 ADR 0106 决策 4 那三根就不够了），
@@ -81,7 +81,7 @@ export const GROUP_CONTENT_INSETS = {
   // 任务三页（2026-11-11，管理端「任务 / 定期任务」+ 员工端「我的任务」）→ 0：三页的根
   // 都自己在最外层给了 `padding: 20px 16px 40px`（与人事 / 我的那几页同一口径）。壳再给
   // 一份就等于推两次；以后若改成壳统一留白，删掉这一页自己的 padding、把这个值填成与
-  // 现场组同档即可。
+  // 卫生组同档即可。
   tasks: { base: NO_CONTENT_INSET },
   // 后勤六页 → 0：配方那五页的根是裸 `<div>`（内容内边距来自 `recipe.css` 的
   // `.site-header-inner` / `.sop-*`，票面明确不碰 recipe.css）、备货计划的根是 0

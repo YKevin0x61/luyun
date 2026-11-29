@@ -1,11 +1,13 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useConfirm } from '../../composables/useConfirm'
 import { useStandardPhotoCacheStore } from '../../stores/standardPhotoCache'
 import { formatChinaSyncTime } from '../../utils/standardPhotoCache'
 
 const store = useStandardPhotoCacheStore()
 let hiddenAt = null
 const progressCollapsed = ref(false)
+const { confirm } = useConfirm()
 
 const progressPercent = computed(() => {
   const progress = store.progress
@@ -37,8 +39,8 @@ function onOnlineChange() {
   if (online) store.checkForUpdates()
 }
 
-function clearCache() {
-  if (window.confirm('清除本机标准图缓存？不会退出登录或删除卫生数据。')) {
+async function clearCache() {
+  if (await confirm('清除本机标准图缓存？不会退出登录或删除卫生数据。', { danger: true, confirmLabel: '清除' })) {
     store.clearCache()
   }
 }

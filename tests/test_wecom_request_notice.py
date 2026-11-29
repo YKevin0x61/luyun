@@ -66,7 +66,9 @@ def test_a_one_day_leave_reads_like_a_sentence():
     )
 
     assert text.splitlines()[0] == "【请假申请】张三 请 1 天假：2026-11-05"
-    assert text.splitlines()[-1] == "去审批：https://admin.example.com/workbench/hr/inbox"
+    assert text.splitlines()[-1] == (
+        "去审批：https://admin.example.com/workbench/hr/scheduling/inbox"
+    )
 
 
 def test_a_multi_day_leave_says_both_ends():
@@ -113,10 +115,10 @@ def test_a_deduction_talks_in_days():
 
 def test_the_link_points_at_the_manager_inbox():
     assert notice.admin_url(notice.LEAVE_REVIEW_PATH, "https://a.cn") == (
-        "https://a.cn/workbench/hr/inbox"
+        "https://a.cn/workbench/hr/scheduling/inbox"
     )
     assert notice.admin_url(notice.OVERTIME_REVIEW_PATH, "https://a.cn/") == (
-        "https://a.cn/workbench/hr/overtime-review"
+        "https://a.cn/workbench/hr/scheduling/overtime"
     )
 
 
@@ -135,7 +137,7 @@ def test_the_link_is_read_from_settings(monkeypatch):
 
     text = notice.leave_request_text(LEAVE, employee_name="张三")
 
-    assert "去审批：https://shop.example.com/workbench/hr/inbox" in text
+    assert "去审批：https://shop.example.com/workbench/hr/scheduling/inbox" in text
 
 
 # ── 入队 ────────────────────────────────────────────────────────────────────
@@ -318,6 +320,55 @@ def test_a_decision_without_any_name_still_reads_as_a_sentence():
     text = notice.leave_decision_text(LEAVE, approved=True)
 
     assert text.startswith("【请假已批】有员工 2026-11-05 至 2026-11-07")
+
+
+# ── 销假（2026-11-29）─────────────────────────────────────────────────────────
+#
+# 「批了假，后来又口头说好那天来上班」：店长按天销掉那天的假再排班。文案要读得懂
+# 两件事 —— 那天要上班、其余几天仍是请假；业务引用要带日期，同一条假销两天得推两条。
+
+
+def test_a_revoked_day_says_which_day_and_what_s_left():
+    text = notice.leave_revoked_text(
+        {**LEAVE, "business_date": "2026-11-06", "remaining_days": ["2026-11-05", "2026-11-07"]},
+        employee_name="张三",
+    )
+
+    lines = text.splitlines()
+    assert lines[0] == "【请假已撤销】张三 2026-11-06 的假已销（原请假 2026-11-05 至 2026-11-07）"
+    assert lines[1] == "那天要上班；还有 2 天仍按请假（2026-11-05、2026-11-07）"
+
+
+def test_revoking_the_last_day_says_the_whole_leave_is_gone():
+    text = notice.leave_revoked_text(
+        {**LEAVE, "business_date": "2026-11-06", "remaining_days": []},
+        employee_name="张三",
+        note="那天人够了，让他来顶早班",
+    )
+
+    assert "这条假已经整条撤掉" in text
+    assert "原因：那天人够了，让他来顶早班" in text
+
+
+def test_two_revoked_days_are_two_events_not_one():
+    outbox = FakeOutbox()
+
+    async def _both():
+        for day in ("2026-11-05", "2026-11-06"):
+            await notice.notify_leave_revoked(
+                None,
+                {**LEAVE, "business_date": day, "remaining_days": ["2026-11-07"]},
+                employee_name="张三",
+                outbox=outbox,
+            )
+
+    asyncio.run(_both())
+
+    # 同一条申请销两天：业务引用不能只按申请 id 算，否则第二条会被去重静默吞掉。
+    assert [call["business_reference"] for call in outbox.calls] == [
+        "leave_revoked:2026-11-05:7",
+        "leave_revoked:2026-11-06:7",
+    ]
 
 
 def test_a_broken_outbox_never_fails_a_decision():

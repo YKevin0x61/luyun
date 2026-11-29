@@ -86,7 +86,7 @@ describe('节假日日历（考勤表导出 票 02）', () => {
 
   it('三处页面清单都登记了这一页（人事组、管理端专属、直连不 404）', () => {
     const row = JSON.parse(pageRoutes).pages.find(
-      (item) => item.path === '/workbench/hr/holidays',
+      (item) => item.path === '/workbench/hr/attendance/holidays',
     )
     expect(row).toBeTruthy()
     expect(row.title).toBe('节假日日历')
@@ -94,8 +94,10 @@ describe('节假日日历（考勤表导出 票 02）', () => {
     expect(row.audience).toBe('admin')
     expect(row.public).toBe(false)
 
-    expect(router).toMatch(/workbenchHrPage\('\/workbench\/hr\/holidays'/)
-    expect(mainPy).toContain('"/workbench/hr/holidays"')
+    // 节假日是考勤域的子 tab：父路由是 /workbench/hr/attendance，不再单独走工厂。
+    expect(router).toContain("path: '/workbench/hr/attendance/holidays'")
+    expect(router).toContain("views/hr/HolidayCalendarView.vue")
+    expect(mainPy).toContain('"/workbench/hr/attendance/holidays"')
   })
 
   it('只打自己那三条路由，且都在考勤日历那一个前缀下', () => {

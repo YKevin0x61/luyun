@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useConfirm } from '../composables/useConfirm'
 import { useRoute, useRouter } from 'vue-router'
 import SvgIcon from './SvgIcon.vue'
 import { logoutAdminSession } from '../utils/adminLogout'
@@ -58,10 +59,11 @@ onBeforeUnmount(() => {
 })
 
 const loggingOut = ref(false)
+const { confirm } = useConfirm()
 
 async function handleLogout() {
   if (loggingOut.value) return
-  if (!window.confirm('确定要退出登录吗？')) return
+  if (!(await confirm('确定要退出登录吗？', { danger: true, confirmLabel: '退出登录' }))) return
   loggingOut.value = true
   // 客户端登出（票 10）：不再整页重载、不再丢原目标。实现只有一处
   // （`utils/adminLogout.js`）—— 配置页、备份中心、工作台与配方阅读面的退出按钮
@@ -137,7 +139,7 @@ onMounted(() => {
         <router-link to="/" class="nav-tab" :class="{ active: route.path === '/' }">仪表盘</router-link>
         <router-link to="/admin" class="nav-tab" :class="{ active: route.path.startsWith('/admin') }">数据管理</router-link>
         <!-- 排班与卫生合成一个子系统「工作台」（2026-10-04）：一格进排班月历，卫生那一组
-             从工作台窄栏里的「现场」进 —— 这里不再并排两格。高亮覆盖两组。 -->
+             从工作台窄栏里的「卫生」进 —— 这里不再并排两格。高亮覆盖两组。 -->
         <router-link
           to="/workbench"
           class="nav-tab"

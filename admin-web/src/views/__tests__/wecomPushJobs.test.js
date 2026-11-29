@@ -171,9 +171,22 @@ async function openTab(wrapper, name) {
   await flushPromises()
 }
 
-/** 页面上所有下拉的选项文字（去重前）。 */
-function optionTexts(wrapper) {
-  return wrapper.findAll('option').map((option) => option.text())
+/** 自绘下拉：点触发器打开浮层，返回该下拉浮层里的 role=option 节点。 */
+async function openSelect(wrapper, triggerSelector) {
+  const trigger = wrapper.find(triggerSelector)
+  expect(trigger.exists(), `下拉「${triggerSelector}」不在页面上`).toBe(true)
+  if (trigger.attributes('aria-expanded') !== 'true') await trigger.trigger('click')
+  const menuId = trigger.attributes('aria-controls')
+  return wrapper.findAll(`#${menuId} [role="option"]`)
+}
+
+/** 按选项 value 选中（等价原来原生 select 的 setValue）。 */
+async function pickSelect(wrapper, triggerSelector, value) {
+  const options = await openSelect(wrapper, triggerSelector)
+  const option = options.find((node) => node.attributes('data-value') === String(value))
+  expect(option, `下拉里没有 value=${value} 的选项`).toBeTruthy()
+  await option.trigger('click')
+  await flushPromises()
 }
 
 beforeEach(() => {
@@ -186,39 +199,40 @@ afterEach(() => {
 })
 
 describe('定时任务 tab 的表单', () => {
-  it('内容类型下拉来自 /meta：能建任务的列出来，只有事件触发的单列一组并说明', async () => {
+  it('内容类型下拉来自 /meta：能建任务的列出来，只有事件触发的单列一项并说明', async () => {
     const { wrapper } = await mountView({ topics: [SALES_TOPIC, PHOTO_TOPIC] })
     await openTab(wrapper, '定时任务')
 
-    const options = optionTexts(wrapper)
-    expect(options).toContain('销售报表')
-    // 票 07：不能建任务的那几类不再静默消失 —— 列出来、禁用、整组带一句说明。
-    expect(options).toContain('验收照片')
-    const photo = wrapper.findAll('option').find((option) => option.text() === '验收照片')
-    expect(photo.attributes('disabled')).toBeDefined()
-    const group = wrapper.find('optgroup')
-    expect(group.exists()).toBe(true)
-    expect(group.attributes('label')).toContain('自动触发，不用建任务')
-    // 能建任务的那一类不在禁用组里（它在上面的普通选项里）
-    expect(group.findAll('option').map((option) => option.text())).not.toContain('销售报表')
     // 收件人不再由任务指定
     expect(wrapper.text()).not.toContain('目标渠道')
     expect(wrapper.text()).not.toContain('目标 Webhook')
+
+    const options = await openSelect(wrapper, '#wp-job-topic')
+    expect(options.map((option) => option.text())).toContain('销售报表')
+    // 票 07：不能建任务的那几类不再静默消失 —— 列出来、禁用、并带一句说明。
+    const photo = options.find((option) => option.text().includes('验收照片'))
+    expect(photo, '不能建任务的「验收照片」没有列在下拉里').toBeTruthy()
+    expect(photo.text()).toContain('自动触发')
+    expect(photo.attributes('aria-disabled')).toBe('true')
+    // 能建任务的那一类不是禁用项
+    const sales = options.find((option) => option.text() === '销售报表')
+    expect(sales.attributes('aria-disabled')).toBe('false')
+    // 自绘下拉没有原生 optgroup：分组说明拼进了禁用项的文案里
+    expect(wrapper.find('optgroup').exists()).toBe(false)
   })
 
   it('选中一个内容类型后，参数区按它的 schema + uischema 渲染', async () => {
     const { wrapper } = await mountView({ topics: [SALES_TOPIC, PHOTO_TOPIC] })
     await openTab(wrapper, '定时任务')
 
-    const select = wrapper.find('select')
-    await select.setValue('sales_report')
+    await pickSelect(wrapper, '#wp-job-topic', 'sales_report')
     await flushPromises()
 
     expect(wrapper.find('.wp-params-form').exists()).toBe(true)
     // 时间不再是某一类内容的参数，而是表单里独立的「推送时间」块（v6）：
-    // 参数区只有这一类的业务字段（档口），时刻控件在自己那块的每一行里。
+    // 参数区只有这一类的业务字段（档口），时刻控件在自己那块的每一行里（自绘 time picker）。
     expect(wrapper.find('.wp-params-form input[type="time"]').exists()).toBe(false)
-    expect(wrapper.find('.wp-slot-row input[type="time"]').exists()).toBe(true)
+    expect(wrapper.find('.wp-slot-row .luyun-time-picker__trigger').exists()).toBe(true)
     const text = wrapper.find('.wp-params-form').text()
     expect(text).toContain('档口')
     expect(text).not.toContain('推送时间')
@@ -228,18 +242,18 @@ describe('定时任务 tab 的表单', () => {
     const { wrapper } = await mountView({ topics: [SALES_TOPIC, FAKE_TOPIC] })
     await openTab(wrapper, '定时任务')
 
-    const options = optionTexts(wrapper)
-    expect(options).toContain('夹具水位提醒')
+    const options = await openSelect(wrapper, '#wp-job-topic')
+    expect(options.map((option) => option.text())).toContain('夹具水位提醒')
 
-    await wrapper.find('select').setValue('fake_ops_watermark')
+    await pickSelect(wrapper, '#wp-job-topic', 'fake_ops_watermark')
     await flushPromises()
 
     const text = wrapper.find('.wp-params-form').text()
     expect(text).toContain('水位等级')
     expect(text).toContain('附加说明')
     // 下拉的选项也是它的 schema 给的（页面上没有写死过「告警 / 恢复」）
-    const labels = wrapper.findAll('.wp-params-form option')
-      .map((option) => option.attributes('label'))
+    const labels = (await openSelect(wrapper, '.wp-params-form .luyun-select-trigger'))
+      .map((option) => option.text())
       .filter(Boolean)
     expect(labels).toContain('告警')
     expect(labels).toContain('恢复')
@@ -251,7 +265,7 @@ describe('定时任务 tab 的表单', () => {
     const { wrapper, fetchMock } = await mountView({ topics: [SALES_TOPIC, PHOTO_TOPIC] })
     await openTab(wrapper, '定时任务')
 
-    await wrapper.find('select').setValue('sales_report')
+    await pickSelect(wrapper, '#wp-job-topic', 'sales_report')
     await flushPromises()
     const nameInput = wrapper.find('input.input[maxlength="60"]')
     await nameInput.setValue('每日销售报表')

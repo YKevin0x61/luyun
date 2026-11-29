@@ -23,6 +23,7 @@ import {
   todayText,
 } from './purchaseUi.js'
 import PurchaseNav from './PurchaseNav.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
 import PurchasePositionSelect from './PurchasePositionSelect.vue'
 
 const router = useRouter()
@@ -70,6 +71,10 @@ const referenceDayOptions = Array.from(
   { length: REFERENCE_DAYS_MAX - REFERENCE_DAYS_MIN + 1 },
   (_, index) => REFERENCE_DAYS_MIN + index,
 )
+const referenceDayChoices = referenceDayOptions.map((days) => ({
+  value: String(days),
+  label: days + ' 天',
+}))
 const weather = ref({ configured: false, available: false, days: [], fetched_at: '' })
 const weatherLoading = ref(true)
 let weatherTimer = 0
@@ -545,15 +550,15 @@ async function loadWeather() {
   }
 }
 
-function changeReferenceDays(event) {
-  const parsed = Number(event.target.value)
-  const value =
+function changeReferenceDays(raw) {
+  const parsed = Number(raw)
+  const days =
     Number.isInteger(parsed) && parsed >= REFERENCE_DAYS_MIN && parsed <= REFERENCE_DAYS_MAX
       ? parsed
       : REFERENCE_DAYS_DEFAULT
-  referenceDays.value = value
+  referenceDays.value = days
   try {
-    window.localStorage.setItem(REFERENCE_DAYS_KEY, String(value))
+    window.localStorage.setItem(REFERENCE_DAYS_KEY, String(days))
   } catch (err) {
     // localStorage 不可用时只影响下次打开，不影响本次计算。
   }
@@ -693,18 +698,14 @@ onBeforeUnmount(() => {
             class="po-factor-pill po-factor-tag"
             :title="targetTagHint"
           >{{ targetTag }}</span>
-          <span class="po-days">
-            <select
-              class="po-days-select"
-              :value="String(referenceDays)"
+          <div class="po-days-wrap">
+            <LuyunSelect
+              :model-value="String(referenceDays)"
               aria-label="参考天数"
-              @change="changeReferenceDays"
-            >
-              <option v-for="days in referenceDayOptions" :key="days" :value="String(days)">
-                {{ days }} 天
-              </option>
-            </select>
-          </span>
+              :options="referenceDayChoices"
+              @update:model-value="changeReferenceDays"
+            />
+          </div>
         </div>
       </div>
       <div class="po-weather-grid">
@@ -1108,6 +1109,9 @@ onBeforeUnmount(() => {
 .po-days-select:focus-visible {
   outline: 2px solid var(--action);
   outline-offset: 2px;
+}
+.po-days-wrap {
+  width: 76px;
 }
 .po-weather-grid {
   display: grid;
@@ -1819,6 +1823,9 @@ onBeforeUnmount(() => {
     height: 30px;
     padding: 0 18px 0 8px;
     font-size: var(--fs-11);
+  }
+  .po-days-wrap {
+    width: 60px;
   }
   .po-weather-grid {
     gap: 6px;

@@ -64,7 +64,7 @@ describe('工作区 · 日常清单：桌面两栏 / 手机独立页', () => {
   })
 
   it('新页：按 ?zone 选中、渲染项数、页头有返回工作区', () => {
-    expect(itemsPage).toMatch(/现场 · 工作区/)
+    expect(itemsPage).toMatch(/卫生 · 工作区/)
     expect(itemsPage).toMatch(/api\.get\('\/api\/hygiene\/admin\/zones'\)/)
     expect(itemsPage).toMatch(/route\.query\.zone/)
     expect(itemsPage).toMatch(/:zone="zone" @changed="load"/)

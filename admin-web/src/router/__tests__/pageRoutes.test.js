@@ -39,7 +39,7 @@ const WORKBENCH_STYLE_RE = /class="hygiene-(admin|staff)[ "]/
 
 /** 组件文件（含它 import 进来的子组件，往下 `depth` 层）里有没有工作台那套样式？
  *
- *  必须跟着 import 走：现场 8 页与「我的」组的壳 `HygieneAdminLayout` / `WorkbenchLayout`
+ *  必须跟着 import 走：卫生 8 页与「我的」组的壳 `HygieneAdminLayout` / `WorkbenchLayout`
  *  自己的模板根节点**不带** `.hygiene-admin`，它们是**包着** `WorkbenchShell`（后者才是
  *  带根 class、挂样式表的那一个）。只看 matched 链上文件的字面内容会漏掉这两组。 */
 function readsWorkbenchTokens(file, depth = 2) {
@@ -105,10 +105,12 @@ describe('页面清单（唯一来源）', () => {
     // 员工这一档仍要 purchase，管理端不要求。
     const withCap = PAGE_ROUTES.filter((row) => row.staffCap)
     expect(withCap.map((row) => [row.path, row.staffCap])).toEqual([
-      ['/workbench/hr/calendar', 'schedule'],
-      ['/workbench/hr/inbox', 'schedule'],
-      ['/workbench/hr/shifts', 'schedule'],
-      ['/workbench/hr/overtime-review', 'schedule'],
+      ['/workbench/hr/scheduling', 'schedule'],
+      ['/workbench/hr/scheduling/inbox', 'schedule'],
+      ['/workbench/hr/scheduling/shifts', 'schedule'],
+      // 培训（2026-11-29）：管理端一页，勾了 training 的员工主管也能进去签核实操。
+      ['/workbench/hr/training', 'training'],
+      ['/workbench/hr/scheduling/overtime', 'schedule'],
       ['/workbench/hr/attendance', 'schedule'],
       ['/workbench/kitchen/recipe/qr', 'recipe_qr'],
       ['/workbench/kitchen/prep-plan/review', 'prep_review'],
@@ -133,9 +135,9 @@ describe('页面清单（唯一来源）', () => {
     // meta 透出同一个值；没有这一项的页给 null（守卫与导航都按「不额外要求」处理）。
     expect(pageMeta('/workbench/kitchen/purchase').audience).toBe('both')
     expect(pageMeta('/workbench/kitchen/purchase').staffCap).toBe('purchase')
-    expect(pageMeta('/workbench/hr/calendar').staffCap).toBe('schedule')
+    expect(pageMeta('/workbench/hr/scheduling').staffCap).toBe('schedule')
     expect(pageMeta('/workbench/kitchen/loss').staffCap).toBe('wastage')
-    expect(pageMeta('/workbench/hr/roster').staffCap).toBeNull()
+    expect(pageMeta('/workbench/hr/employees').staffCap).toBeNull()
     expect(pageMeta('/workbench/staff/today').staffCap).toBeNull()
   })
 
@@ -146,22 +148,24 @@ describe('页面清单（唯一来源）', () => {
       '/settings',
       '/workbench',
       // 票 05：工作台按组落位 —— 人事五页（月历 / 待办 / 班次表 / 花名册 / 人事提醒）。
-      '/workbench/hr/calendar',
-      '/workbench/hr/inbox',
-      '/workbench/hr/shifts',
-      '/workbench/hr/roster',
+      '/workbench/hr/scheduling',
+      '/workbench/hr/scheduling/inbox',
+      '/workbench/hr/scheduling/shifts',
+      '/workbench/hr/employees',
+      // 培训（2026-11-29）：人事组新增的一页，课程 / 题库 / 考试 / 档案 / 数据都在页内切。
+      '/workbench/hr/training',
       // 人事提醒（overtime-and-reminders 票 05）：工龄奖该调名单 + 档案待补，同套工作台外壳。
-      '/workbench/hr/reminders',
+      '/workbench/hr/employees/reminders',
       // 加班补钟审批（2026-11-03）：加班与补钟的唯一管理页（原「加班统计」并入这里），
-      // 套人事那一组的壳；旧 `/workbench/hr/overtime` 已删干净。
-      '/workbench/hr/overtime-review',
+      // 2026-11-29 从考勤域挪到排班域；旧 `/workbench/hr/overtime` 已删干净。
+      '/workbench/hr/scheduling/overtime',
       // 考勤表（考勤表导出 票 01）：人事组的第七页 —— 当月一人一张卡，同套人事壳。
       '/workbench/hr/attendance',
       // 节假日日历（考勤表导出 票 02）：超管逐日标「这天是法定节假日」，套人事那一组的壳。
-      '/workbench/hr/holidays',
-      // 现场页（卫生）。
+      '/workbench/hr/attendance/holidays',
+      // 卫生页。
       '/workbench/floor/zones',
-      // 日常清单（2026-10-19）：手机的独立落点（桌面端仍是工作区页右栏），套同一套现场壳。
+      // 日常清单（2026-10-19）：手机的独立落点（桌面端仍是工作区页右栏），套同一套卫生壳。
       '/workbench/floor/zone-items',
       '/workbench/floor/daily',
       '/workbench/floor/attire',
@@ -169,7 +173,7 @@ describe('页面清单（唯一来源）', () => {
       '/workbench/floor/fix',
       '/workbench/floor/boards',
       '/workbench/floor/data',
-      // 卫生趋势（2026-10-05 用户裁定）：现场组的第八页，与同组那七页同壳（standalone）。
+      // 卫生趋势（2026-10-05 用户裁定）：卫生组的第八页，与同组那七页同壳（standalone）。
       '/workbench/floor/trend',
       // 票 07：后勤组的配方五页 —— 两种外壳（带工作台导航的列表与管理，沉浸的阅读 /
       // 打印 / 印码）在这张表里都记 `standalone: true`（那条的语义是「不渲染管理后台
@@ -199,6 +203,16 @@ describe('页面清单（唯一来源）', () => {
       '/workbench/kitchen/purchase/analysis',
       // 数据迁移（0.9.1 上线前补）：只给管理端，把云开发 8 个集合从网页搬进来。
       '/workbench/kitchen/purchase/import',
+      // 我的培训（2026-11-29）：员工「我的」组新增六页 —— 首页 / 课程 / 章节 /
+      // 考试 / 视频库 / 档案，章节与考试是沉浸页（自带底栏）。
+      // 我的培训（2026-11-29）：员工「我的」组新增六页 —— 首页 / 课程 / 章节 /
+      // 考试 / 视频库 / 档案，章节与考试是沉浸页（自带底栏）。
+      '/workbench/staff/training',
+      '/workbench/staff/training/course',
+      '/workbench/staff/training/chapter',
+      '/workbench/staff/training/exam',
+      '/workbench/staff/training/videos',
+      '/workbench/staff/training/archive',
       // 任务（2026-11-11）：管理端新的一级组，底栏第 5 格；两页同套工作台外壳。
       '/workbench/tasks',
       '/workbench/tasks/recurring',
@@ -298,15 +312,15 @@ describe('401 兜底豁免也从清单派生（票 10）', () => {
   it('带 staffCap 的店长页也豁免（钥匙可能是员工会话 + 那项能力）', () => {
     // 2026-10-14：排班三页与损耗分析接受「员工会话 + 勾了那项能力」，所以员工会话过期时
     // 该回员工登录那一栏，不该被管理端 401 兜底甩去 `/login`。
-    expect(skipsAdminLoginRedirect('/workbench/hr/calendar')).toBe(true)
-    expect(skipsAdminLoginRedirect('/workbench/hr/inbox')).toBe(true)
-    expect(skipsAdminLoginRedirect('/workbench/hr/shifts')).toBe(true)
+    expect(skipsAdminLoginRedirect('/workbench/hr/scheduling')).toBe(true)
+    expect(skipsAdminLoginRedirect('/workbench/hr/scheduling/inbox')).toBe(true)
+    expect(skipsAdminLoginRedirect('/workbench/hr/scheduling/shifts')).toBe(true)
     expect(skipsAdminLoginRedirect('/workbench/kitchen/loss')).toBe(true)
     // 2026-11-10 用户裁定：备货复盘与岗位二维码开只读给勾了对应能力的管理员。
     expect(skipsAdminLoginRedirect('/workbench/kitchen/prep-plan/review')).toBe(true)
     expect(skipsAdminLoginRedirect('/workbench/kitchen/recipe/qr')).toBe(true)
     // 花名册没有 staffCap（身份证明细与底薪不下发员工端）：仍按管理端那一档跳登录。
-    expect(skipsAdminLoginRedirect('/workbench/hr/roster')).toBe(false)
+    expect(skipsAdminLoginRedirect('/workbench/hr/employees')).toBe(false)
   })
 
   it('管理端专属的页照样跳登录（会话没了就该去登录）', () => {
@@ -316,7 +330,7 @@ describe('401 兜底豁免也从清单派生（票 10）', () => {
       '/sales-report',
       '/logs',
       '/wecom-push',
-      '/workbench/hr/roster',
+      '/workbench/hr/employees',
       '/workbench/floor/daily',
       '/workbench/kitchen/recipe/manage',
     ]) {

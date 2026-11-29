@@ -59,7 +59,7 @@
  * 的行为一个字没改（照旧可改格、可封账、可导）。
  */
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useConfirm } from '../../composables/useConfirm'
 
 import { api } from '../../api/client'
 import {
@@ -77,10 +77,10 @@ import {
   sealedMonthText,
   shiftNameDefault,
 } from '../../utils/attendanceSheet'
-import { WORKBENCH_HR_HOME, workbenchDocumentTitle } from '../../utils/workbenchCopy'
+import { workbenchDocumentTitle } from '../../utils/workbenchCopy'
 
-const router = useRouter()
 
+const { confirm } = useConfirm()
 const state = ref('loading') // 'loading' | 'ready' | 'error'
 const errorText = ref('')
 const sheet = ref(null)
@@ -616,7 +616,7 @@ const SEAL_CONFIRM_TEXT =
  *  这一步**不广播 nudge**（员工手机上的班与假一个字都没变），所以只能自己拉。 */
 async function sealLastMonth() {
   if (sealing.value) return
-  if (!window.confirm(SEAL_CONFIRM_TEXT)) return
+  if (!(await confirm(SEAL_CONFIRM_TEXT, { confirmLabel: '封账' }))) return
   sealing.value = true
   sealError.value = ''
   try {
@@ -704,9 +704,6 @@ onMounted(() => {
               {{ sealing ? '封账中…' : '封账上月' }}
             </button>
           </template>
-          <button class="btn" type="button" @click="router.push(WORKBENCH_HR_HOME)">
-            回到月历
-          </button>
           <button
             class="btn btn-primary"
             type="button"

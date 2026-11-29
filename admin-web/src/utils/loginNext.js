@@ -115,10 +115,20 @@ const LEGACY_NEXT_PATHS = [
   ['/recipe/manage', '/workbench/kitchen/recipe/manage'],
   ['/recipe/qr', '/workbench/kitchen/recipe/qr'],
   ['/recipe', '/workbench/kitchen/recipe'],
-  // ── 票 05：工作台分成「人事 / 现场」两组，平铺的地址换成新分组 ──────────────
-  ['/workbench/inbox', '/workbench/hr/inbox'],
-  ['/workbench/shifts', '/workbench/hr/shifts'],
-  ['/workbench/roster', '/workbench/hr/roster'],
+  // ── 票 05：工作台分成「人事 / 卫生」两组，平铺的地址换成新分组 ──────────────
+  ['/workbench/inbox', '/workbench/hr/scheduling/inbox'],
+  ['/workbench/shifts', '/workbench/hr/scheduling/shifts'],
+  ['/workbench/roster', '/workbench/hr/employees'],
+  // ── 2026-11-29：人事九个并列入口收成排班 / 考勤 / 员工 / 培训四个域 ───────────
+  // 每个域根就是默认 tab；旧的平铺 HR 地址只在这里换成对应 tab 的新地址（地址本身已删、
+  // 不做路由别名）。`attendance` 与 `training` 的地址没变，不进这张表。─────────────
+  ['/workbench/hr/calendar', '/workbench/hr/scheduling'],
+  ['/workbench/hr/inbox', '/workbench/hr/scheduling/inbox'],
+  ['/workbench/hr/shifts', '/workbench/hr/scheduling/shifts'],
+  ['/workbench/hr/roster', '/workbench/hr/employees'],
+  ['/workbench/hr/reminders', '/workbench/hr/employees/reminders'],
+  ['/workbench/hr/overtime-review', '/workbench/hr/scheduling/overtime'],
+  ['/workbench/hr/holidays', '/workbench/hr/attendance/holidays'],
   ['/workbench/zones', '/workbench/floor/zones'],
   ['/workbench/daily', '/workbench/floor/daily'],
   ['/workbench/attire', '/workbench/floor/attire'],
@@ -128,7 +138,7 @@ const LEGACY_NEXT_PATHS = [
   ['/workbench/data', '/workbench/floor/data'],
   // ── 票 04 / 05 之前那两套老前缀，直接换成新分组（中间那一版平铺地址从不存在于
   //    它们的 `?next=` 里，所以不必先换成平铺再换一次）────────────────────────
-  ['/hygiene/roster', '/workbench/hr/roster'],
+  ['/hygiene/roster', '/workbench/hr/employees'],
   ['/hygiene/zones', '/workbench/floor/zones'],
   ['/hygiene/daily', '/workbench/floor/daily'],
   ['/hygiene/attire', '/workbench/floor/attire'],
@@ -136,9 +146,9 @@ const LEGACY_NEXT_PATHS = [
   ['/hygiene/fix', '/workbench/floor/fix'],
   ['/hygiene/boards', '/workbench/floor/boards'],
   ['/hygiene/data', '/workbench/floor/data'],
-  ['/scheduling/inbox', '/workbench/hr/inbox'],
-  ['/scheduling/shifts', '/workbench/hr/shifts'],
-  ['/scheduling', '/workbench/hr/calendar'],
+  ['/scheduling/inbox', '/workbench/hr/scheduling/inbox'],
+  ['/scheduling/shifts', '/workbench/hr/scheduling/shifts'],
+  ['/scheduling', '/workbench/hr/scheduling'],
   // ── 票 03：员工端三页搬进工作台的「我的」组 ─────────────────────────────────
   ['/staff/', '/workbench/staff/'],
   // ── 兜底：老前缀底下别的地址（今天已经没有对应的页了，换过去也是 404，但至少还在
@@ -196,7 +206,7 @@ export function staffNextTarget(raw) {
   if (!next) return null
   const pathname = pathnameOf(next)
   if (isStaffLandingPath(pathname) || isRecipeReaderPath(pathname)) return next
-  // 带 `staffCap` 的店长页（排班三页、损耗分析 2026-10-14；备货复盘、岗位二维码 2026-11-10）：
+  // 带 `staffCap` 的店长页（排班四页、损耗分析 2026-10-14；备货复盘、岗位二维码 2026-11-10）：
   // 员工会话 + 那项能力也进得去，
   // 所以它同样是合法的员工落点 —— 员工会话在那一页过期、重新登录之后要回到那一页。
   const row = pageRow(pathname)
@@ -246,12 +256,12 @@ export function resolveStaffNext(raw, fallback = STAFF_ENTRY_PATH) {
  *     里打开门店根地址时，守卫/401 兜底给出的 `?next=` 就是这一条；这里原先按「管理端
  *     专属页」强制管理员栏，员工打开登录页先看到的是用户名+密码表单。代价是管理端从
  *     首页被踢回来时要自己切一次栏 —— 用户明确选了这个方向。
- *  1. `?next=` 是**两种身份都能开的店长页**（`audience: admin` 且带 `staffCap`：排班三页、
+ *  1. `?next=` 是**两种身份都能开的店长页**（`audience: admin` 且带 `staffCap`：排班四页、
  *     损耗分析，2026-10-14；备货复盘、岗位二维码，2026-11-10）→ **不强制**，按记住值走。这类页管理端与「勾了那项能力的员工」
  *     都进得去，写死任何一侧都会让另一侧白填一次。
  *  2. `?next=` 是**管理端专属页**（页面清单里 `audience === 'admin'`）→ 强制管理员栏。
  *     这类目标只认管理端 cookie，开员工栏等于让人在手机号表单上白填一次（D13 实测：
- *     `/login?next=/workbench/hr/roster` 开的是员工栏，管理端还得自己找 tab）。
+ *     `/login?next=/workbench/hr/employees` 开的是员工栏，管理端还得自己找 tab）。
  *  3. `?next=` 落在员工端前缀或**配方阅读面**内 → 强制员工栏，优先于记住值
  *     （扫码的绝大多数是厨师，不该先看到管理栏）。
  *  4. 其余（含没有记住值、记住值脏了、站外地址、清单里没有的路径）按记住值走，
@@ -271,7 +281,7 @@ export function resolveLoginTab(raw, remembered) {
     // 首页那个 `admin` 身份判定也就此绕开（这是唯一一处刻意不按页面清单判的地方，理由
     // 是「员工打开门店根地址」的入口体验，不是这一页的身份）。
     if (pathname === '/') return 'staff'
-    // 带 `staffCap` 的页（排班三页 / 损耗分析 / 备货复盘 / 岗位二维码）**两种身份都可能开**：既不强制员工栏、
+    // 带 `staffCap` 的页（排班四页 / 损耗分析 / 备货复盘 / 岗位二维码）**两种身份都可能开**：既不强制员工栏、
     // 也不强制管理员栏，交回记住值（没记住过就落员工栏，手机为主）。写死任何一侧都会
     // 让另一侧在登录面板上白填一次 —— 员工不许看管理员栏，管理端也不该被塞进手机号表单。
     const row = pageRow(pathname)
@@ -286,7 +296,7 @@ export function resolveLoginTab(raw, remembered) {
 
 /** 这条 `?next=` 指向的是不是管理端专属页（`audience === 'admin'`）。
  *
- *  判据取自页面清单：`/workbench/hr/roster`、`/sales-report` 这类页只认管理端 cookie。
+ *  判据取自页面清单：`/workbench/hr/employees`、`/sales-report` 这类页只认管理端 cookie。
  *  `both` 与 `staff` 都不是（配方阅读面对两种身份都开，员工栏就是它的默认栏）。
  *  带 `staffCap` 的管理端页在 `resolveLoginTab` 里更早一步交回记住值，不会走到这里。 */
 function adminTarget(raw) {

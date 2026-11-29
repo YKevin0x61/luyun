@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
-// B4：「先下载标准图」那张**阻塞式**弹窗原来每次进页都弹。现场七页各自挂一份面板、
+// B4：「先下载标准图」那张**阻塞式**弹窗原来每次进页都弹。卫生七页各自挂一份面板、
 // 每次进页都 `initialize()` 一次，而 `stats.baselineReady` 仍是 false —— 于是同一个浏览器
 // 上下文里 zones → daily → data 连进三页弹三次，刚点过「稍后下载」照弹。
 // 这里断的是「记住那个选择」这件事本身：同一份存储里只弹一次，真正动手之后才重新问。

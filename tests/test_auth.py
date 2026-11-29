@@ -860,8 +860,9 @@ def test_hygiene_login_page_is_gone_and_the_hygiene_prefix_no_longer_skips_the_w
         "/workbench/floor/boards",
         "/workbench/floor/data",
         "/workbench/floor/attire",
-        # 花名册票 05 起是人事页（`/workbench/hr/*`），它照样要登录。
-        "/workbench/hr/roster",
+        # 花名册票 05 起是人事页；2026-11-29 起在「员工」域（`/workbench/hr/employees`），
+        # 它照样要登录。
+        "/workbench/hr/employees",
     ):
         assert path in main_module.SPA_PAGE_ROUTES, path
         resp = client.get(path, headers=_html_headers(), follow_redirects=False)
@@ -979,8 +980,8 @@ def test_hygiene_roster_html_requires_a_session(auth_app_client):
     client, _ = auth_app_client
     for path in (
         "/workbench",
-        "/workbench/hr/calendar",
-        "/workbench/hr/roster",
+        "/workbench/hr/scheduling",
+        "/workbench/hr/employees",
         "/workbench/floor/zones",
         "/workbench/floor/daily",
         "/workbench/floor/deep-clean",
@@ -999,11 +1000,12 @@ def test_hygiene_roster_html_requires_a_session(auth_app_client):
 # 工作台外面，继续只认管理端会话。
 WORKBENCH_PAGES = (
     "/workbench",
-    # 票 05：人事四页与现场七页各在自己的组里（平铺那批地址已作废）。
-    "/workbench/hr/calendar",
-    "/workbench/hr/inbox",
-    "/workbench/hr/shifts",
-    "/workbench/hr/roster",
+    # 票 05：人事与现场各在自己的组里（平铺那批地址已作废）；2026-11-29 人事收成
+    # 四个域（排班 / 考勤 / 员工 / 培训），域根与 tab 地址都还是工作台页面。
+    "/workbench/hr/scheduling",
+    "/workbench/hr/scheduling/inbox",
+    "/workbench/hr/attendance",
+    "/workbench/hr/employees",
     "/workbench/floor/zones",
     "/workbench/floor/daily",
     "/workbench/floor/deep-clean",
@@ -1117,11 +1119,11 @@ def test_workbench_page_wall_fails_closed_before_staff_accounts_are_wired(
     client.cookies.set(settings.STAFF_SESSION_COOKIE_NAME, "some-staff-session")
 
     resp = client.get(
-        "/workbench/hr/roster", headers=_html_headers(), follow_redirects=False
+        "/workbench/hr/employees", headers=_html_headers(), follow_redirects=False
     )
 
     assert resp.status_code == 302, resp.text
-    assert resp.headers["location"] == "/login?next=%2Fworkbench%2Fhr%2Froster"
+    assert resp.headers["location"] == "/login?next=%2Fworkbench%2Fhr%2Femployees"
 
 
 def test_workbench_page_wall_rejects_a_bogus_staff_cookie(auth_app_client):
@@ -1130,11 +1132,11 @@ def test_workbench_page_wall_rejects_a_bogus_staff_cookie(auth_app_client):
     client.cookies.set(settings.STAFF_SESSION_COOKIE_NAME, "bogus-staff-session")
 
     resp = client.get(
-        "/workbench/hr/roster", headers=_html_headers(), follow_redirects=False
+        "/workbench/hr/employees", headers=_html_headers(), follow_redirects=False
     )
 
     assert resp.status_code == 302, resp.text
-    assert resp.headers["location"] == "/login?next=%2Fworkbench%2Fhr%2Froster"
+    assert resp.headers["location"] == "/login?next=%2Fworkbench%2Fhr%2Femployees"
 
 
 def test_logged_in_super_admin_gets_the_spa_shell_on_every_hygiene_page(auth_app_client):
@@ -1157,8 +1159,8 @@ def test_logged_in_super_admin_gets_the_spa_shell_on_every_hygiene_page(auth_app
     assert client.cookies.get(settings.SESSION_COOKIE_NAME)
 
     for path in (
-        "/workbench/hr/calendar",
-        "/workbench/hr/roster",
+        "/workbench/hr/scheduling",
+        "/workbench/hr/employees",
         "/workbench/floor/zones",
         "/workbench/floor/daily",
         "/workbench/floor/deep-clean",

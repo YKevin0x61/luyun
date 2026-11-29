@@ -42,6 +42,18 @@ async function mountView() {
   return wrapper
 }
 
+/** LuyunSelect 是自绘下拉（button + role=listbox 浮层，非原生 select）：
+ *  点开带 aria-label 的 trigger，再点浮层里文案匹配的 [role=option]。 */
+async function pickSelectOption(wrapper, ariaLabel, optionText) {
+  await wrapper.get(`button[aria-label="${ariaLabel}"]`).trigger('click')
+  const option = wrapper
+    .findAll('.luyun-select-option')
+    .find((node) => node.text().includes(optionText))
+  expect(option, `下拉「${ariaLabel}」里应有「${optionText}」`).toBeTruthy()
+  await option.trigger('click')
+  await flushPromises()
+}
+
 describe('备货品清单', () => {
   it('列出全部备货品（含停用），带单位、岗位、归属与规则数', async () => {
     const wrapper = await mountView()
@@ -66,8 +78,7 @@ describe('备货品清单', () => {
     expect(wrapper.text()).toContain('黄网皮')
 
     await wrapper.get('.pi-search').setValue('')
-    const selects = wrapper.findAll('.pi-filter')
-    await selects[1].setValue('made')
+    await pickSelectOption(wrapper, '按归属筛选', '半成品')
     expect(wrapper.findAll('.pi-row')).toHaveLength(2)
   })
 })
@@ -85,8 +96,7 @@ describe('编辑', () => {
 
     const inputs = wrapper.findAll('.pi-input')
     await inputs[0].setValue('香茜饺（改名）')
-    const selects = wrapper.findAll('.pi-sheet select')
-    await selects[1].setValue('bought')
+    await pickSelectOption(wrapper, '半成品 / 原料', '原料')
     await wrapper.get('.pi-sheet form, .pi-sheet').trigger('submit')
 
     expect(api.patch).toHaveBeenCalledTimes(1)

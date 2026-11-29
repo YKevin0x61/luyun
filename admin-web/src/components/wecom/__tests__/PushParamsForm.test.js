@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 
 import PushParamsForm from '../PushParamsForm.vue'
 
@@ -78,6 +78,24 @@ function mountForm(overrides = {}) {
   })
 }
 
+/** 自绘下拉：点触发器打开浮层，返回浮层里的 role=option 节点。 */
+async function openSelectOptions(wrapper) {
+  const trigger = wrapper.find('.luyun-select-trigger')
+  expect(trigger.exists(), '参数区里没有自绘下拉').toBe(true)
+  if (trigger.attributes('aria-expanded') !== 'true') await trigger.trigger('click')
+  const menuId = trigger.attributes('aria-controls')
+  return wrapper.findAll(`#${menuId} [role="option"]`)
+}
+
+/** 按选项 value 选中（等价原来原生 select 的 setValue）。 */
+async function pickSelectOption(wrapper, value) {
+  const options = await openSelectOptions(wrapper)
+  const option = options.find((node) => node.attributes('data-value') === String(value))
+  expect(option, `下拉里没有 value=${value} 的选项`).toBeTruthy()
+  await option.trigger('click')
+  await flushPromises()
+}
+
 describe('参数区由注册表的 schema + uischema 渲染', () => {
   it('前端从未见过的内容类型也能渲染出它的每个参数', () => {
     const wrapper = mountForm()
@@ -93,14 +111,13 @@ describe('参数区由注册表的 schema + uischema 渲染', () => {
     expect(wrapper.find('input[type="time"]').exists()).toBe(true)
   })
 
-  it('下拉的选项来自 schema 的 oneOf，不是页面上写死的', () => {
+  it('下拉的选项来自 schema 的 oneOf，不是页面上写死的', async () => {
     const wrapper = mountForm()
-    const select = wrapper.find('select')
+    const trigger = wrapper.find('.luyun-select-trigger')
 
-    expect(select.exists()).toBe(true)
-    // vanilla 渲染器把标签放在 option 的 label 属性上（不是文本节点）
-    const labels = wrapper.findAll('option')
-      .map((option) => option.attributes('label'))
+    expect(trigger.exists(), '参数区里没有自绘下拉').toBe(true)
+    const labels = (await openSelectOptions(wrapper))
+      .map((option) => option.text())
       .filter(Boolean)
     expect(labels).toEqual(['告警', '恢复'])
   })
@@ -132,7 +149,7 @@ describe('参数变化回给调用方', () => {
   it('选下拉也回一个完整的参数对象', async () => {
     const wrapper = mountForm()
 
-    await wrapper.find('select').setValue('recover')
+    await pickSelectOption(wrapper, 'recover')
 
     const events = wrapper.emitted('update:data')
     expect(events.at(-1)[0]).toMatchObject({ level: 'recover', schedule_time: '07:15' })
@@ -145,7 +162,7 @@ describe('参数变化回给调用方', () => {
 
     // jsdom 的原生 time 控件会把值补成 HH:MM:SS（组件在 change 那一步会修剪回 HH:MM）
     expect(wrapper.find('input[type="time"]').element.value).toMatch(/^09:45/)
-    expect(wrapper.find('select').element.value).toBe('recover')
+    expect(wrapper.find('.luyun-select-value').text()).toBe('恢复')
   })
 })
 
@@ -184,11 +201,6 @@ describe('下拉的空值选项（D3：档口不能显示成空白）', () => {
     ],
   }
 
-  /** 选项在浏览器里真正显示的文字：`label` 属性优先，其次才是文本节点。 */
-  function visibleOptionTexts(wrapper) {
-    return wrapper.findAll('option').map((option) => option.element.label)
-  }
-
   function mountStation(station = '') {
     return mount(PushParamsForm, {
       props: {
@@ -197,52 +209,57 @@ describe('下拉的空值选项（D3：档口不能显示成空白）', () => {
     })
   }
 
-  it('空值选项带可读文案，且下拉里只剩一个 value="" 的选项', () => {
-    const options = mountStation().findAll('option')
+  it('空值选项带可读文案，且下拉里只剩一个 value="" 的选项', async () => {
+    const options = await openSelectOptions(mountStation())
 
-    expect(options.map((option) => option.attributes('value'))).toEqual(['', 'chuanqi', 'paicai'])
+    expect(options.map((option) => option.attributes('data-value'))).toEqual(['', 'chuanqi', 'paicai'])
     // 两个 value="" 的选项正是 D3 的根因：浏览器会选中前面那个空文案的
-    expect(options.filter((option) => option.attributes('value') === '')).toHaveLength(1)
+    expect(options.filter((option) => option.attributes('data-value') === '')).toHaveLength(1)
     // 没有任何一个选项是「看得见的空白」
-    expect(visibleOptionTexts(mountStation()).filter((text) => text.trim() === '')).toEqual([])
-    expect(visibleOptionTexts(mountStation())).toEqual(['全部（排除楼面）', '传菜', '派菜'])
+    const texts = options.map((option) => option.text())
+    expect(texts.filter((text) => text.trim() === '')).toEqual([])
+    expect(texts).toEqual(['全部（排除楼面）', '传菜', '派菜'])
   })
 
   it('默认值空串时显示「全部（排除楼面）」，不是空白', () => {
-    const select = mountStation().find('select')
+    const value = mountStation().find('.luyun-select-value')
 
-    expect(select.element.value).toBe('')
-    expect(select.element.selectedOptions[0].text).toBe('全部（排除楼面）')
+    expect(value.text()).toBe('全部（排除楼面）')
+    // 占位态的灰字样式不能落到这个真实选项上
+    expect(value.classes()).not.toContain('is-placeholder')
   })
 
   it('选中「全部（排除楼面）」回传空串（写回后仍显示文案）', async () => {
     const wrapper = mountStation('chuanqi')
-    expect(wrapper.find('select').element.selectedOptions[0].label).toBe('传菜')
+    expect(wrapper.find('.luyun-select-value').text()).toBe('传菜')
 
-    await wrapper.find('select').setValue('')
+    await pickSelectOption(wrapper, '')
 
     const data = wrapper.emitted('update:data').at(-1)[0]
     expect(data.station).toBe('')
     // 父组件把这份参数写回来：不能又变回一行空白
     await wrapper.setProps({ data })
-    expect(wrapper.find('select').element.selectedOptions[0].label).toBe('全部（排除楼面）')
+    expect(wrapper.find('.luyun-select-value').text()).toBe('全部（排除楼面）')
   })
 
   it('选档口回传的是档口 id（空值那条路没有把别的选项带坏）', async () => {
     const wrapper = mountStation()
 
-    await wrapper.find('select').setValue('paicai')
+    await pickSelectOption(wrapper, 'paicai')
 
     expect(wrapper.emitted('update:data').at(-1)[0]).toMatchObject({ station: 'paicai' })
   })
 
-  it('没有空值选项的字段保持原样：前面仍是 vanilla 那个空选项（选中=清空）', async () => {
+  it('没有空值选项的字段保持原样：前面仍是「清空」项（选中=清空）', async () => {
     const wrapper = mountForm()
-    const options = wrapper.findAll('select')[0].findAll('option')
+    const options = await openSelectOptions(wrapper)
 
-    expect(visibleOptionTexts(wrapper.findAll('select')[0])).toEqual(['', '告警', '恢复'])
+    // 第一项文案为空 = 原 vanilla 渲染器硬编码的那个空 option，语义是「清空」
+    expect(options.map((option) => option.text())).toEqual(['', '告警', '恢复'])
+    expect(options[0].attributes('data-value')).toBe('')
 
-    await wrapper.find('select').setValue('')
+    await options[0].trigger('click')
+    await flushPromises()
     const data = wrapper.emitted('update:data').at(-1)[0]
     // 「清空」＝把值去掉（后端按默认值处理），不是写一个空串进去
     expect(data.level).toBeUndefined()

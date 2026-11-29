@@ -18,6 +18,8 @@ import {
 import SvgIcon from '../components/SvgIcon.vue'
 import PushParamsForm from '../components/wecom/PushParamsForm.vue'
 import LuyunCheckbox from '../components/ui/LuyunCheckbox.vue'
+import LuyunSelect from '../components/ui/LuyunSelect.vue'
+import LuyunTimePicker from '../components/ui/LuyunTimePicker.vue'
 
 // 页内 tab：**路径不变**（页面清单契约保持绿），只把当前 tab 记进 URL 的 `?tab=`（票 02）。
 //「变更历史」是票 11 的第五个 tab。
@@ -142,9 +144,25 @@ const deliveryFiltered = computed(() => Boolean(
   deliveries.filters.topicId || deliveries.filters.channelId || deliveries.filters.status,
 ))
 const deliveryStatusOptions = DELIVERY_STATUS_OPTIONS
+const deliveryTopicChoices = computed(() => [
+  { value: '', label: '全部内容类型' },
+  ...deliveryTopicOptions.value.map((item) => ({ value: item.id, label: item.name })),
+])
+const deliveryChannelChoices = computed(() => [
+  { value: '', label: '全部渠道' },
+  ...channels.value.map((item) => ({ value: item.id, label: item.name + (item.enabled ? '' : '（停用）') })),
+])
+const deliveryStatusChoices = computed(() => [
+  { value: '', label: '全部状态' },
+  ...deliveryStatusOptions.map((item) => ({ value: item.id, label: item.name })),
+])
 
 // 变更历史（票 11）：筛选控件同样是**本地草稿**，点「筛选」才写回 composable 并回第一页。
 const auditFilterForm = ref({ objectType: audit.filters.objectType })
+const auditObjectTypeChoices = computed(() => [
+  { value: '', label: '全部对象类型' },
+  ...audit.objectTypes.map((item) => ({ value: item.id, label: item.name })),
+])
 // 一次筛选都没设：空表时说「暂无变更记录」，否则说「没有符合条件的记录」。
 const auditFiltered = computed(() => Boolean(audit.filters.objectType))
 
@@ -237,6 +255,15 @@ const jobTopics = computed(() => scheduledTopics(meta.value))
 // 票 07：不能建任务的那几类（只有事件触发）单独成组列在下拉里 —— 原来它们静默消失，
 // 店长看不到「验收照片」就以为这类内容压根不会发。名单同样只来自 `/meta` 的 triggers。
 const jobAutoTopics = computed(() => unschedulableTopics(meta.value))
+const jobTopicChoices = computed(() => [
+  { value: '', label: '请选择内容类型' },
+  ...jobTopics.value.map((topic) => ({ value: topic.id, label: topic.name })),
+  ...jobAutoTopics.value.map((topic) => ({
+    value: topic.id,
+    label: '自动触发（不能建任务） · ' + topic.name,
+    disabled: true,
+  })),
+])
 const selectedJobTopic = computed(
   () => jobTopics.value.find((topic) => topic.id === jobForm.topic_id) || null,
 )
@@ -731,6 +758,10 @@ function handlePickJobTopic(topicId) {
 // 前端先拦住能少一趟 400；后端仍然会校验（另有 422 的静态上限）。
 const SLOT_LIMIT = 12
 const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+const weekdaySlotChoices = [
+  { value: '', label: '每天' },
+  ...WEEKDAY_LABELS.map((label, day) => ({ value: day, label })),
+]
 function addJobSlot() {
   if (jobForm.slots.length >= SLOT_LIMIT) return
   const last = jobForm.slots[jobForm.slots.length - 1]
@@ -1233,24 +1264,13 @@ onMounted(async () => {
                  它由该内容类型的订阅决定。 -->
             <div class="form-row">
               <label for="wp-job-topic">内容类型</label>
-              <select
+              <LuyunSelect
                 id="wp-job-topic"
-                class="select"
-                :value="jobForm.topic_id"
-                @change="handlePickJobTopic($event.target.value)"
-              >
-                <option value="">请选择内容类型</option>
-                <option v-for="topic in jobTopics" :key="topic.id" :value="topic.id">
-                  {{ topic.name }}
-                </option>
-                <!-- 票 07：只有事件触发的内容类型也列出来，但**禁用** + 一句说明。
-                     静默不出现会让人以为这类内容不会发；能点会让人建出一条永远不触发的任务。 -->
-                <optgroup v-if="jobAutoTopics.length" label="自动触发，不用建任务（不能建任务）">
-                  <option v-for="topic in jobAutoTopics" :key="topic.id" :value="topic.id" disabled>
-                    {{ topic.name }}
-                  </option>
-                </optgroup>
-              </select>
+                aria-label="内容类型"
+                :model-value="jobForm.topic_id"
+                :options="jobTopicChoices"
+                @update:model-value="handlePickJobTopic($event)"
+              />
             </div>
             <!-- 推送时间（v6）：一条任务可以有好几个触发点，每行 = 星期几 + 时刻。
                  它与内容参数分开摆：参数说「发什么」，这块说「什么时候发几次」。
@@ -1259,17 +1279,13 @@ onMounted(async () => {
               <label>推送时间</label>
               <div class="wp-slot-list">
                 <div v-for="(slot, index) in jobForm.slots" :key="index" class="wp-slot-row">
-                  <select
-                    class="select"
-                    v-model="slot.weekday"
+                  <LuyunSelect
+                    :model-value="slot.weekday ?? ''"
+                    :options="weekdaySlotChoices"
                     :aria-label="`第 ${index + 1} 个推送时间的星期`"
-                  >
-                    <option :value="null">每天</option>
-                    <option v-for="(label, day) in WEEKDAY_LABELS" :key="day" :value="day">{{ label }}</option>
-                  </select>
-                  <input
-                    class="input"
-                    type="time"
+                    @update:model-value="slot.weekday = $event === '' ? null : $event"
+                  />
+                  <LuyunTimePicker
                     v-model="slot.time"
                     :aria-label="`第 ${index + 1} 个推送时刻`"
                   />
@@ -1498,30 +1514,27 @@ onMounted(async () => {
       <div class="wp-delivery-filters">
         <div class="form-row">
           <label>内容类型</label>
-          <select class="select" aria-label="按内容类型筛选" v-model="deliveryFilterForm.topicId">
-            <option value="">全部内容类型</option>
-            <option v-for="item in deliveryTopicOptions" :key="item.id" :value="item.id">
-              {{ item.name }}
-            </option>
-          </select>
+          <LuyunSelect
+            aria-label="按内容类型筛选"
+            v-model="deliveryFilterForm.topicId"
+            :options="deliveryTopicChoices"
+          />
         </div>
         <div class="form-row">
           <label>目标渠道</label>
-          <select class="select" aria-label="按目标渠道筛选" v-model="deliveryFilterForm.channelId">
-            <option value="">全部渠道</option>
-            <option v-for="item in channels" :key="item.id" :value="item.id">
-              {{ item.name }}{{ item.enabled ? '' : '（停用）' }}
-            </option>
-          </select>
+          <LuyunSelect
+            aria-label="按目标渠道筛选"
+            v-model="deliveryFilterForm.channelId"
+            :options="deliveryChannelChoices"
+          />
         </div>
         <div class="form-row">
           <label>状态</label>
-          <select class="select" aria-label="按状态筛选" v-model="deliveryFilterForm.status">
-            <option value="">全部状态</option>
-            <option v-for="item in deliveryStatusOptions" :key="item.id" :value="item.id">
-              {{ item.name }}
-            </option>
-          </select>
+          <LuyunSelect
+            aria-label="按状态筛选"
+            v-model="deliveryFilterForm.status"
+            :options="deliveryStatusChoices"
+          />
         </div>
         <div style="display:flex;gap:8px;align-items:flex-end">
           <button class="btn btn-primary btn-sm" type="button" @click="handleApplyDeliveryFilters">筛选</button>
@@ -1674,12 +1687,11 @@ onMounted(async () => {
       <div class="wp-audit-filters">
         <div class="form-row">
           <label>对象类型</label>
-          <select class="select" aria-label="按对象类型筛选" v-model="auditFilterForm.objectType">
-            <option value="">全部对象类型</option>
-            <option v-for="item in audit.objectTypes" :key="item.id" :value="item.id">
-              {{ item.name }}
-            </option>
-          </select>
+          <LuyunSelect
+            aria-label="按对象类型筛选"
+            v-model="auditFilterForm.objectType"
+            :options="auditObjectTypeChoices"
+          />
         </div>
         <div style="display:flex;gap:8px;align-items:flex-end">
           <button class="btn btn-primary btn-sm" type="button" @click="handleApplyAuditFilters">筛选</button>

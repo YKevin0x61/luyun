@@ -42,7 +42,7 @@ describe('hygiene admin section shell', () => {
   it('顶部导航只有一格工作台入口，不铺开成六个兄弟页签', () => {
     const nav = read('../../../components/NavBar.vue')
     // 2026-10-04：排班与卫生合并成子系统「工作台」，导航上只剩一格，指到工作台；
-    // 卫生那一组从工作台窄栏的「现场」进（自己的 rail 有八页），不再直接挂在顶部导航上。
+    // 卫生那一组从工作台窄栏的「卫生」进（自己的 rail 有八页），不再直接挂在顶部导航上。
     expect(nav).toMatch(/to="\/workbench"/)
     expect(nav).toMatch(/WORKBENCH_TITLE/)
     // 票 04：两组同住 `/workbench/*`，高亮只看这一条前缀，不必再分两组判断。
@@ -112,14 +112,14 @@ describe('hygiene admin section shell', () => {
     expect(shell).toMatch(/\.wb-main\s*\{[^}]*padding:[^}]*var\(--wb-inset-bottom/)
   })
 
-  it('router wraps every floor page in a standalone shell（现场组七页）', () => {
+  it('router wraps every floor page in a standalone shell（卫生组七页）', () => {
     const router = read('../../../router/index.js')
     expect(router).toMatch(/HygieneAdminLayout/)
     // 票 01：独立外壳标记不再写死在 router 里，而是每条路由从页面清单派生
     // （`meta: pageMeta(path)`）。值本身在这里对着清单断一次；「注册出来的路由确实
     // 等于清单」由 `router/__tests__/pageRoutes.test.js` 对着真实路由表钉。
     expect(router).toMatch(/meta: pageMeta\(path\)/)
-    // 票 02：meta 里还多了内容区的两个 opt-out（`ownBottomBar` / `flush`）—— 现场这几页
+    // 票 02：meta 里还多了内容区的两个 opt-out（`ownBottomBar` / `flush`）—— 卫生这几页
     // 两项都关着（清单里没标），断的是整份 meta 的形状。
     expect(pageMeta('/workbench/floor/daily')).toEqual({
       standalone: true, public: false, audience: 'admin', staffCap: null,
@@ -130,7 +130,7 @@ describe('hygiene admin section shell', () => {
     expect(router).toMatch(/hygieneAdminPage\('\/workbench\/floor\/deep-clean'/)
     expect(router).toMatch(/hygieneAdminPage\('\/workbench\/floor\/fix'/)
     expect(router).toMatch(/hygieneAdminPage\('\/workbench\/floor\/boards'/)
-    // 花名册票 05 起是人事页：走人事壳那条工厂，不在这条 rail 的清单里。
-    expect(router).toMatch(/workbenchHrPage\('\/workbench\/hr\/roster'/)
+    // 花名册票 05 起是人事页：现在是员工域的父路由，不在这条 rail 的清单里。
+    expect(router).toMatch(/workbenchHrPage\('\/workbench\/hr\/employees'/)
   })
 })

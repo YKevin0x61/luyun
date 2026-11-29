@@ -15,11 +15,11 @@ import { createPinia, setActivePinia } from 'pinia'
 
 const ROUTES = [
   { path: '/workbench', component: { template: '<div />' } },
-  { path: '/workbench/hr/calendar', component: { template: '<div />' } },
-  { path: '/workbench/hr/inbox', component: { template: '<div />' } },
-  { path: '/workbench/hr/roster', component: { template: '<div />' } },
-  { path: '/workbench/hr/shifts', component: { template: '<div />' } },
-  { path: '/workbench/hr/reminders', component: { template: '<div />' } },
+  { path: '/workbench/hr/scheduling', component: { template: '<div />' } },
+  { path: '/workbench/hr/scheduling/inbox', component: { template: '<div />' } },
+  { path: '/workbench/hr/employees', component: { template: '<div />' } },
+  { path: '/workbench/hr/scheduling/shifts', component: { template: '<div />' } },
+  { path: '/workbench/hr/employees/reminders', component: { template: '<div />' } },
   { path: '/workbench/floor/daily', component: { template: '<div />' } },
   { path: '/workbench/floor/fix', component: { template: '<div />' } },
   { path: '/workbench/staff/today', component: { template: '<div />' } },

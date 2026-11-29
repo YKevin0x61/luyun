@@ -23,7 +23,7 @@
 - 实时日志（`/logs`）：实时跟踪 / 历史查询、级别与 logger 过滤、统计面板
 - 卫生管理端（`/workbench/floor/zones`、`/workbench/floor/daily`、
   `/workbench/floor/attire`、`/workbench/floor/deep-clean`、`/workbench/floor/fix`、
-  `/workbench/floor/boards`、`/workbench/floor/data`，工作台「现场」组；花名册在人事组
+  `/workbench/floor/boards`、`/workbench/floor/data`，工作台「卫生」组；花名册在人事组
   `/workbench/hr/roster`）：
   工作区、日常与专项计划、整改单、红黑榜、卫生数据台账（浏览 / 导出 / 清理）、
   仪容仪表（按人拍，名单由排班给）
@@ -131,7 +131,7 @@ src/
                             # 越权落点 ForbiddenView
     recipe/*.vue            # RecipeStationsView / RecipeDetailView / RecipeManageView /
                             # RecipePrintView / RecipeQrView
-    hygiene/*.vue           # 现场组 8 页 + 员工端卫生待办 HygieneHomeView / 注册页 +
+    hygiene/*.vue           # 卫生组 8 页 + 员工端卫生待办 HygieneHomeView / 注册页 +
                             # 三个 Layout（AdminLayout / StaffAuthLayout 等）
     scheduling/*.vue        # 排班日历 + 待办 + 班次表（店长端，独立系统，不 import 卫生）
     today/*.vue             # 员工端「今天」（含请假与换班表单）+「整月」两页（登录后的落点，

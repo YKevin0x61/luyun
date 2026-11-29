@@ -96,8 +96,9 @@ OLD_URLS = (
 
 STAFF_PAGES = ("/workbench/staff/today", "/workbench/staff/month", "/workbench/staff/clean")
 
-# 票 05：现场七页按分组落在 `/workbench/floor/*`；花名册是人事页（`/workbench/hr/*`），
-# 但它的服务端待遇与现场页一样（工作台的页面壳对任一会话放行，未登录 302 到 `/login`）。
+# 票 05：现场七页按分组落在 `/workbench/floor/*`；人事页（`/workbench/hr/*`）的服务端
+# 待遇与卫生页一样（工作台的页面壳对任一会话放行，未登录 302 到 `/login`）。
+# 2026-11-29 人事九页收成四个域，域根与各 tab 地址都还是页面。
 HYGIENE_ADMIN_PAGES = (
     "/workbench/floor/zones",
     "/workbench/floor/daily",
@@ -109,10 +110,15 @@ HYGIENE_ADMIN_PAGES = (
 )
 
 WORKBENCH_HR_PAGES = (
-    "/workbench/hr/calendar",
-    "/workbench/hr/inbox",
-    "/workbench/hr/shifts",
-    "/workbench/hr/roster",
+    "/workbench/hr/scheduling",
+    "/workbench/hr/scheduling/inbox",
+    "/workbench/hr/scheduling/shifts",
+    "/workbench/hr/attendance",
+    "/workbench/hr/scheduling/overtime",
+    "/workbench/hr/attendance/holidays",
+    "/workbench/hr/employees",
+    "/workbench/hr/employees/reminders",
+    "/workbench/hr/training",
 )
 
 

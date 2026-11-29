@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
 import { api } from '../../api/client'
 import { RECIPE_DETAIL_PATH, RECIPE_HOME_PATH } from '../../utils/recipePaths'
 import { useRecipeAdmin } from '../../composables/useRecipeAdmin'
@@ -347,7 +348,7 @@ function doPrint() {
           <span>{{ todayText }} · {{ index + 1 }} / {{ pageCount }}</span>
         </div>
         <label v-if="pageCount > 1" class="sop-print-preview-sheet-pick no-print" @click.prevent="togglePage(index)">
-          <input type="checkbox" :checked="isPageSelected(index)" tabindex="-1">
+          <LuyunCheckbox :model-value="isPageSelected(index)" tabindex="-1" />
           第 {{ index + 1 }} 页
         </label>
         <div class="sop-body markdown-body sop-print-preview-sheet-content" v-html="html"></div>

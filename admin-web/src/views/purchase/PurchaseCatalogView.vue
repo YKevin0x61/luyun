@@ -17,6 +17,8 @@ import { api } from '../../api/client.js'
 import { formatMonthDay, pad2, todayText, weekdayText } from './purchaseUi.js'
 import { PURCHASE_MIGRATION_PATH } from '../../utils/purchasePaths.js'
 import PurchaseNav from './PurchaseNav.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
+import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
 
 const router = useRouter()
 
@@ -27,6 +29,8 @@ const TABS = [
   { key: 'tags', label: '日期标签' },
 ]
 const TAG_VALUES = ['2万', '3万', '4万', '5万', '6万', '7万', '8万']
+const tagChoices = TAG_VALUES.map((tag) => ({ value: tag, label: tag }))
+const weekdayTagChoices = [{ value: '', label: '未设置', disabled: true }, ...tagChoices]
 const CALENDAR_HEAD = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 const WEEKDAY_KEYS = [0, 1, 2, 3, 4, 5, 6]
 const PAGE_SIZE = 10
@@ -88,6 +92,10 @@ const importDialog = ref(false)
 const importFileInput = ref(null)
 const importFile = ref(null)
 const importMode = ref('upsert')
+const importModeChoices = [
+  { value: 'upsert', label: '新增或更新（按商品编码）' },
+  { value: 'add', label: '只新增（编码已存在就报错）' },
+]
 const importPreview = ref(null)
 const importLoading = ref(false)
 const importApplying = ref(false)
@@ -233,6 +241,59 @@ const productPositionOptions = computed(() =>
     (row) => row.active || productForm.position_ids.map(Number).includes(Number(row.id)),
   ),
 )
+
+function toggleProductPosition(positionId) {
+  const id = Number(positionId)
+  const selected = productForm.position_ids.map(Number)
+  productForm.position_ids = selected.includes(id)
+    ? productForm.position_ids.filter((value) => Number(value) !== id)
+    : [...productForm.position_ids, id]
+}
+
+// 自绘下拉的选项：value 保持原生 option 的类型（id 是数字、标签是字符串）。
+const supplierFilterChoices = computed(() => [
+  { value: 0, label: '供应商' },
+  ...suppliers.value.map((supplier) => ({
+    value: Number(supplier.id),
+    label: supplier.name + (supplier.active ? '' : '（停用）'),
+  })),
+])
+
+const positionFilterChoices = computed(() => [
+  { value: 0, label: '岗位' },
+  ...positionsSorted.value.map((position) => ({
+    value: Number(position.id),
+    label: position.name + (position.active ? '' : '（停用）'),
+  })),
+])
+
+const categorySupplierFilterChoices = computed(() => [
+  { value: 0, label: '全部供应商' },
+  ...suppliers.value.map((supplier) => ({
+    value: Number(supplier.id),
+    label: supplier.name + (supplier.active ? '' : '（停用）'),
+  })),
+])
+
+const productSupplierChoices = computed(() => [
+  { value: 0, label: '请选择供应商', disabled: true },
+  ...suppliers.value.map((supplier) => ({
+    value: Number(supplier.id),
+    label: supplier.name + '（' + pad2(supplier.code) + '）' + (supplier.active ? '' : ' · 已停用'),
+  })),
+])
+
+const productCategoryChoices = computed(() => [
+  {
+    value: 0,
+    label: productCategoryOptions.value.length ? '请选择分类' : '这个供应商还没有分类',
+    disabled: true,
+  },
+  ...productCategoryOptions.value.map((category) => ({
+    value: Number(category.id),
+    label: pad2(category.code) + ' ' + category.name + (category.active ? '' : ' · 已停用'),
+  })),
+])
 
 const productSupplier = computed(() =>
   suppliers.value.find((row) => Number(row.id) === Number(productForm.supplier_id)),
@@ -572,8 +633,8 @@ function onManualCodeInput(event) {
   event.target.value = digits
 }
 
-function onCodeManualChange(event) {
-  const checked = Boolean(event.target.checked)
+function onCodeManualChange(value) {
+  const checked = Boolean(value)
   const auto = autoProductCode()
   productForm.code_manual = checked
   productForm.manual_code = checked ? auto : ''
@@ -1178,28 +1239,20 @@ onUnmounted(() => {
             </svg>
           </div>
           <div class="filter-row">
-            <select
-              v-model.number="supplierFilter"
-              class="filter-chip"
-              :class="{ 'is-on': supplierFilter }"
-              aria-label="按供应商筛选"
-            >
-              <option :value="0">供应商</option>
-              <option v-for="supplier in suppliers" :key="supplier.id" :value="supplier.id">
-                {{ supplier.name }}{{ supplier.active ? '' : '（停用）' }}
-              </option>
-            </select>
-            <select
-              v-model.number="positionFilter"
-              class="filter-chip"
-              :class="{ 'is-on': positionFilter }"
-              aria-label="按岗位筛选"
-            >
-              <option :value="0">岗位</option>
-              <option v-for="position in positionsSorted" :key="position.id" :value="position.id">
-                {{ position.name }}{{ position.active ? '' : '（停用）' }}
-              </option>
-            </select>
+            <div class="filter-select-wrap">
+              <LuyunSelect
+                v-model="supplierFilter"
+                aria-label="按供应商筛选"
+                :options="supplierFilterChoices"
+              />
+            </div>
+            <div class="filter-select-wrap">
+              <LuyunSelect
+                v-model="positionFilter"
+                aria-label="按岗位筛选"
+                :options="positionFilterChoices"
+              />
+            </div>
             <button
               v-if="keyword || supplierFilter || positionFilter"
               type="button"
@@ -1364,12 +1417,13 @@ onUnmounted(() => {
         <div class="toolbar">
           <p class="toolbar-note">分类挂在供应商下面；编码是供应商 2 位 + 分类 2 位。停用分类不影响历史单据。</p>
           <div class="toolbar-actions">
-            <select v-model.number="categorySupplierFilter" class="filter-chip" aria-label="按供应商筛选分类">
-              <option :value="0">全部供应商</option>
-              <option v-for="supplier in suppliers" :key="supplier.id" :value="supplier.id">
-                {{ supplier.name }}{{ supplier.active ? '' : '（停用）' }}
-              </option>
-            </select>
+            <div class="filter-select-wrap">
+              <LuyunSelect
+                v-model="categorySupplierFilter"
+                aria-label="按供应商筛选分类"
+                :options="categorySupplierFilterChoices"
+              />
+            </div>
             <button
               type="button"
               class="btn btn-primary"
@@ -1449,11 +1503,10 @@ onUnmounted(() => {
               </span>
             </div>
             <label class="switch-line">
-              <input
-                type="checkbox"
-                :checked="position.show_in_order"
+              <LuyunCheckbox
+                :model-value="position.show_in_order"
                 :disabled="positionBusy === position.id"
-                @change="toggleShowInOrder(position)"
+                @update:model-value="toggleShowInOrder(position)"
               />
               下单可见
             </label>
@@ -1556,9 +1609,13 @@ onUnmounted(() => {
               <p class="side-note">选中后可以批量设置，也可以只删这些日期的手工标签。</p>
               <label class="field" for="bulk-tag">
                 <span class="field-label">标签</span>
-                <select id="bulk-tag" v-model="bulkTag" class="select" :disabled="tagBusy">
-                  <option v-for="tag in TAG_VALUES" :key="tag" :value="tag">{{ tag }}</option>
-                </select>
+                <LuyunSelect
+                  id="bulk-tag"
+                  v-model="bulkTag"
+                  aria-label="标签"
+                  :options="tagChoices"
+                  :disabled="tagBusy"
+                />
               </label>
               <div class="btn-col">
                 <button
@@ -1605,15 +1662,15 @@ onUnmounted(() => {
               <div class="wd-grid">
                 <div v-for="weekday in WEEKDAY_KEYS" :key="weekday" class="wd-row">
                   <span>{{ weekdayText(weekday) }}</span>
-                  <select
-                    class="select"
-                    :value="weekdayDefaults[weekday] || ''"
-                    :disabled="tagBusy"
-                    @change="saveWeekdayDefault(weekday, $event.target.value)"
-                  >
-                    <option value="" disabled>未设置</option>
-                    <option v-for="tag in TAG_VALUES" :key="tag" :value="tag">{{ tag }}</option>
-                  </select>
+                  <div class="wd-select-wrap">
+                    <LuyunSelect
+                      :model-value="weekdayDefaults[weekday] || ''"
+                      aria-label="星期默认标签"
+                      :options="weekdayTagChoices"
+                      :disabled="tagBusy"
+                      @update:model-value="saveWeekdayDefault(weekday, $event)"
+                    />
+                  </div>
                 </div>
               </div>
             </div>
@@ -1661,28 +1718,22 @@ onUnmounted(() => {
                 <div class="form-grid">
                   <label class="field field-full">
                     <span class="field-label">供应商<em class="field-req" aria-hidden="true">*</em></span>
-                    <select v-model.number="productForm.supplier_id" class="select" @change="onProductSupplierChange">
-                      <option :value="0" disabled>请选择供应商</option>
-                      <option v-for="supplier in suppliers" :key="supplier.id" :value="supplier.id">
-                        {{ supplier.name }}（{{ pad2(supplier.code) }}）{{ supplier.active ? '' : ' · 已停用' }}
-                      </option>
-                    </select>
+                    <LuyunSelect
+                      v-model="productForm.supplier_id"
+                      aria-label="供应商"
+                      :options="productSupplierChoices"
+                      @change="onProductSupplierChange"
+                    />
                   </label>
                   <label class="field field-full">
                     <span class="field-label">分类<em class="field-req" aria-hidden="true">*</em></span>
-                    <select
-                      v-model.number="productForm.category_id"
-                      class="select"
+                    <LuyunSelect
+                      v-model="productForm.category_id"
+                      aria-label="分类"
+                      :options="productCategoryChoices"
                       :disabled="!productForm.supplier_id"
                       @change="onProductCategoryChange"
-                    >
-                      <option :value="0" disabled>
-                        {{ productCategoryOptions.length ? '请选择分类' : '这个供应商还没有分类' }}
-                      </option>
-                      <option v-for="category in productCategoryOptions" :key="category.id" :value="category.id">
-                        {{ pad2(category.code) }} {{ category.name }}{{ category.active ? '' : ' · 已停用' }}
-                      </option>
-                    </select>
+                    />
                   </label>
 
                   <div class="field field-full">
@@ -1741,10 +1792,9 @@ onUnmounted(() => {
                       </div>
                       <p class="code-tip">{{ productPreviewHint }}</p>
                       <label class="switch-line code-manual">
-                        <input
-                          type="checkbox"
-                          :checked="productForm.code_manual"
-                          @change="onCodeManualChange"
+                        <LuyunCheckbox
+                          :model-value="productForm.code_manual"
+                          @update:model-value="onCodeManualChange"
                         />
                         手动填写完整编码
                       </label>
@@ -1830,15 +1880,15 @@ onUnmounted(() => {
                 <h3 class="form-section-title">标记与岗位</h3>
                 <div class="switch-row">
                   <label class="switch-line">
-                    <input v-model="productForm.need_stock_check" type="checkbox" />
+                    <LuyunCheckbox v-model="productForm.need_stock_check" />
                     需盘点
                   </label>
                   <label class="switch-line">
-                    <input v-model="productForm.is_long_cycle" type="checkbox" />
+                    <LuyunCheckbox v-model="productForm.is_long_cycle" />
                     长周期
                   </label>
                   <label v-if="productForm.id" class="switch-line">
-                    <input v-model="productForm.active" type="checkbox" />
+                    <LuyunCheckbox v-model="productForm.active" />
                     启用
                   </label>
                 </div>
@@ -1854,7 +1904,10 @@ onUnmounted(() => {
                       class="pos-chip"
                       :class="{ 'is-on': productForm.position_ids.includes(Number(position.id)) }"
                     >
-                      <input v-model="productForm.position_ids" type="checkbox" :value="Number(position.id)" />
+                      <LuyunCheckbox
+                        :model-value="productForm.position_ids.includes(Number(position.id))"
+                        @update:model-value="toggleProductPosition(position.id)"
+                      />
                       <span>{{ position.name }}</span>
                       <span v-if="!position.active" class="chip-note">已停用</span>
                     </label>
@@ -1884,7 +1937,7 @@ onUnmounted(() => {
                 </label>
               </div>
               <label v-if="supplierForm.id" class="switch-line">
-                <input v-model="supplierForm.active" type="checkbox" />
+                <LuyunCheckbox v-model="supplierForm.active" />
                 启用
               </label>
               <p v-else class="field-hint">新建后默认启用；要停用，保存后在卡片上点「停用」。</p>
@@ -1914,7 +1967,7 @@ onUnmounted(() => {
                 </label>
               </div>
               <label v-if="categoryForm.id" class="switch-line">
-                <input v-model="categoryForm.active" type="checkbox" />
+                <LuyunCheckbox v-model="categoryForm.active" />
                 启用
               </label>
               <p v-else class="field-hint">新建后默认启用；要停用，保存后在分类行上点「停用」。</p>
@@ -1934,11 +1987,11 @@ onUnmounted(() => {
               </div>
               <div class="switch-row">
                 <label class="switch-line">
-                  <input v-model="positionForm.show_in_order" type="checkbox" />
+                  <LuyunCheckbox v-model="positionForm.show_in_order" />
                   下单页可见
                 </label>
                 <label v-if="positionForm.id" class="switch-line">
-                  <input v-model="positionForm.active" type="checkbox" />
+                  <LuyunCheckbox v-model="positionForm.active" />
                   启用
                 </label>
               </div>
@@ -1972,10 +2025,12 @@ onUnmounted(() => {
             <div class="form-grid">
               <label class="field">
                 <span class="field-label">导入方式</span>
-                <select v-model="importMode" class="select" @change="refreshImportPreview">
-                  <option value="upsert">新增或更新（按商品编码）</option>
-                  <option value="add">只新增（编码已存在就报错）</option>
-                </select>
+                <LuyunSelect
+                  v-model="importMode"
+                  aria-label="导入方式"
+                  :options="importModeChoices"
+                  @change="refreshImportPreview"
+                />
               </label>
               <div class="field">
                 <span class="field-label">Excel 文件</span>
@@ -2999,6 +3054,11 @@ onUnmounted(() => {
   min-width: 0;
 }
 
+.wd-select-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
 .tag-list-panel {
   display: flex;
   flex-direction: column;
@@ -3621,6 +3681,10 @@ onUnmounted(() => {
   margin-top: 10px;
 }
 
+.filter-select-wrap {
+  width: 170px;
+}
+
 .filter-chip {
   min-height: 44px;
   max-width: 100%;
@@ -3939,6 +4003,11 @@ onUnmounted(() => {
   .filter-chip {
     flex: 1 1 120px;
     min-width: 0;
+  }
+
+  .filter-select-wrap {
+    flex: 1 1 120px;
+    width: auto;
   }
 
   .product-head .badges {

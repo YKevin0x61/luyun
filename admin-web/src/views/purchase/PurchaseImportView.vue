@@ -9,6 +9,7 @@
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { api } from '../../api/client.js'
 import PurchaseNav from './PurchaseNav.vue'
+import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
 import { formatQty } from './purchaseUi.js'
 
 const COLLECTIONS = [
@@ -386,15 +387,15 @@ onBeforeUnmount(stopPolling)
           <summary class="mi-options-summary">导入选项</summary>
           <div class="mi-options-body">
             <label class="mi-check">
-              <input v-model="options.sync_catalog" type="checkbox" :disabled="Boolean(migration) || uploadBusy" />
+              <LuyunCheckbox v-model="options.sync_catalog" :disabled="Boolean(migration) || uploadBusy" />
               <span>已存在的商品按源数据更新（默认只补缺）</span>
             </label>
             <label class="mi-check">
-              <input v-model="options.skip_orders" type="checkbox" :disabled="Boolean(migration) || uploadBusy" />
+              <LuyunCheckbox v-model="options.skip_orders" :disabled="Boolean(migration) || uploadBusy" />
               <span>不导入采购单</span>
             </label>
             <label class="mi-check">
-              <input v-model="options.skip_stock" type="checkbox" :disabled="Boolean(migration) || uploadBusy" />
+              <LuyunCheckbox v-model="options.skip_stock" :disabled="Boolean(migration) || uploadBusy" />
               <span>不导入盘点快照</span>
             </label>
             <label class="mi-limit">

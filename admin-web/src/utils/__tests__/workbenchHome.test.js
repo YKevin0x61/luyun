@@ -315,11 +315,11 @@ describe('按身份给两个视角', () => {
 
 describe('数字点进去的地方', () => {
   it('四个数字各指一页专页，员工那两个指员工页', () => {
-    expect(HOME_LINKS.leaves).toBe('/workbench/hr/inbox')
+    expect(HOME_LINKS.leaves).toBe('/workbench/hr/scheduling/inbox')
     expect(HOME_LINKS.reviews).toBe('/workbench/floor/daily')
     expect(HOME_LINKS.fixes).toBe('/workbench/floor/fix')
-    expect(HOME_LINKS.reminders).toBe('/workbench/hr/reminders')
-    expect(HOME_LINKS.duty).toBe('/workbench/hr/calendar')
+    expect(HOME_LINKS.reminders).toBe('/workbench/hr/employees/reminders')
+    expect(HOME_LINKS.duty).toBe('/workbench/hr/scheduling')
     expect(HOME_LINKS.myItems).toBe('/workbench/staff/clean')
     expect(HOME_LINKS.myRequests).toBe('/workbench/staff/today')
     // 任务：管理端任务页 / 首页待验收落段 / 员工「我的任务」。
@@ -409,7 +409,7 @@ describe('店长首页「等我处理」：四个读数的展开版（2026-10-18
     expect(rows.map((row) => row.to)).toEqual([
       '/workbench/floor/fix',
       '/workbench/floor/daily',
-      '/workbench/hr/inbox',
+      '/workbench/hr/scheduling/inbox',
     ])
   })
 

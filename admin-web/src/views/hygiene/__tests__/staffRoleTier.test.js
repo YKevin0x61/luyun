@@ -297,12 +297,14 @@ describe('员工卫生页 · 判据按「管理权限开关」，不按 permissi
     await buttonWithText(wrapper, '开整改单').trigger('click')
     await flushPromises()
 
-    const select = wrapper.get('#fix-zone')
-    const options = wrapper.findAll('#fix-zone option')
+    // 自绘下拉（LuyunSelect）的 id 落在触发按钮上，选项只在打开后渲染。
+    const trigger = wrapper.get('#fix-zone')
+    await trigger.trigger('click')
+    const options = wrapper.findAll('[role="option"]')
     // 名单里有三个区，但开单只能开在自己那个：默认选中的必须是他的区，不是名单第一个。
     expect(options.length).toBe(1)
     expect(options[0].text()).toBe('案板')
-    expect(select.element.value).toBe('3')
+    expect(trigger.text()).toBe('案板')
   })
 
   it('整改单·有区但这区没开他那一档（班次对不上）：仍然能开在自己的区上', async () => {
@@ -320,6 +322,6 @@ describe('员工卫生页 · 判据按「管理权限开关」，不按 permissi
     await buttonWithText(wrapper, '开整改单').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('#fix-zone').element.value).toBe('3')
+    expect(wrapper.get('#fix-zone').text()).toBe('案板')
   })
 })

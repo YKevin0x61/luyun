@@ -4,6 +4,7 @@ import { useStationsStore } from '../../stores/stations'
 import SvgIcon from '../SvgIcon.vue'
 import LuyunCheckbox from '../ui/LuyunCheckbox.vue'
 import LuyunNumberInput from '../ui/LuyunNumberInput.vue'
+import LuyunSelect from '../ui/LuyunSelect.vue'
 
 const props = defineProps({
   dishes: { type: Array, default: () => [] },
@@ -13,6 +14,12 @@ const stationsStore = useStationsStore()
 const keyword = ref('')
 const onlyUncovered = ref(false)
 const sortBy = ref('qty')
+const sortChoices = [
+  { value: 'qty', label: '按数量' },
+  { value: 'amount', label: '按金额' },
+  { value: 'name', label: '按名称' },
+  { value: 'station', label: '按档口' },
+]
 const minQty = ref('')
 
 const totalAmount = computed(() => props.dishes.reduce((s, d) => s + Number(d.total_amount || 0), 0))
@@ -46,12 +53,9 @@ const filtered = computed(() => {
         <label class="luyun-check-row" style="font-size:11px">
           <LuyunCheckbox v-model="onlyUncovered" /> 未覆盖
         </label>
-        <select class="select" v-model="sortBy">
-          <option value="qty">按数量</option>
-          <option value="amount">按金额</option>
-          <option value="name">按名称</option>
-          <option value="station">按档口</option>
-        </select>
+        <div class="sort-select-wrap">
+          <LuyunSelect v-model="sortBy" aria-label="排序方式" :options="sortChoices" />
+        </div>
         <LuyunNumberInput v-model="minQty" compact :min="0" placeholder="最低数" />
       </div>
     </div>
@@ -89,5 +93,9 @@ const filtered = computed(() => {
   flex: 1;
   overflow-y: auto;
   max-height: 62vh;
+}
+
+.sort-select-wrap {
+  width: 120px;
 }
 </style>

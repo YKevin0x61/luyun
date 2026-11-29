@@ -94,7 +94,7 @@ const MOBILE_HEAD = read('../../../components/workbench/WorkbenchMobileHead.vue'
 const HR_SHELL = read('../../scheduling/SchedulingLayout.vue')
 const HY_SHELL = read('../../hygiene/HygieneAdminLayout.vue')
 const STAFF_HOME = read('../../hygiene/HygieneHomeView.vue')
-// 现场壳的共享样式：两份逐字节一致的副本（`utils/__tests__/hygieneAdminCss.test.js` 钉着），
+// 卫生壳的共享样式：两份逐字节一致的副本（`utils/__tests__/hygieneAdminCss.test.js` 钉着），
 // 这里读正本。
 const HYGIENE_CSS = read('../../../../public/hygiene-admin.css')
 
@@ -138,7 +138,7 @@ function expectMobileRule(source, pattern, label = '') {
 const ROUTES = [
   { path: '/workbench', component: { template: '<div>今天</div>' } },
   { path: '/workbench/staff/today', component: { template: '<div>我的</div>' } },
-  { path: '/workbench/hr/calendar', component: { template: '<div>月历</div>' } },
+  { path: '/workbench/hr/scheduling', component: { template: '<div>月历</div>' } },
   { path: '/workbench/floor/daily', component: { template: '<div>日常</div>' } },
   { path: '/workbench/kitchen/recipe', component: { template: '<div>配方</div>' } },
   { path: '/workbench/kitchen/prep-plan', component: { template: '<div>备货</div>' } },
@@ -247,8 +247,8 @@ describe('方案 C / B6：手机档顶部只剩一行，目标 ≥44px', () => {
     expect(SHELL).toMatch(/\.wb-main\s*\{[^}]*padding:[^}]*var\(--wb-inset-bottom/)
   })
 
-  it('共享件也补齐：现场壳的「后台」、表单按钮与输入框（花名册那种一屏 200+ 控件）', () => {
-    expectMobileRule(HYGIENE_CSS, /\.hygiene-admin \.hy-back[^{]*\{[^}]*min-height:\s*44px/, '现场壳的后台')
+  it('共享件也补齐：卫生壳的「后台」、表单按钮与输入框（花名册那种一屏 200+ 控件）', () => {
+    expectMobileRule(HYGIENE_CSS, /\.hygiene-admin \.hy-back[^{]*\{[^}]*min-height:\s*44px/, '卫生壳的后台')
     expectMobileRule(HYGIENE_CSS, /\.hygiene-admin \.btn,[\s\S]*?min-height:\s*44px/, '表单按钮')
     expectMobileRule(HYGIENE_CSS, /\.hygiene-admin \.hy-person-fields \.input,/, '花名册行内输入框')
     expectMobileRule(HYGIENE_CSS, /\.hygiene-work \.hy-work-today\s*\{[^}]*min-height:\s*44px/, '‹今天')
@@ -336,7 +336,7 @@ describe('多根组件不透传 class：三个外壳都不给退出按钮挂 cla
     // ③-2：唯一那颗退出按钮在统一壳里（三个布局只是它的包装，别在它们身上找）。
     expect(SHELL).toMatch(/<WorkbenchExitButton\s*\/>/)
     expect(SHELL).not.toMatch(/<WorkbenchExitButton[^>]*class=/)
-    for (const [name, source] of [['人事壳（包装）', HR_SHELL], ['现场壳（包装）', HY_SHELL]]) {
+    for (const [name, source] of [['人事壳（包装）', HR_SHELL], ['卫生壳（包装）', HY_SHELL]]) {
       expect(source, name).toMatch(/<WorkbenchShell/)
       expect(source, name).not.toMatch(/<WorkbenchExitButton/)
     }
@@ -430,20 +430,20 @@ describe('内容区搬进壳之后的护栏（票 04）', () => {
   })
 
   it('两个组壳里不再有内边距规则：只剩 rail 名单 / 脚注 / 实时点', () => {
-    // 人事壳那条 `:deep(.roster-page)`（票 05 花名册从卫生搬过来时补的）与现场壳那条
+    // 人事壳那条 `:deep(.roster-page)`（票 05 花名册从卫生搬过来时补的）与卫生壳那条
     // 手机档 `:deep(.hy-main)` —— 前者把值交还给页面自己的样式（组里另外五页的根自带
     // 内边距，组级给非零值会把它们推走）。
     const hrShell = withoutComments(HR_SHELL)
     expect(hrShell).not.toMatch(/padding/)
     expect(hrShell).not.toMatch(/:deep\(/)
-    // 现场壳那条手机档 `:deep(.hy-main)`（重复表达底栏让位，与壳的 `--wb-inset-bottom`
+    // 卫生壳那条手机档 `:deep(.hy-main)`（重复表达底栏让位，与壳的 `--wb-inset-bottom`
     // 叠加）已由票 08 删除：底栏让位只剩壳一处。这里把它钉成「不许回来」—— 它一旦回来，
     // 手机档底部就是 57px + `--hy-page` 再叠一份。（`.hy-rail-foot` 自己的
     // `padding: 12px 10px 0` 是脚注的内衬，与内容区无关，所以只禁 `:deep()` 与下内边距。）
     const hyShell = withoutComments(HY_SHELL)
-    expect(hyShell, '现场壳又长出 :deep() 规则（内容区归壳，见 ADR 0106 决策 2/3）')
+    expect(hyShell, '卫生壳又长出 :deep() 规则（内容区归壳，见 ADR 0106 决策 2/3）')
       .not.toMatch(/:deep\(/)
-    expect(hyShell, '现场壳又在补下内边距（底栏让位只剩壳一处）')
+    expect(hyShell, '卫生壳又在补下内边距（底栏让位只剩壳一处）')
       .not.toMatch(/padding-bottom/)
   })
 

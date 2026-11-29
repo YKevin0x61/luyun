@@ -33,7 +33,7 @@ function ruleBodies(source, selector) {
 
 // 工作台外壳（票 03 立、票 04 接上身份）：
 // - 导航跟着**此刻的身份**走，不跟着"这一页是谁的"。店长的会话挂在「我的」页上时，
-//   顶栏照样是他的那一档与他的导航面（人事 / 现场 / 后勤那几组落位后自动出现）。
+//   顶栏照样是他的那一档与他的导航面（人事 / 卫生 / 后勤那几组落位后自动出现）。
 // - 顶栏那颗切换器换一档，导航面跟着换。
 // 断言的都是渲染出来的东西（有几格、点去哪、亮不亮），不是组件的内部结构。
 
@@ -49,9 +49,9 @@ const ROUTES = [
   page('/workbench/staff/today', '<div>今天</div>'),
   page('/workbench/staff/month', '<div>整月</div>'),
   // 店长那几页与清单里一样是 `audience: 'admin'`（`audience` / `standalone` 也由
-  // `pageMeta` 从清单取，不再手写一份）。票 05：工作台按组分家，人事 / 现场各有落点。
+  // `pageMeta` 从清单取，不再手写一份）。票 05：工作台按组分家，人事 / 卫生各有落点。
   // 票 06：首页（`/workbench`）是 `both`。
-  page('/workbench/hr/calendar', '<div>排班月历</div>'),
+  page('/workbench/hr/scheduling', '<div>排班月历</div>'),
   page('/workbench/floor/daily', '<div>日常验收</div>'),
   // 票 07：后勤那一格的落点（配方列表，`both` —— 员工也看得见）。
   page('/workbench/kitchen/recipe', '<div>配方</div>'),
@@ -277,12 +277,12 @@ describe('工作台外壳的导航', () => {
     expect(wrapper.get('.wb-id-current').text()).toContain('超级管理员')
     // 导航面按**他这一档**渲染：票 06 之后是首页 / 人事 / 卫生三格，各自的落点是共享
     // 常量（而不是因为"这一页是员工页"才藏起来）。页面内容按自己的 401 处理 —— 切换器
-    // 不改权限、也不改守卫。票 08 起后勤那一格是多扇门（配方 + 备货计划 + 备货复盘 +
-    // 损耗分析）。
+    // 不改权限、也不改守卫。票 08 起后勤那一格是多扇门（配方 + 备货计划 + 员工餐采购 +
+    // 厨房采购 + 损耗分析）。
     const items = wrapper.findAll('.wb-nav-item')
     expect(items.map((item) => item.text())).toEqual(['今天'])
     expect(wrapper.findAll('.wb-nav-trigger').map((item) => item.text().replace('▾', '').trim()))
-      .toEqual(['人事', '现场', '后勤', '任务'])
+      .toEqual(['人事', '卫生', '后勤', '任务'])
     const kitchen = wrapper.findAll('.wb-nav-cell.is-dropdown')
       .find((cell) => cell.text().includes('后勤'))
     await kitchen.get('.wb-nav-trigger').trigger('click')
@@ -303,7 +303,7 @@ describe('工作台外壳的导航', () => {
 
     expect(store.identity).toBe('staff')
     expect(wrapper.findAll('.wb-nav-item').map((item) => item.text())).toEqual([
-      // 员工那一格叫「卫生」；管理端那一格 2026-10-19 起叫「现场」。
+      // 两档现在都叫「卫生」：管理端那一格 2026-10-19 曾改叫「现场」，2026-11-29 改回来。
       '今天', '卫生',
     ])
     expect(wrapper.findAll('.wb-nav-trigger').map((item) => item.text().replace('▾', '').trim()))
@@ -311,12 +311,12 @@ describe('工作台外壳的导航', () => {
   })
 
   it('切成员工后仍站在店长的页上：送回员工那一档的第一格（不是停在别人的页上）', async () => {
-    // 起点是店长的页（现场组的落点）—— 顶栏这一档与导航面按他算。
+    // 起点是店长的页（卫生组的落点）—— 顶栏这一档与导航面按他算。
     const { wrapper, router, store } = await mountShell('/workbench/floor/daily')
     expect(store.identity).toBe('super')
-    // 现场组现在是一颗下拉钮；落点「日常验收」在点开的菜单里。
+    // 卫生组现在是一颗下拉钮；落点「日常验收」在点开的菜单里。
     const floor = wrapper.findAll('.wb-nav-cell.is-dropdown')
-      .find((cell) => cell.text().includes('现场'))
+      .find((cell) => cell.text().includes('卫生'))
     expect(floor).toBeTruthy()
     await floor.get('.wb-nav-trigger').trigger('click')
     expect(floor.find('a[href="/workbench/floor/daily"]').exists()).toBe(true)
@@ -335,7 +335,7 @@ describe('工作台外壳的导航', () => {
   })
 
   it('顶栏有一扇回管理后台的门（spec 故事 11：两边各留一个入口、双向）', async () => {
-    // 工作台首页 / 后勤 / 「我的」这几页走的都是这个壳；人事与现场那两个壳各自也有
+    // 工作台首页 / 后勤 / 「我的」这几页走的都是这个壳；人事与卫生那两个壳各自也有
     // 一颗「‹ 后台」。少了它，店长站在子应用首页回不去后台（code-review 指出的缺口）。
     const { wrapper } = await mountShell('/workbench')
 
@@ -402,7 +402,7 @@ describe('opt-out 两个字段从页面清单派生（票 02）', () => {
 
   it('「铺满」的判据是这个字段，不是"组恰好是 0"', async () => {
     // 后勤组今天本来就是 0，光断打印页看不出这条字段有没有被消费 —— 所以把铺满的**那一页
-    // 挂到另一个组上**做对照：同一份壳、同一个 `group` prop（现场组的 `floor`，值非零），
+    // 挂到另一个组上**做对照：同一份壳、同一个 `group` prop（卫生组的 `floor`，值非零），
     // 两个挂载只差 `route.meta.flush`（打印页那份清单行标了 true，日常验收页没有）。
     // 组值一样而结果一个是 0、一个不是，能解释这个差的就只剩那个字段：把壳里
     // `route.meta.flush` 的读取改成恒 false，铺满那一侧会当场拿回 `floor` 的值（红）。
@@ -535,7 +535,7 @@ describe('内容区的下 inset（票 03）', () => {
 //   ② 这一组原来那一份内边距在页面上**不再有**（页面 / 共享样式表那一侧，按源码断 ——
 //      jsdom 不做布局、也不解析 SFC 的 `<style>`）。
 describe('内容区的横向与上内边距按组给（票 04）', () => {
-  it('现场八页：值来自共享样式表那条 `.hy-main`，那一侧的上 / 横向已经交出去', async () => {
+  it('卫生八页：值来自共享样式表那条 `.hy-main`，那一侧的上 / 横向已经交出去', async () => {
     stubTiers({ mobile: true, wide: false })
     const { wrapper } = await mountShell('/workbench/floor/daily')
 
@@ -564,7 +564,7 @@ describe('内容区的横向与上内边距按组给（票 04）', () => {
 
   it('人事组：组壳那条补内边距退场，值随它落到花名册自己的样式里（数字一字不差）', async () => {
     stubTiers({ mobile: true, wide: false })
-    const { wrapper } = await mountShell('/workbench/hr/roster')
+    const { wrapper } = await mountShell('/workbench/hr/employees')
 
     // 组里另外五页（月历 / 待办 / 班次表 / 人事提醒 / 加班补钟审批）的根自带内边距，
     // 组级给一个非零值会把它们推走 —— 所以壳给人事组 0，花名册那份跟着老规则走。
@@ -582,7 +582,7 @@ describe('内容区的横向与上内边距按组给（票 04）', () => {
   })
 
   it('工作台首页（`home`）：值来自页面自己那条 `.wbh`，页面侧只剩正文自己的下内边距', async () => {
-    // 票面的「三组」只点了现场 / 人事 / 我的，而清单里会套统一壳的组不止三个 ——
+    // 票面的「三组」只点了卫生 / 人事 / 我的，而清单里会套统一壳的组不止三个 ——
     // 首页这一组（一页）同样收口：值与 `.wbh` 原来那条逐字相同，两个档通用。
     stubTiers({ mobile: true, wide: false })
     const { wrapper } = await mountShell('/workbench')

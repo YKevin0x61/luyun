@@ -12,9 +12,9 @@ import { createPinia, setActivePinia } from 'pinia'
 
 const ROUTES = [
   { path: '/workbench', component: { template: '<div />' } },
-  { path: '/workbench/hr/calendar', component: { template: '<div />' } },
-  { path: '/workbench/hr/inbox', component: { template: '<div />' } },
-  { path: '/workbench/hr/roster', component: { template: '<div />' } },
+  { path: '/workbench/hr/scheduling', component: { template: '<div />' } },
+  { path: '/workbench/hr/scheduling/inbox', component: { template: '<div />' } },
+  { path: '/workbench/hr/employees', component: { template: '<div />' } },
   { path: '/workbench/floor/daily', component: { template: '<div />' } },
   { path: '/workbench/floor/fix', component: { template: '<div />' } },
   { path: '/workbench/staff/today', component: { template: '<div />' } },
@@ -210,7 +210,7 @@ describe('工作台首页 · 店长视角', () => {
     expect(offs[0].text()).toContain('赵六')
     expect(offs[1].classes()).toContain('rest')
     expect(offs[1].text()).toContain('孙平')
-    expect(wrapper.get('.wbh-duty').attributes('href')).toBe('/workbench/hr/calendar')
+    expect(wrapper.get('.wbh-duty').attributes('href')).toBe('/workbench/hr/scheduling')
     // 员工那一档的东西一个都不在。
     expect(wrapper.find('.wbh-me').exists()).toBe(false)
   })
@@ -271,7 +271,7 @@ describe('工作台首页 · 店长视角', () => {
     // 四张里三张非 0、一张 0：卡片区收窄（is-lean），桌面 1440 上把空间让给真需要的卡。
     expect(wrapper.get('.wbh-kpis').classes()).toContain('is-lean')
     expect(cells.map((cell) => cell.attributes('href'))).toEqual([
-      '/workbench/hr/inbox', '/workbench/floor/daily', '/workbench/floor/fix',
+      '/workbench/hr/scheduling/inbox', '/workbench/floor/daily', '/workbench/floor/fix',
     ])
     // 待批请假只数请假（换班那条还在等对方点头，店长这儿看不到）。
     expect(wrapper.get('.wbh-cell.leaves .wbh-num').text()).toBe('1')
@@ -280,7 +280,7 @@ describe('工作台首页 · 店长视角', () => {
     expect(wrapper.get('.wbh-cell.fixes .wbh-num').text()).toBe('1')
     // 人事提醒是 0：不占第四张大卡，收进小字条（链接还在）。
     expect(wrapper.find('.wbh-cell.reminders').exists()).toBe(false)
-    expect(wrapper.get('.wbh-kpi-zeros').get('a[href="/workbench/hr/reminders"]').exists()).toBe(true)
+    expect(wrapper.get('.wbh-kpi-zeros').get('a[href="/workbench/hr/employees/reminders"]').exists()).toBe(true)
   })
 
   it('健康证到期不再占首页一格：它的数字并进人事提醒（2026-10-08 用户裁定）', async () => {
@@ -300,7 +300,7 @@ describe('工作台首页 · 店长视角', () => {
     expect(wrapper.find('.wbh-cell.certs').exists()).toBe(false)
     // 人事提醒是 0：不占卡，收进小字条，链接还在。
     expect(wrapper.find('.wbh-cell.reminders').exists()).toBe(false)
-    expect(wrapper.get('.wbh-kpi-zeros').find('a[href="/workbench/hr/reminders"]').exists()).toBe(true)
+    expect(wrapper.get('.wbh-kpi-zeros').find('a[href="/workbench/hr/employees/reminders"]').exists()).toBe(true)
     // 首页只摊数字：敏感字段（底薪 / 身份证号）哪里都不出现。
     expect(wrapper.text()).not.toContain('底薪')
     expect(wrapper.text()).not.toContain('身份证号')
@@ -340,7 +340,7 @@ describe('工作台首页 · 店长视角', () => {
 
     const cell = wrapper.get('.wbh-cell.reminders')
     expect(cell.get('.wbh-num').text()).toBe('4')
-    expect(cell.attributes('href')).toBe('/workbench/hr/reminders')
+    expect(cell.attributes('href')).toBe('/workbench/hr/employees/reminders')
   })
 
   it('数字为 0 时收成一条小字（不再各占一张大卡），仍是稳稳的 0', async () => {
@@ -355,7 +355,7 @@ describe('工作台首页 · 店长视角', () => {
     }
     expect(wrapper.get('.wbh-duty').text()).toContain('今天还没排班')
     // 0 也照旧点得进去（门口的意义就是「去看那一页」）。
-    expect(zeros.get('a[href="/workbench/hr/inbox"]').exists()).toBe(true)
+    expect(zeros.get('a[href="/workbench/hr/scheduling/inbox"]').exists()).toBe(true)
   })
 
   it('某一块读不出来时那一格给「—」，别的格子照常显示', async () => {
@@ -586,8 +586,8 @@ describe('工作台首页 · 店长（员工会话 + schedule）的「店里的�
     const hint = wrapper.get('.wbh-hint').text()
     expect(hint).toBe('排班')
     expect(hint).not.toContain('管理员')
-    expect(cells[0].attributes('href')).toBe('/workbench/hr/inbox')
-    expect(cells[1].attributes('href')).toBe('/workbench/hr/calendar')
+    expect(cells[0].attributes('href')).toBe('/workbench/hr/scheduling/inbox')
+    expect(cells[1].attributes('href')).toBe('/workbench/hr/scheduling')
     expect(cells[2].attributes('href')).toBe('/workbench/kitchen/prep-plan')
     // 员工自己的那几块照旧还在。
     expect(wrapper.text()).toContain('我的班')

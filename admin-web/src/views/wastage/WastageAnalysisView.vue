@@ -26,6 +26,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import LuyunDatePicker from '../../components/ui/LuyunDatePicker.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
 import { api } from '../../api/client.js'
 import { useWorkbenchIdentityStore } from '../../stores/workbenchIdentity'
 import { IDENTITY_STAFF } from '../../utils/workbenchIdentity'
@@ -75,6 +76,10 @@ const detailTotal = ref(0)
 const offset = ref(0)
 const detailLoading = ref(false)
 const reasons = ref([])
+const reasonChoices = computed(() => [
+  { value: '', label: '全部原因' },
+  ...reasons.value.map((row) => ({ value: row.value, label: row.label })),
+])
 
 const detailSection = ref(null)
 const detailList = ref(null)
@@ -700,10 +705,13 @@ onBeforeUnmount(() => {
             >{{ mode.label }}</button>
           </div>
           <div class="loss-filter-row">
-            <select v-model="detailReason" class="loss-input loss-filter-reason" @change="search">
-              <option value="">全部原因</option>
-              <option v-for="row in reasons" :key="row.value" :value="row.value">{{ row.label }}</option>
-            </select>
+            <LuyunSelect
+              v-model="detailReason"
+              class="loss-filter-reason"
+              aria-label="原因"
+              :options="reasonChoices"
+              @change="search"
+            />
             <!-- A7：关键词服务端扩到了物料名 / 备注 / 操作人。 -->
             <input
               v-model="detailKeyword"

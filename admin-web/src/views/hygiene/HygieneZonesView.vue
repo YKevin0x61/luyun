@@ -6,6 +6,7 @@ import { HYGIENE_SHIFTS } from '../../utils/hygieneCopy'
 import ConfirmDialog from '../../components/admin/ConfirmDialog.vue'
 import HygieneZoneItemsPanel from '../../components/hygiene/HygieneZoneItemsPanel.vue'
 import LuyunTimePicker from '../../components/ui/LuyunTimePicker.vue'
+import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
 
 const zones = ref([])
 const selectedId = ref(null)
@@ -37,6 +38,20 @@ watch(selected, (zone) => {
   zoneShifts.value = zone ? [...(zone.shifts || HYGIENE_SHIFTS)] : []
   shiftsHint.value = ''
 }, { immediate: true })
+
+/** 复选组改值：保留 HYGIENE_SHIFTS 的固定顺序（提交与回显都按这个顺序）。 */
+function toggleShift(list, shift, checked) {
+  const next = new Set(list)
+  if (checked) next.add(shift)
+  else next.delete(shift)
+  return HYGIENE_SHIFTS.filter((item) => next.has(item))
+}
+function setZoneShift(shift, checked) {
+  zoneShifts.value = toggleShift(zoneShifts.value, shift, checked)
+}
+function setNewZoneShift(shift, checked) {
+  newZoneShifts.value = toggleShift(newZoneShifts.value, shift, checked)
+}
 
 const missedByZone = computed(() => {
   const counts = {}
@@ -371,7 +386,10 @@ async function confirmDeleteZone() {
             :key="`zone-${shift}`"
             class="zone-shift-toggle"
           >
-            <input v-model="zoneShifts" type="checkbox" :value="shift">
+            <LuyunCheckbox
+              :model-value="zoneShifts.includes(shift)"
+              @update:model-value="setZoneShift(shift, $event)"
+            />
             {{ shift }}
           </label>
           <button type="submit" class="btn btn-sm" :disabled="savingShifts">保存班次</button>
@@ -393,7 +411,10 @@ async function confirmDeleteZone() {
               :key="`new-${shift}`"
               class="zone-shift-toggle"
             >
-              <input v-model="newZoneShifts" type="checkbox" :value="shift">
+              <LuyunCheckbox
+                :model-value="newZoneShifts.includes(shift)"
+                @update:model-value="setNewZoneShift(shift, $event)"
+              />
               {{ shift }}
             </label>
           </div>

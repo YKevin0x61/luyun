@@ -294,7 +294,7 @@ describe('管理端专属页不出现在员工可达的面上（票 05 那道门
     expect(kitchen.findAll('.wb-nav-menu-item').map((item) => item.attributes('href'))).toEqual([
       '/workbench/kitchen/recipe',
       '/workbench/kitchen/prep-plan',
-      // 员工餐采购（ADR 0135）：2026-11-11 起 `both`，员工默认看得见。
+      // 员工餐采购（ADR 0135）：2026-11-11 起 both，员工默认看得见。
       '/workbench/kitchen/staff-meal',
     ])
     expect(unreachableEntries(wrapper, IDENTITY_STAFF)).toEqual([])
@@ -327,12 +327,12 @@ describe('员工专属页不出现在管理端导航里（同一道门的反向�
   })
 
   it('店长那一档的工作台导航：渲染出来的每一格，管理员都打得开', async () => {
-    const wrapper = await renderRoute('/workbench/hr/calendar', IDENTITY_ADMIN)
+    const wrapper = await renderRoute('/workbench/hr/scheduling', IDENTITY_ADMIN)
 
-    // 2026-11-17：后勤只占一颗下拉钮；一级格是今天 / 人事 / 现场 / 任务。
+    // 2026-11-17：后勤只占一颗下拉钮；一级格是今天 / 人事 / 卫生 / 任务。
     expect(navItemsOf(wrapper)).toEqual(['/workbench'])
     expect(wrapper.findAll('.wb-nav-trigger').map((item) => item.text().replace('▾', '').trim()))
-      .toEqual(['人事', '现场', '后勤', '任务'])
+      .toEqual(['人事', '卫生', '后勤', '任务'])
     const kitchen = wrapper.findAll('.wb-nav-cell.is-dropdown')
       .find((cell) => cell.text().includes('后勤'))
     await kitchen.get('.wb-nav-trigger').trigger('click')

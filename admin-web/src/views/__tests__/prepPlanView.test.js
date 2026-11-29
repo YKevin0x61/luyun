@@ -86,6 +86,9 @@ function probeFetch({ today = TODAY, stations = [{ id: 'shulong', name: '熟笼'
     if (path.includes('/api/prep-plan/events')) {
       return jsonResponse({ success: true, recorded: true })
     }
+    if (path.includes('/api/prep-plan/staff-station')) {
+      return jsonResponse({ success: true })
+    }
     if (path.includes('/api/prep-plan/today')) return jsonResponse(today)
     return jsonResponse({}, 404)
   })
@@ -166,7 +169,7 @@ describe('档口与层级', () => {
     ],
   }
 
-  it('当前档口带 is-on（选中态），不是写了类名却没样式', async () => {
+  it('岗位下拉列出这份清单的档口（带未完成数），切档后清单跟着换', async () => {
     vi.stubGlobal(
       'fetch',
       probeFetch({
@@ -179,15 +182,18 @@ describe('档口与层级', () => {
     )
     const wrapper = await mountView()
 
-    const tabs = wrapper.findAll('.pp-mode')
-    expect(tabs.map((node) => node.text())).toEqual(['熟笼1', '西饼1'])
-    expect(tabs[0].classes()).toContain('is-on')
-    expect(tabs[0].attributes('aria-selected')).toBe('true')
-    expect(tabs[1].classes()).not.toContain('is-on')
+    const scope = '.pp-field--station'
+    expect(wrapper.get(`${scope} .luyun-select-value`).text()).toBe('熟笼 1 项')
 
-    await tabs[1].trigger('click')
+    await wrapper.get(`${scope} .luyun-select-trigger`).trigger('click')
+    expect(wrapper.findAll(`${scope} .luyun-select-option`).map((node) => node.text())).toEqual([
+      '熟笼 1 项',
+      '西饼 1 项',
+    ])
+
+    await wrapper.get(`${scope} .luyun-select-option[data-value="西饼"]`).trigger('click')
     await flushPromises()
-    expect(wrapper.findAll('.pp-mode')[1].classes()).toContain('is-on')
+    expect(wrapper.get(`${scope} .luyun-select-value`).text()).toBe('西饼 1 项')
     // 切档后清单跟着换：第二个档口的品才在页面上
     expect(wrapper.find('.pp-rows').text()).toContain('蛋挞盖')
     expect(wrapper.find('.pp-rows').text()).not.toContain('虾饺馅')
@@ -287,6 +293,65 @@ describe('员工这一档', () => {
     const post = fetchMock.calls.find((call) => call.method === 'POST')
     expect(post.path).toContain('/api/prep-plan/staff-station')
     expect(JSON.parse(post.body)).toEqual({ station: '熟笼' })
+  })
+
+  it('定岗之后用岗位下拉换岗，走同一支写库接口', async () => {
+    const settled = {
+      ...TODAY,
+      staff: true,
+      staff_station: '熟笼',
+      needs_station_pick: false,
+      stations: [
+        { id: '熟笼', label: '熟笼' },
+        { id: '西饼', label: '西饼' },
+      ],
+    }
+    const fetchMock = probeFetch({ today: settled })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = await mountView()
+
+    const scope = '.pp-field--station'
+    await wrapper.get(`${scope} .luyun-select-trigger`).trigger('click')
+    // 员工只拉得到自己岗位的清单，别的岗位没有可信的未完成数，所以选项里不带数字
+    expect(wrapper.findAll(`${scope} .luyun-select-option`).map((node) => node.text())).toEqual([
+      '熟笼',
+      '西饼',
+    ])
+
+    await wrapper.get(`${scope} .luyun-select-option[data-value="西饼"]`).trigger('click')
+    await flushPromises()
+
+    const post = fetchMock.calls.find((call) => call.method === 'POST')
+    expect(post.path).toContain('/api/prep-plan/staff-station')
+    expect(JSON.parse(post.body)).toEqual({ station: '西饼' })
+  })
+
+  it('换岗失败时下拉拨回原岗位，不让菜单和清单各说各话', async () => {
+    const settled = {
+      ...TODAY,
+      staff: true,
+      staff_station: '熟笼',
+      needs_station_pick: false,
+      stations: [
+        { id: '熟笼', label: '熟笼' },
+        { id: '西饼', label: '西饼' },
+      ],
+    }
+    const base = probeFetch({ today: settled })
+    const fetchMock = vi.fn(async (url, options = {}) => {
+      if (String(url).includes('/api/prep-plan/staff-station')) return jsonResponse({}, 500)
+      return base(url, options)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = await mountView()
+
+    const scope = '.pp-field--station'
+    await wrapper.get(`${scope} .luyun-select-trigger`).trigger('click')
+    await wrapper.get(`${scope} .luyun-select-option[data-value="西饼"]`).trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get(`${scope} .luyun-select-value`).text()).toBe('熟笼')
+    expect(wrapper.find('.pp-error').exists()).toBe(true)
   })
 
   it('员工端点整行（含数量那一块）都能展开近 7 天依据', async () => {
@@ -605,17 +670,21 @@ describe('时间跨度切换', () => {
     return fetchMock
   }
 
-  it('四个跨度都摆出来，默认选 24 小时', async () => {
+  it('四个跨度都在下拉里，默认选 24 小时', async () => {
     vi.stubGlobal('fetch', horizonFetch())
     const wrapper = await mountView()
 
-    expect(wrapper.findAll('.pp-range').map((btn) => btn.text())).toEqual([
+    const scope = '.pp-field--horizon'
+    expect(wrapper.get(`${scope} .luyun-select-value`).text()).toBe('24 小时')
+
+    await wrapper.get(`${scope} .luyun-select-trigger`).trigger('click')
+    expect(wrapper.findAll(`${scope} .luyun-select-option`).map((node) => node.text())).toEqual([
       '24 小时',
       '48 小时',
       '72 小时',
       '7 天',
     ])
-    expect(wrapper.find('.pp-range.is-on').text()).toBe('24 小时')
+    await wrapper.get(`${scope} .luyun-select-trigger`).trigger('click')
     expect(wrapper.text()).toContain('今天参考值')
     expect(wrapper.text()).toContain('明天 14:00')
   })
@@ -625,8 +694,9 @@ describe('时间跨度切换', () => {
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = await mountView()
 
-    const target = wrapper.findAll('.pp-range').find((btn) => btn.text() === '7 天')
-    await target.trigger('click')
+    const scope = '.pp-field--horizon'
+    await wrapper.get(`${scope} .luyun-select-trigger`).trigger('click')
+    await wrapper.get(`${scope} .luyun-select-option[data-value="168"]`).trigger('click')
     await flushPromises()
     await flushPromises()
 
@@ -640,6 +710,7 @@ describe('时间跨度切换', () => {
     // 以前这里从 ISO 拆出数字再拼，只在结束日的「日」≥ 10 时才对得上，跨月那几天必红。
     expect(wrapper.text()).toContain(`${ENDS[168].slice(5, 7)}/${ENDS[168].slice(8, 10)} 14:00`)
     expect(wrapper.text()).toContain('（未来 7 天）')
+    expect(wrapper.get(`${scope} .luyun-select-value`).text()).toBe('7 天')
     expect(window.localStorage.getItem('prepPlanHorizon')).toBe('168')
   })
 
@@ -650,7 +721,7 @@ describe('时间跨度切换', () => {
 
     expect(fetchMock.calls[0].path).toContain('hours=48')
     expect(wrapper.text()).toContain('未来 48 小时参考值')
-    expect(wrapper.find('.pp-range.is-on').text()).toBe('48 小时')
+    expect(wrapper.get('.pp-field--horizon .luyun-select-value').text()).toBe('48 小时')
   })
 })
 

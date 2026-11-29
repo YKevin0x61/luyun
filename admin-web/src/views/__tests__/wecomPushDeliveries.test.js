@@ -133,6 +133,29 @@ async function openTab(wrapper, name) {
   await flushPromises()
 }
 
+/** 筛选下拉的触发器（按程序化名称找，U10 给自绘下拉的名称）。 */
+function filterTrigger(wrapper, label) {
+  return wrapper.find(`.luyun-select-trigger[aria-label="${label}"]`)
+}
+
+/** 打开一个筛选下拉，返回它浮层里的 role=option 节点。 */
+async function openFilterOptions(wrapper, label) {
+  const trigger = filterTrigger(wrapper, label)
+  expect(trigger.exists(), `筛选下拉「${label}」不在页面上`).toBe(true)
+  if (trigger.attributes('aria-expanded') !== 'true') await trigger.trigger('click')
+  const menuId = trigger.attributes('aria-controls')
+  return wrapper.findAll(`#${menuId} [role="option"]`)
+}
+
+/** 按选项 value 选中（等价原来原生 select 的 setValue）。 */
+async function pickFilter(wrapper, label, value) {
+  const option = (await openFilterOptions(wrapper, label))
+    .find((node) => node.attributes('data-value') === String(value))
+  expect(option, `筛选下拉「${label}」里没有 value=${value} 的选项`).toBeTruthy()
+  await option.trigger('click')
+  await flushPromises()
+}
+
 /** 发送记录那张表：按表头文字找，免得被订阅矩阵的表格抢了。 */
 function deliveryTable(wrapper) {
   return wrapper.findAll('table.data-table').find((table) =>
@@ -247,13 +270,10 @@ describe('发送记录 tab 的筛选', () => {
 
     await openTab(wrapper, '发送记录')
 
-    const selects = deliveryTable(wrapper).element.closest('div').parentElement
-      .querySelectorAll('select')
-    const topicSelect = [...selects].find((node) =>
-      [...node.options].some((option) => option.textContent === '卫生提醒'))
-    expect(topicSelect, '内容类型下拉没有出现注册表里的「卫生提醒」，选项可能是写死的').toBeTruthy()
-    const labels = [...topicSelect.options].map((option) => option.textContent)
+    const labels = (await openFilterOptions(wrapper, '按内容类型筛选'))
+      .map((option) => option.text())
     expect(labels[0]).toBe('全部内容类型')
+    expect(labels).toContain('卫生提醒')
     for (const registered of REGISTRY_TOPICS) {
       expect(labels).toContain(registered.name)
     }
@@ -263,9 +283,10 @@ describe('发送记录 tab 的筛选', () => {
     const { wrapper } = await mountView({ channels: CHANNELS, topics: [] })
     await openTab(wrapper, '发送记录')
 
-    const controls = wrapper.text()
+    const labels = (await openFilterOptions(wrapper, '按状态筛选'))
+      .map((option) => option.text())
     for (const label of ['待发', '发送中', '已发', '失败', '已跳过']) {
-      expect(controls).toContain(label)
+      expect(labels).toContain(label)
     }
   })
 
@@ -278,10 +299,9 @@ describe('发送记录 tab 的筛选', () => {
       }),
     })
     await openTab(wrapper, '发送记录')
-    const selects = wrapper.findAll('select')
-    await selects[0].setValue('hygiene_reminder')
-    await selects[1].setValue('2')
-    await selects[2].setValue('failed')
+    await pickFilter(wrapper, '按内容类型筛选', 'hygiene_reminder')
+    await pickFilter(wrapper, '按目标渠道筛选', 2)
+    await pickFilter(wrapper, '按状态筛选', 'failed')
 
     const apply = wrapper.findAll('button').find((node) => node.text() === '筛选')
     await apply.trigger('click')
@@ -304,8 +324,7 @@ describe('发送记录 tab 的筛选', () => {
       }),
     })
     await openTab(wrapper, '发送记录')
-    const selects = wrapper.findAll('select')
-    await selects[2].setValue('failed')
+    await pickFilter(wrapper, '按状态筛选', 'failed')
 
     const apply = wrapper.findAll('button').find((node) => node.text() === '筛选')
     await apply.trigger('click')

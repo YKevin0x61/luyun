@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { api } from '../../api/client'
 import { useStationsStore } from '../../stores/stations'
 import SvgIcon from '../SvgIcon.vue'
+import LuyunSelect from '../ui/LuyunSelect.vue'
 
 const BATCH_IMPORT_NOTES = '快捷导入'
 const EXISTING_DISHES_PAGE_SIZE = 500
@@ -10,6 +11,9 @@ const BATCH_PREVIEW_LIMIT = 30
 
 const emit = defineEmits(['close', 'added'])
 const stationsStore = useStationsStore()
+const stationChoices = computed(() =>
+  stationsStore.list.map((station) => ({ value: station.id, label: station.name })),
+)
 
 const loadingExisting = ref(true)
 const existingNames = ref(new Set())
@@ -130,10 +134,12 @@ async function submitSingle() {
         <div class="panel-title" style="font-size: 12px">批量添加（一行一个菜名）</div>
         <div class="form-row">
           <label>目标档口 *</label>
-          <select class="select" v-model="batchStation" style="width: 100%">
-            <option value="">— 选择档口 —</option>
-            <option v-for="s in stationsStore.list" :key="s.id" :value="s.id">{{ s.name }}</option>
-          </select>
+          <LuyunSelect
+            v-model="batchStation"
+            aria-label="目标档口"
+            :options="stationChoices"
+            placeholder="— 选择档口 —"
+          />
         </div>
         <div class="form-row">
           <label>菜名列表</label>
@@ -178,10 +184,12 @@ async function submitSingle() {
         </div>
         <div class="form-row">
           <label>档口 *</label>
-          <select class="select" v-model="singleStation" style="width: 100%">
-            <option value="">— 选择档口 —</option>
-            <option v-for="s in stationsStore.list" :key="s.id" :value="s.id">{{ s.name }}</option>
-          </select>
+          <LuyunSelect
+            v-model="singleStation"
+            aria-label="档口"
+            :options="stationChoices"
+            placeholder="— 选择档口 —"
+          />
         </div>
         <div class="form-row">
           <label>备注</label>

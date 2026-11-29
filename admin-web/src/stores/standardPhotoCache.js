@@ -7,7 +7,7 @@ let firstDownloadController = null
 /** 「稍后下载」的记忆键（B4）。
  *
  *  为什么要有它：首次下载那张**阻塞式**弹窗原来是"每次进页都弹"—— 绕开的方式只有
- *  「开始下载」，点「稍后下载」只是把 `firstPromptOpen` 在内存里按下去，而现场七页
+ *  「开始下载」，点「稍后下载」只是把 `firstPromptOpen` 在内存里按下去，而卫生七页
  *  各自挂一份面板、每次进页都 `initialize()` 一次，`stats.baselineReady` 仍是 false，
  *  于是又弹。实测同一会话里 zones → daily → data 连进三页弹三次，刚点过「稍后下载」照弹。
  *  记在 localStorage 里（不是内存里）才算"记住"：员工关掉页面、换一页再进来也不该再被

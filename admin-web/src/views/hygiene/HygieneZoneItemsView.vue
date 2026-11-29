@@ -60,7 +60,7 @@ async function load() {
   <div class="zone-items-page">
     <header class="wbx-head">
       <div class="wbx-head-main">
-        <p class="wbx-kicker">现场 · 工作区</p>
+        <p class="wbx-kicker">卫生 · 工作区</p>
         <h1 class="wbx-title">{{ zone ? zone.name : '日常清单' }}</h1>
       </div>
       <div class="wbx-pills">
@@ -82,7 +82,7 @@ async function load() {
 </template>
 
 <style scoped>
-/* 手机优先的单列页：页头与其它现场页同一套；主体就是清单面板（组件自带手机布局）。 */
+/* 手机优先的单列页：页头与其它卫生页同一套；主体就是清单面板（组件自带手机布局）。 */
 .zone-items-page {
   display: flex; flex-direction: column; gap: 14px;
   padding-bottom: calc(40px + var(--safe-b));

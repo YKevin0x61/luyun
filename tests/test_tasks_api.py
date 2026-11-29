@@ -513,6 +513,23 @@ def test_publish_pool_task_resolves_members_from_schedule(tasks_http):
     assert empty["instance"]["assignees"] == []
 
 
+def test_manager_pool_skips_purchase_only_employees(tasks_http):
+    """「有管理能力的员工」池按 `is_manager` 认：只勾了厨房采购的人不算（ADR 0158）。
+
+    2026-11-29 之前这里用「`admin_caps` 非空」判，而采购几乎人人可勾 —— 于是整个门店
+    都被算成管理层（排班周表的置顶也是同一个错）。
+    """
+    client, _db, accounts = tasks_http
+    _admin_cookie(client)
+    manager = _employee_id(accounts, "13800138021", "林管理")
+    shopper = _employee_id(accounts, "13800138022", "周采购")
+    _run(accounts.set_admin_caps(manager, ["task"]))
+    _run(accounts.set_admin_caps(shopper, ["purchase"]))
+
+    data = _publish(client, _payload(assignee={"kind": "pool", "pool_kind": "managers"}))
+    assert [row["id"] for row in data["instance"]["assignees"]] == [manager]
+
+
 def test_publish_zone_pool_uses_that_zone_assignment(tasks_http):
     client, db, accounts = tasks_http
     _admin_cookie(client)

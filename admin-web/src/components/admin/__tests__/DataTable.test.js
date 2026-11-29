@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { shallowMount } from '@vue/test-utils'
+import { mount, shallowMount } from '@vue/test-utils'
 
 // DataTable 是 27 列 / 20 万行那张表的渲染面。这里固定三件"看着能跑、用户却看不见"
 // 的契约（都来自 UI 审查，改动理由见组件里的注释）：
@@ -76,12 +76,14 @@ function mountTable({
   columns = ['dish_name', 'table_number', 'quantity'],
   sortField = '',
   readOnly = false,
+  // shallowMount 会把自绘控件也 stub 掉，勾选框相关用例要真实渲染才能点。
+  deep = false,
 } = {}) {
   tableState.rows.value = rows
   tableState.columns.value = columns
   tableState.sortField.value = sortField
   tableState.tableMeta.value = { orders: readOnly ? { read_only: true } : {} }
-  return shallowMount(DataTable, {
+  const options = {
     global: {
       stubs: {
         SvgIcon: true,
@@ -91,9 +93,11 @@ function mountTable({
         DataQualityPanel: true,
         BatchEditModal: true,
         LuyunNumberInput: true,
+        ConfirmDialog: true,
       },
     },
-  })
+  }
+  return deep ? mount(DataTable, options) : shallowMount(DataTable, options)
 }
 
 describe('DataTable 排序入口（A4）', () => {
@@ -299,32 +303,32 @@ describe('DataTable 行内删除按钮', () => {
 describe('DataTable 全选本页复选框', () => {
   it('表头勾选框联动选中本页所有行', async () => {
     const wrapper = mountTable({
+      deep: true,
       rows: [
         { rowid: 1, dish_name: '宫保鸡丁' },
         { rowid: 2, dish_name: '鱼香肉丝' },
       ],
     })
-    const headerBox = wrapper.find('thead input.dt-checkbox')
+    const headerBox = wrapper.find('thead .luyun-checkbox')
 
     expect(headerBox.exists()).toBe(true)
-    headerBox.element.checked = true
-    await headerBox.trigger('change')
+    await headerBox.trigger('click')
 
     expect(wrapper.findAll('tbody tr').every((row) => row.classes().includes('dt-row-selected'))).toBe(true)
-    expect(wrapper.find('thead input.dt-checkbox').element.checked).toBe(true)
+    expect(wrapper.find('thead .luyun-checkbox').attributes('aria-checked')).toBe('true')
   })
 
   it('点行首勾选框只切换那一行，并显示已选条数', async () => {
     const wrapper = mountTable({
+      deep: true,
       rows: [
         { rowid: 1, dish_name: '宫保鸡丁' },
         { rowid: 2, dish_name: '鱼香肉丝' },
       ],
     })
-    const rowBox = wrapper.findAll('tbody input.dt-checkbox')[0]
+    const rowBox = wrapper.findAll('tbody .luyun-checkbox')[0]
 
-    rowBox.element.checked = true
-    await rowBox.trigger('change')
+    await rowBox.trigger('click')
 
     const rows = wrapper.findAll('tbody tr')
     expect(rows[0].classes()).toContain('dt-row-selected')
@@ -333,9 +337,9 @@ describe('DataTable 全选本页复选框', () => {
   })
 
   it('只读表没有选择列，也没有表头勾选框', () => {
-    const wrapper = mountTable({ readOnly: true })
+    const wrapper = mountTable({ readOnly: true, deep: true })
 
-    expect(wrapper.find('thead input.dt-checkbox').exists()).toBe(false)
+    expect(wrapper.find('thead .luyun-checkbox').exists()).toBe(false)
     expect(wrapper.find('td.dt-col-select').exists()).toBe(false)
     expect(wrapper.find('table.dt-has-select').exists()).toBe(false)
   })

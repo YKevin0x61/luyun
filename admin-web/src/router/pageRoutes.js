@@ -87,7 +87,7 @@ function flushOf(row) {
  *
  *  audience 是三态（`admin` / `staff` / `both`），表达不了「这一页对员工还要一项能力」。
  *  于是给它一个可选的第四维，两种挂法：
- *  - `admin + staffCap`：店长专属页，员工勾了那一项也能进（排班三页、损耗分析）；
+ *  - `admin + staffCap`：店长专属页，员工勾了那一项也能进（排班四页、损耗分析）；
  *  - `both + staffCap`：两档的基础可见性都开，员工这一档再要求能力（厨房采购三页）。
  *  管理端两种挂法都直接放行，不看 `staffCap`。
  *
@@ -119,7 +119,7 @@ export function pageMeta(path) {
  *
  *  `pageRow` 是精确匹配（路由注册用），这里服务的是**运行时地址**：浏览器地址栏里
  *  可能多一个尾斜杠，401 兜底的判据不该因为一个斜杠换待遇。取最长的按整段命中的
- *  前缀 —— `/workbench/hr` 不是一页，别把 `/workbench/hr/roster` 认成它。
+ *  前缀 —— `/workbench/hr` 不是一页，别把 `/workbench/hr/employees` 认成它。
  */
 function runtimeRow(pathname) {
   const raw = String(pathname == null ? '' : pathname)
@@ -143,7 +143,7 @@ function runtimeRow(pathname) {
  *  - `public`（`/login`、`/register`）：本来就不需要会话，登录页自己拿 401 渲染错误；
  *  - `audience !== 'admin'`（`staff` / `both`：我的三页、配方阅读面、工作台首页、
  *    备货计划、无权访问页）：钥匙可能是员工 cookie，甩去管理端登录页是走错门；
- *  - `staffCap`（2026-10-14：排班三页与损耗分析）：这一页也接受**员工会话 + 那项能力**，
+ *  - `staffCap`（2026-10-14 起：排班四页与损耗分析）：这一页也接受**员工会话 + 那项能力**，
  *    员工会话过期时该回员工登录那一栏，不是管理端登录页；
  *  - 表里显式标了 `authRedirect: false` 的页（`/settings`）：它自己把 401 渲染成
  *    「当前未登录」，跳转会和它自己的状态机打架。

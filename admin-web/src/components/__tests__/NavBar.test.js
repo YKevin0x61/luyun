@@ -5,6 +5,12 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import NavBar from '../NavBar.vue'
 
+// 退出登录的二次确认是自绘 ConfirmDialog（useConfirm），不再是 window.confirm。
+const { confirmDialog } = vi.hoisted(() => ({ confirmDialog: vi.fn() }))
+vi.mock('../../composables/useConfirm', () => ({
+  useConfirm: () => ({ confirm: confirmDialog, alert: () => Promise.resolve() }),
+}))
+
 // 每个用例结束后自动卸载：导航条的首屏补滚带 rAF / 定时器，上一个用例的组件留在树里
 // 会让那些回调跑到下一个用例的断言里（实测把「数据管理」那次滚动记进了 U17 的记录）。
 enableAutoUnmount(afterEach)
@@ -41,7 +47,8 @@ function logoutButton(wrapper) {
 }
 
 beforeEach(() => {
-  vi.stubGlobal('confirm', () => true)
+  vi.mocked(confirmDialog).mockReset()
+  vi.mocked(confirmDialog).mockResolvedValue(true)
 })
 
 afterEach(() => {
@@ -62,7 +69,7 @@ describe('后台导航的退出登录', () => {
 
   it('点「取消」什么都不做（误点不该把会话退掉）', async () => {
     const { wrapper, router, fetchMock } = await mountNavBar('/admin')
-    vi.stubGlobal('confirm', () => false)
+    vi.mocked(confirmDialog).mockResolvedValue(false)
 
     await logoutButton(wrapper).trigger('click')
     await flushPromises()

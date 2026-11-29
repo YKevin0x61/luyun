@@ -24,6 +24,12 @@ import { fileURLToPath } from 'node:url'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+// 封账是自绘确认框（useConfirm），不再是 window.confirm —— 模块级 mock，
+// 用例里只改它返回什么。
+const { confirmDialog } = vi.hoisted(() => ({ confirmDialog: vi.fn() }))
+vi.mock('../../../composables/useConfirm', () => ({
+  useConfirm: () => ({ confirm: confirmDialog, alert: () => Promise.resolve() }),
+}))
 
 const here = dirname(fileURLToPath(import.meta.url))
 const view = readFileSync(join(here, '../AttendanceSheetView.vue'), 'utf8')
@@ -991,7 +997,9 @@ describe('考勤表页的封账上月（票 04 / B 批返工 ⑦）', () => {
   it('没封过账时给一颗按钮，点一次先确认、再打 POST，卡片上的「上月存假」随即换成刚封下的数', async () => {
     const server = attendanceServer({ sheet: SHEET_WITH_LEAVE })
     const { wrapper, seals, fetchMock } = await mountSheet(server)
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const confirm = vi.mocked(confirmDialog)
+    confirm.mockReset()
+    confirm.mockResolvedValue(true)
     // 打开只读一次：封账要等店长点下去。
     expect(fetchMock.mock.calls.map((call) => String(call[0]))).toEqual([
       '/api/attendance/sheet',
@@ -1025,7 +1033,9 @@ describe('考勤表页的封账上月（票 04 / B 批返工 ⑦）', () => {
   it('确认框里点「取消」就一个字节都不写（按钮还在、没有回执）', async () => {
     const server = attendanceServer({ sheet: SHEET_WITH_LEAVE })
     const { wrapper, seals, fetchMock } = await mountSheet(server)
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const confirm = vi.mocked(confirmDialog)
+    confirm.mockReset()
+    confirm.mockResolvedValue(false)
 
     await sealButton(wrapper).trigger('click')
     await flushPromises()
@@ -1047,7 +1057,6 @@ describe('考勤表页的封账上月（票 04 / B 批返工 ⑦）', () => {
     expect(wrapper.find('.aSealed').text()).toBe('2026-08 已封账（2026-09-24 10:00）')
     expect(sealButton(wrapper)).toBe(null)
     expect(wrapper.findAll('.aActions .btn').map((btn) => btn.text())).toEqual([
-      '回到月历',
       '导出这个月',
     ])
     expect(fetchMock.mock.calls).toHaveLength(1) // 只读一次，没有多出来的请求
@@ -1059,7 +1068,8 @@ describe('考勤表页的封账上月（票 04 / B 批返工 ⑦）', () => {
       sealRefuse: '2026-09 还没过完，等它过完再封',
     })
     const { wrapper } = await mountSheet(refused)
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(confirmDialog).mockReset()
+    vi.mocked(confirmDialog).mockResolvedValue(true)
 
     await sealButton(wrapper).trigger('click')
     await flushPromises()
@@ -1070,21 +1080,24 @@ describe('考勤表页的封账上月（票 04 / B 批返工 ⑦）', () => {
   })
 })
 
-// ── B 批返工 ⑦：五颗按钮的主次 ──────────────────────────────────────────────
+// ── B 批返工 ⑦：页内动作的主次 ──────────────────────────────────────────────
 //
 // 「导出这个月」（这一页的主动作）与「存这三项」用主按钮样式；「封账上月」是不可逆的
-// 那一颗，所以它点下去先确认一次（不是靠颜色挡人）。
+// 那一颗，所以它点下去先确认一次（不是靠颜色挡人）。同级导航已收进人事域页壳的 tab，
+// 页头不再有「回到月历」。
 
 describe('按钮主次（B 批返工 ⑦）', () => {
-  it('「导出这个月」与「存这三项」是主按钮，其余三颗是次按钮', async () => {
+  it('「导出这个月」与「存这三项」是主按钮，封账是次按钮', async () => {
     const { wrapper } = await mountSheet()
 
     expect(exportButton(wrapper).classes()).toContain('btn-primary')
     expect(wrapper.findAll('.aCard')[0].find('.aManual .aSave').classes()).toContain('btn-primary')
-    // 不可逆的那颗不用主色招人（它靠确认框挡），「回到月历」也不抢。
+    // 不可逆的那颗不用主色招人（它靠确认框挡）；页头只剩封账与导出两颗。
     expect(sealButton(wrapper).classes()).not.toContain('btn-primary')
-    const back = wrapper.findAll('.aActions .btn').find((btn) => btn.text() === '回到月历')
-    expect(back.classes()).not.toContain('btn-primary')
+    expect(wrapper.findAll('.aActions .btn').map((btn) => btn.text())).toEqual([
+      '封账上月',
+      '导出这个月',
+    ])
   })
 })
 

@@ -34,17 +34,23 @@ function hygieneStaffAuthPage(path, name, loader) {
   }
 }
 
-/** 工作台「人事」那一组（月历 / 待办 / 班次表 / 花名册）的页面：套人事壳
- *  （`SchedulingLayout`：窄栏 + 本组四页的导航 + 进「现场」组的门），页面本体在子记录里。
+/** 工作台人事四个域（排班 / 考勤 / 员工 / 培训）的页面：套人事壳
+ *  （SchedulingLayout：窄栏 + 本组的页内 tab + 进「卫生」组的门），页面本体在子记录里。
  *
- *  花名册是**人事**页（票面口径），所以从卫生那八页里搬了过来 —— 它仍在卫生的数据库与
- *  接口上跑，只是 URL 与外壳跟着分组走。两组的壳各自留一扇互跳的门（见两个 Layout）。 */
-function workbenchHrPage(path, name, loader) {
+ *  2026-11-29 用户裁定把九个并列入口收成四个域，域根就是默认 tab。子 tab 用**绝对路径**
+ *  登记（与备货计划同一写法），并且每个子路由都必须自己带 meta：父路由的 audience
+ *  会合并下来，少了它守卫会拿域根的身份放错人（备货计划那段注释记过同一个坑）。
+ *
+ *  花名册仍是**人事**页，仍在卫生的数据库与接口上跑，只是 URL 与外壳跟着分组走。 */
+function workbenchHrPage(path, name, loader, children = []) {
   return {
     path,
     component: SchedulingLayout,
     meta: pageMeta(path),
-    children: [{ path: '', name, component: loader }],
+    children: [
+      { path: '', name, component: loader },
+      ...children.map((child) => ({ ...child, meta: pageMeta(child.path) })),
+    ],
   }
 }
 
@@ -90,10 +96,10 @@ const routes = [
   { path: '/wecom-push', name: 'wecom-push', component: () => import('../views/WecomPushView.vue'), meta: pageMeta('/wecom-push') },
   // ── 工作台（排班 + 卫生合并成一个子系统，2026-10-04）──────────────────────
   // 票 05 起页面按组落在 URL 上，两组各有自己的壳：
-  //   人事 `/workbench/hr/*`（月历 / 待办 / 班次表 / 花名册）套 `SchedulingLayout`；
-  //   现场 `/workbench/floor/*`（卫生七页）套 `HygieneAdminLayout`（自带 rail）。
+  //   人事 `/workbench/hr/*`（排班 / 考勤 / 员工 / 培训四个域）套 `SchedulingLayout`；
+  //   卫生 `/workbench/floor/*`（卫生七页）套 `HygieneAdminLayout`（自带 rail）。
   // 两个壳都靠 `meta.standalone` 让 `App.vue` 不渲染后台导航 —— 这个标记从页面清单派生。
-  // 两组的落点（`/workbench/hr/calendar`、`/workbench/floor/daily`）写在 `utils/workbenchCopy.js`，
+  // 两组的落点（`/workbench/hr/scheduling`、`/workbench/floor/daily`）写在 `utils/workbenchCopy.js`，
   // 两个壳与页内跳转都从那一份常量走，不各写一遍。
   //
   // **票 05 之前那批平铺地址（`/workbench/inbox`、`/workbench/roster` …）随这一票作废**：
@@ -103,28 +109,52 @@ const routes = [
   //
   // 这一段里的路径**都要写成字面量**（或没有插值的模板字符串）：`tests/test_spa_page_routes.py`
   // 按源码解析这些注册写法 —— 变量路径与插值模板它解析不出来，会当场报错而不是静默漏页。
-  workbenchHrPage('/workbench/hr/calendar', 'workbench-hr-calendar', () => import('../views/scheduling/SchedulingCalendarView.vue')),
-  // 待办（票 08）：店长批请假的地方。从月历页底下那根「请假等着批」的条进来。
-  workbenchHrPage('/workbench/hr/inbox', 'workbench-hr-inbox', () => import('../views/scheduling/SchedulingInboxView.vue')),
-  // 班次表（票 11）：加一条、改名字、调显示顺序、启用停用、删掉建错的那条。
-  workbenchHrPage('/workbench/hr/shifts', 'workbench-hr-shifts', () => import('../views/scheduling/SchedulingShiftsView.vue')),
-  // 花名册（票 05 从卫生那八页搬进人事组）：员工注册审核、卫生权限档位、那两班的口径，
-  // 还有发给新店员的那张入口码。页面本体一个字没动，只是换了 URL 与外壳。
-  workbenchHrPage('/workbench/hr/roster', 'workbench-hr-roster', () => import('../views/hygiene/HygieneRosterView.vue')),
-  // 人事提醒（票 05）：该调工龄奖的人（含历史欠调）+ 档案待补。只提醒，钱要人工点确认。
-  workbenchHrPage('/workbench/hr/reminders', 'workbench-hr-reminders', () => import('../views/hr/HrRemindersView.vue')),
-  // 加班补钟审批（2026-11-03 用户裁定）：加班与补钟的**唯一管理页** —— 原「加班统计」
-  // （`/workbench/hr/overtime`）并入这里，旧路径删干净、不留别名。一页两种身份：
-  // 超管用管理端会话、勾了「人事管理」的店长用员工会话，页面自己选端点（`/admin/*` 或
-  // `/review/*`，两套都落在同一个服务层）；台账与加班费只给管理端（底薪不下发员工端）。
-  workbenchHrPage('/workbench/hr/overtime-review', 'workbench-hr-overtime-review', () => import('../views/overtime/OvertimeReviewView.vue')),
-  // 考勤表（考勤表导出 票 01）：当月一人一张卡，逐日是「上班 / 休 / 待补」+ 职位 / 底薪 /
-  // 年限 / 是否新入职 / 当月净时长。**只读、只算当月** —— 逐日改格在票 06、手填列在票 05、
-  // 封账在票 04、导出在票 08，都往同一页上加。
-  workbenchHrPage('/workbench/hr/attendance', 'workbench-hr-attendance', () => import('../views/attendance/AttendanceSheetView.vue')),
-  // 节假日日历（考勤表导出 票 02）：超管逐日标「这天是法定节假日」并写名称。它是「法定节假日
-  // 补休」的唯一依据（代码里没有年度表），所以这一页只给管理端这一档。
-  workbenchHrPage('/workbench/hr/holidays', 'workbench-hr-holidays', () => import('../views/hr/HolidayCalendarView.vue')),
+  // 排班域：月历（默认落点）/ 待办 / 班次表 / 加班补钟。待办（票 08）是店长批请假的地方，
+  // 班次表（票 11）维护班次本身；过去各占一行下拉，现在收进同一颗 tab。
+  // 加班补钟审批（2026-11-03 用户裁定）是加班与补钟的唯一管理页 —— 原「加班统计」
+  // （/workbench/hr/overtime）早已并入，旧路径不留别名；2026-11-29 用户裁定从考勤域
+  // 挪到排班域（加班跟排班一起排）。一页两种身份：超管用管理端会话、勾了「人事管理」
+  // 的店长用员工会话，页面自己选端点；台账与加班费只给管理端（底薪不下发员工端）。
+  workbenchHrPage('/workbench/hr/scheduling', 'workbench-hr-scheduling-calendar', () => import('../views/scheduling/SchedulingCalendarView.vue'), [
+    {
+      path: '/workbench/hr/scheduling/inbox',
+      name: 'workbench-hr-scheduling-inbox',
+      component: () => import('../views/scheduling/SchedulingInboxView.vue'),
+    },
+    {
+      path: '/workbench/hr/scheduling/shifts',
+      name: 'workbench-hr-scheduling-shifts',
+      component: () => import('../views/scheduling/SchedulingShiftsView.vue'),
+    },
+    {
+      path: '/workbench/hr/scheduling/overtime',
+      name: 'workbench-hr-scheduling-overtime',
+      component: () => import('../views/overtime/OvertimeReviewView.vue'),
+    },
+  ]),
+  // 考勤域：考勤表（默认）/ 节假日。
+  // 节假日日历（考勤表导出 票 02）是「法定节假日补休」的唯一依据（代码里没有年度表），
+  // 所以这一页只给管理端 —— 页内 tab 与域根按各自的身份过滤，不把权限摊平。
+  workbenchHrPage('/workbench/hr/attendance', 'workbench-hr-attendance', () => import('../views/attendance/AttendanceSheetView.vue'), [
+    {
+      path: '/workbench/hr/attendance/holidays',
+      name: 'workbench-hr-attendance-holidays',
+      component: () => import('../views/hr/HolidayCalendarView.vue'),
+    },
+  ]),
+  // 员工域：花名册（默认，票 05 从卫生那八页搬进人事组）/ 人事提醒（票 05：该调工龄奖的
+  // 人含历史欠调 + 档案待补，只提醒，钱要人工点确认）。花名册仍跑在卫生的库与接口上。
+  workbenchHrPage('/workbench/hr/employees', 'workbench-hr-employees', () => import('../views/hygiene/HygieneRosterView.vue'), [
+    {
+      path: '/workbench/hr/employees/reminders',
+      name: 'workbench-hr-employees-reminders',
+      component: () => import('../views/hr/HrRemindersView.vue'),
+    },
+  ]),
+  // 培训是独立的一域，但它自己页内已有七个栏（总览 / 课程 / 视频库 / 题库 / 考试 / 档案 /
+  // 数据），外面再套一条只剩一个词的 tab 就是两条横条叠着。壳仍用人事壳，WorkbenchSectionTabs
+  // 在只有一项时不渲染。
+  workbenchHrPage('/workbench/hr/training', 'workbench-hr-training', () => import('../views/training/admin/TrainingAdminView.vue')),
   hygieneAdminPage('/workbench/floor/zones', 'workbench-floor-zones', () => import('../views/hygiene/HygieneZonesView.vue')),
   // 日常清单（手机单独一页；桌面端仍是工作区页右栏，这里只是手机的落点）。
   hygieneAdminPage('/workbench/floor/zone-items', 'workbench-floor-zone-items', () => import('../views/hygiene/HygieneZoneItemsView.vue')),
@@ -135,7 +165,7 @@ const routes = [
   hygieneAdminPage('/workbench/floor/fix', 'workbench-floor-fix', () => import('../views/hygiene/HygieneFixView.vue')),
   hygieneAdminPage('/workbench/floor/boards', 'workbench-floor-boards', () => import('../views/hygiene/HygieneBoardsView.vue')),
   hygieneAdminPage('/workbench/floor/data', 'workbench-floor-data', () => import('../views/hygiene/HygieneDataView.vue')),
-  // 卫生趋势（2026-10-05 用户裁定）：现场组的第八页。前面七页全是「当下」，数据页是
+  // 卫生趋势（2026-10-05 用户裁定）：卫生组的第八页。前面七页全是「当下」，数据页是
   // 台账与导出 —— 这一页回答「这周比上周好还是差」。
   hygieneAdminPage('/workbench/floor/trend', 'workbench-floor-trend', () => import('../views/hygiene/HygieneTrendView.vue')),
   // ── 工作台 · 后勤（配方票 07；备货计划票 08）────────────────────────────────
@@ -212,6 +242,15 @@ const routes = [
   // 数据迁移（0.9.1 上线前补）：把云开发导出的 8 个集合从网页搬进采购域，
   // 只给管理端；先 dry-run 预览、再确认写库。页面清单里是 audience: admin。
   workbenchKitchenPage('/workbench/kitchen/purchase/import', 'purchase-import', () => import('../views/purchase/PurchaseImportView.vue')),
+  // 菜品教学（2026-11-29）：后勤组第 6 扇门。列表与播放页两档都进（播放页是沉浸页，
+  // `flush` + `ownBottomBar`，不叠工作台底栏）；管理面两页只给管理端。
+  // 播放页是静态路径 + ?id=&v= —— 同配方详情的先例，不拆动态路由。
+  workbenchStaffPage('/workbench/staff/training', 'me-training', () => import('../views/training/staff/TrainingHomeView.vue')),
+  workbenchStaffPage('/workbench/staff/training/course', 'me-training-course', () => import('../views/training/staff/TrainingCourseView.vue')),
+  workbenchStaffPage('/workbench/staff/training/chapter', 'me-training-chapter', () => import('../views/training/staff/TrainingChapterView.vue')),
+  workbenchStaffPage('/workbench/staff/training/exam', 'me-training-exam', () => import('../views/training/staff/TrainingExamView.vue')),
+  workbenchStaffPage('/workbench/staff/training/videos', 'me-training-videos', () => import('../views/training/staff/TrainingVideosView.vue')),
+  workbenchStaffPage('/workbench/staff/training/archive', 'me-training-archive', () => import('../views/training/staff/TrainingArchiveView.vue')),
   // 工作台「任务」（2026-11-11 起）：管理端新的一级组「任务」，底栏第 5 格。两页都套
   // 工作台外壳（`WorkbenchLayout`）；页面本身在清单里是 `audience: admin`，员工端走
   // `/workbench/staff/tasks`（「我的任务」）。票 01 只立页与空态，发布 / 验收 / 定期
@@ -240,7 +279,7 @@ const routes = [
   // 整月：从「今天」页那张排班卡的「整月」按钮进来，看自己这个月每天上什么班。
   workbenchStaffPage('/workbench/staff/month', 'today-month', () => import('../views/today/TodayMonthView.vue')),
   // 加班与补钟（票 01）：员工自己提一笔、看自己的记录与月度净时长。管理端的审批与
-  // 统计在人事组的「加班补钟审批」（`/workbench/hr/overtime-review`，2026-11-03 起
+  // 统计在人事组的「加班补钟审批」（`/workbench/hr/scheduling/overtime`，2026-11-03 起
   // 原「加班统计」也并进了那一页），店长在手机上的审批面在票 04 —— 这一页现在只认
   // 员工会话（`audience: staff`）。
   workbenchStaffPage('/workbench/staff/overtime', 'me-overtime', () => import('../views/overtime/MeOvertimeView.vue')),
@@ -253,6 +292,8 @@ const routes = [
   // **都能登记**（店长也天天在厨房里，让他为了记一笔先去做员工登录不合理）。
   // 接口那一侧按归属分：员工只看得到自己记的，全店数据在管理端的分析页。
   workbenchStaffPage('/workbench/staff/loss', 'me-wastage', () => import('../views/wastage/WastageRegisterView.vue')),
+  // 我的学习（2026-11-29）：「我的」组的一条窄入口 —— 本月学了什么、还欠几条。
+  // 后勤组那扇门是「找视频」，这一页回答「我还差哪些」，两处入口各有各的问题。
   // 卫生待办（员工那半）：五个 tab 与页内结构照旧。
   workbenchStaffPage('/workbench/staff/clean', 'hygiene-home', () => import('../views/hygiene/HygieneHomeView.vue')),
   // 越权落点（票 03）：有会话、但这一页不是这个身份的 —— 一页说明 + 一颗回自己首页的
@@ -333,7 +374,7 @@ router.beforeEach(async (to) => {
   if (await isLoggedIn()) return true
 
   // **员工会话 + 那项能力**也能进店长专属页（2026-10-14 用户裁定，清单里的 `staffCap`）：
-  // 排班三页与损耗分析归这一档。探针顺带把 `admin_caps` 带回来（`utils/staffCaps.js`），
+  // 排班四页与损耗分析归这一档。探针顺带把 `admin_caps` 带回来（`utils/staffCaps.js`），
   // 所以这里只问一次「这个员工有没有那一项」。
   //   有 → 放行（与 `both` 同等）；
   //   没有 → 越权落点，不静默改道（票 03 的口径）；

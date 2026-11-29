@@ -39,7 +39,7 @@ export const useWorkbenchIdentityStore = defineStore('workbenchIdentity', {
     /** 员工姓名（拿不到就是空串，界面据此不显示空括号）。 */
     staffName: '',
     /** 员工会话的能力键（`admin_caps` 归一化后的数组）。导航按它过滤 `staffCap` 页
-     *  （2026-10-14）：排班三页与损耗分析对员工那一档要这一项。 */
+     *  （2026-10-14）：排班四页与损耗分析对员工那一档要这一项。 */
     staffCaps: [],
     probing: false,
   }),

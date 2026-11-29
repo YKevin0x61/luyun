@@ -172,13 +172,13 @@ function shiftState(tone) {
 }
 
 const QUICK_LINKS = [
-  { label: '排班月历', to: '/workbench/hr/calendar' },
+  { label: '排班月历', to: '/workbench/hr/scheduling' },
   { label: '备货计划', to: '/workbench/kitchen/prep-plan' },
   { label: '员工餐采购', to: STAFF_MEAL_PATH },
   { label: '配方管理', to: '/workbench/kitchen/recipe/manage' },
   { label: '损耗分析', to: '/workbench/kitchen/loss' },
-  { label: '花名册', to: '/workbench/hr/roster' },
-  { label: '班次表', to: '/workbench/hr/shifts' },
+  { label: '花名册', to: '/workbench/hr/employees' },
+  { label: '班次表', to: '/workbench/hr/scheduling/shifts' },
 ]
 
 const dateText = computed(() => dayLabel(businessDate.value))
@@ -628,11 +628,11 @@ useNudgePull({
           <span class="wbh-hint">{{ teamHint }}</span>
         </header>
         <div v-if="teamSummary" class="wbh-team-grid">
-          <router-link class="wbh-team-cell" :class="{ 'is-warn': toneOn(teamSummary.leaves) }" to="/workbench/hr/inbox">
+          <router-link class="wbh-team-cell" :class="{ 'is-warn': toneOn(teamSummary.leaves) }" to="/workbench/hr/scheduling/inbox">
             <b class="wbh-num" :class="{ 'is-warn': toneOn(teamSummary.leaves) }">{{ numberText(teamSummary.leaves) }}</b>
             <span class="wbh-team-lab">件待批请假 ›</span>
           </router-link>
-          <router-link class="wbh-team-cell" to="/workbench/hr/calendar">
+          <router-link class="wbh-team-cell" to="/workbench/hr/scheduling">
             <b class="wbh-num">{{ numberText(teamSummary.onDuty) }}</b>
             <span class="wbh-team-lab">人今天上班 ›</span>
           </router-link>

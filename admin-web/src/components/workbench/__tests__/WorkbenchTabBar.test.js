@@ -11,8 +11,8 @@ import { createPinia, setActivePinia } from 'pinia'
 // 而这三件事在真机上肉眼分不清（角标不出现，可能是有待批没读出来、也可能是没权限）。
 const ROUTES = [
   { path: '/workbench', component: { template: '<div>今天</div>' } },
-  { path: '/workbench/hr/calendar', component: { template: '<div>月历</div>' } },
-  { path: '/workbench/hr/inbox', component: { template: '<div>待办</div>' } },
+  { path: '/workbench/hr/scheduling', component: { template: '<div>月历</div>' } },
+  { path: '/workbench/hr/scheduling/inbox', component: { template: '<div>待办</div>' } },
   { path: '/workbench/floor/daily', component: { template: '<div>日常</div>' } },
   { path: '/workbench/kitchen/recipe', component: { template: '<div>配方</div>' } },
   { path: '/workbench/staff/today', component: { template: '<div>我的</div>' } },
@@ -89,7 +89,7 @@ describe('手机底栏的「人事」：有待批就直接是待办入口', () =
     stubInbox(LEAVE_ROWS)
     const wrapper = await mountBar()
     const link = hrLink(wrapper)
-    expect(link.attributes('href')).toBe('/workbench/hr/inbox')
+    expect(link.attributes('href')).toBe('/workbench/hr/scheduling/inbox')
     expect(link.find('.wb-tab-badge').text()).toBe('2')
   })
 
@@ -97,7 +97,7 @@ describe('手机底栏的「人事」：有待批就直接是待办入口', () =
     stubInbox([])
     const wrapper = await mountBar()
     const link = hrLink(wrapper)
-    expect(link.attributes('href')).toBe('/workbench/hr/calendar')
+    expect(link.attributes('href')).toBe('/workbench/hr/scheduling')
     expect(link.find('.wb-tab-badge').exists()).toBe(false)
   })
 
@@ -131,7 +131,7 @@ describe('手机底栏的「人事」：有待批就直接是待办入口', () =
     }))
     vi.stubGlobal('fetch', fetchMock)
     const wrapper = await mountBar()
-    expect(hrLink(wrapper).attributes('href')).toBe('/workbench/hr/calendar')
+    expect(hrLink(wrapper).attributes('href')).toBe('/workbench/hr/scheduling')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })

@@ -1,5 +1,6 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue'
+import { useConfirm } from '../../composables/useConfirm'
 import { useRoute } from 'vue-router'
 import { api } from '../../api/client'
 import { useRecipeAdmin } from '../../composables/useRecipeAdmin'
@@ -29,6 +30,7 @@ useScopedStylesheet('/recipe.css')
 
 // 顶栏那两颗管理端入口的判据（票 07）：工作台身份，不是「有没有登录」。
 const { isAdmin } = useRecipeAdmin()
+const { alert } = useConfirm()
 
 const route = useRoute()
 
@@ -127,7 +129,7 @@ async function openStation(slug) {
     view.value = 'recipes'
     await refreshRecipes()
   } catch (e) {
-    window.alert(e.message || '无法加载该岗位配方，请稍后重试')
+    alert(e.message || '无法加载该岗位配方，请稍后重试')
   }
 }
 
@@ -136,7 +138,7 @@ async function refreshRecipes() {
     const data = await api.get(`/api/recipes/stations/${encodeURIComponent(currentSlug.value)}/recipes`)
     recipes.value = data.recipes || []
   } catch (e) {
-    window.alert(e.message || '无法加载配方列表，请稍后重试')
+    alert(e.message || '无法加载配方列表，请稍后重试')
   }
 }
 
@@ -210,7 +212,7 @@ async function persistRecipeOrder(ordered) {
       sort_order: assignments[index].sort_order,
     }))
   } catch (e) {
-    window.alert(e.message || '排序保存失败')
+    alert(e.message || '排序保存失败')
     await refreshRecipes()
   } finally {
     reorderBusy.value = false
@@ -298,12 +300,12 @@ async function onCsvSelected(file) {
   fd.append('csv_file', file)
   try {
     const r = await api.upload(`/api/recipes/stations/${encodeURIComponent(currentSlug.value)}/import`, fd)
-    window.alert(`成功导入 ${r.imported} 条配方`)
+    alert(`成功导入 ${r.imported} 条配方`)
     forceCloseModal()
     csvDropzoneRef.value?.reset()
     await refreshRecipes()
   } catch (e) {
-    window.alert(e.message)
+    alert(e.message)
   }
 }
 
@@ -320,7 +322,7 @@ async function applyManageQuery() {
   try {
     await openEditRecipe(Number(edit))
   } catch (e) {
-    window.alert(e.message || '无法打开该配方')
+    alert(e.message || '无法打开该配方')
   }
 }
 

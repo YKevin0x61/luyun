@@ -72,7 +72,7 @@ describe('工作台令牌层（③-1a 上移到 html 级；t47 换名 data-workb
   const theme = readFileSync(THEME, 'utf8')
 
   it('keeps the token layer on html[data-workbench]（不是子树 class，也不用配方页占着的 data-theme）', () => {
-    // 现场 8 页（/workbench/floor/*）的页面根**不带** .hygiene-admin/.hygiene-staff —— 令牌若只挂在
+    // 卫生 8 页（/workbench/floor/*）的页面根**不带** .hygiene-admin/.hygiene-staff —— 令牌若只挂在
     // 类上，417 处 var(--hy-*) / 别名引用会静默失效（掉色，不报错）。所以第 2 段必须是 html 级选择器。
     expect(theme).toContain('html[data-workbench] {')
     const block = theme.slice(theme.indexOf('html[data-workbench] {'))
@@ -81,7 +81,7 @@ describe('工作台令牌层（③-1a 上移到 html 级；t47 换名 data-workb
     expect(block).toContain('--hy-pool: #137167')
     expect(block).toContain('--hy-bg: #FFF7E8')
     expect(block).toContain('--surface-0:#FFF7E8')
-    // 兼容别名也要在同一个块里（现场页与 recipe 视图此刻还在用这些名字）
+    // 兼容别名也要在同一个块里（卫生页与 recipe 视图此刻还在用这些名字）
     expect(block).toMatch(/--bg:\s*var\(--hy-bg\)/)
     expect(block).toMatch(/--accent:\s*var\(--hy-mint\)/)
     // 派生色写死 rgba，不用 color-mix（老 WebView 静默透明）。

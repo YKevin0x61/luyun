@@ -30,6 +30,7 @@ from db_core.schema import (
     RECIPE_TABLES,
     SCHEDULING_TABLES,
     TABLE_GROUPS,
+    TEACHING_TABLES,
     WASTAGE_TABLES,
     WECOM_SUBSCRIPTION_TABLES,
 )
@@ -53,6 +54,7 @@ _ADMIN_READ_ONLY_TABLES = frozenset({
     *OVERTIME_TABLES,
     *ATTENDANCE_TABLES,
     *WASTAGE_TABLES,
+    *TEACHING_TABLES,
 })
 _ADMIN_WRITABLE_TABLES = frozenset(
     table for table in ALL_TABLES
@@ -104,6 +106,10 @@ def _reject_read_only_table_write(table_name: str) -> None:
         raise HTTPException(
             status_code=403, detail="考勤表为只读表，请通过节假日日历页面维护"
         )
+    if table_name in TEACHING_TABLES:
+        raise HTTPException(
+            status_code=403, detail="教学视频表为只读表，请通过教学视频页面维护"
+        )
     if table_name not in _ADMIN_WRITABLE_TABLES:
         raise HTTPException(status_code=403, detail="系统表禁止修改")
 
@@ -143,6 +149,8 @@ def _admin_catalog() -> Dict[str, Any]:
                 meta["read_only_reason"] = "请通过加班与补钟页面维护"
             elif table in ATTENDANCE_TABLES:
                 meta["read_only_reason"] = "请通过节假日日历页面维护"
+            elif table in TEACHING_TABLES:
+                meta["read_only_reason"] = "请通过教学视频页面维护"
             redacted = sorted(_ADMIN_REDACTED_COLUMNS.get(table, ()))
             if redacted:
                 meta["redacted_columns"] = redacted

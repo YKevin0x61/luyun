@@ -140,6 +140,29 @@ async function openTab(wrapper, name) {
   await flushPromises()
 }
 
+/** 对象类型筛选下拉的触发器（按程序化名称找）。 */
+function auditTypeTrigger(wrapper) {
+  return wrapper.find('.wp-audit-filters .luyun-select-trigger[aria-label="按对象类型筛选"]')
+}
+
+/** 打开对象类型下拉，返回浮层里的 role=option 节点。 */
+async function openAuditTypeOptions(wrapper) {
+  const trigger = auditTypeTrigger(wrapper)
+  expect(trigger.exists(), '对象类型筛选下拉不在页面上').toBe(true)
+  if (trigger.attributes('aria-expanded') !== 'true') await trigger.trigger('click')
+  const menuId = trigger.attributes('aria-controls')
+  return wrapper.findAll(`#${menuId} [role="option"]`)
+}
+
+/** 按选项 value 选中（等价原来原生 select 的 setValue）。 */
+async function pickAuditType(wrapper, value) {
+  const option = (await openAuditTypeOptions(wrapper))
+    .find((node) => node.attributes('data-value') === String(value))
+  expect(option, `对象类型下拉里没有 value=${value} 的选项`).toBeTruthy()
+  await option.trigger('click')
+  await flushPromises()
+}
+
 /** 变更历史那一张表的每一行文本。 */
 function auditTableRows(wrapper) {
   return wrapper.findAll('.wp-audit-table tbody tr').map((row) => row.text())
@@ -216,7 +239,7 @@ describe('变更历史 tab', () => {
 
     await openTab(wrapper, '变更历史')
 
-    const options = wrapper.findAll('.wp-audit-filters option').map((node) => node.text())
+    const options = (await openAuditTypeOptions(wrapper)).map((node) => node.text())
     expect(options).toContain('全部对象类型')
     expect(options).toContain('推送渠道')
     expect(options).toContain('夹具对象')
@@ -226,7 +249,7 @@ describe('变更历史 tab', () => {
     const { wrapper, fetchMock } = await mountView()
 
     await openTab(wrapper, '变更历史')
-    await wrapper.find('.wp-audit-filters select').setValue('wecom_push_webhooks')
+    await pickAuditType(wrapper, 'wecom_push_webhooks')
     const button = wrapper.findAll('.wp-audit-filters button').find((n) => n.text() === '筛选')
     await button.trigger('click')
     await flushPromises()
@@ -242,7 +265,7 @@ describe('变更历史 tab', () => {
     await openTab(wrapper, '变更历史')
 
     expect(wrapper.find('.wp-audit-table').text()).toContain('暂无变更记录')
-    await wrapper.find('.wp-audit-filters select').setValue('wecom_push_webhooks')
+    await pickAuditType(wrapper, 'wecom_push_webhooks')
     const button = wrapper.findAll('.wp-audit-filters button').find((n) => n.text() === '筛选')
     await button.trigger('click')
     await flushPromises()

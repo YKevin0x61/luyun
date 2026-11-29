@@ -82,7 +82,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('卫生趋势 · 登记成现场组的一页', () => {
+describe('卫生趋势 · 登记成卫生组的一页', () => {
   it('页面清单、main.py 的 SPA_PAGE_ROUTES、vue-router 三处都在（缺一条就是 404 或白屏）', () => {
     const inventory = JSON.parse(
       readFileSync(join(here, '../../../router/pageRoutes.json'), 'utf8'),
@@ -112,7 +112,7 @@ describe('卫生趋势 · 登记成现场组的一页', () => {
     expect(view).not.toMatch(/['"]chart\.js['"]/i)
   })
 
-  it('标签页标题自己写：现场壳那份 rail 名单里还没有这一页，认不出来会退回「卫生工作区」', async () => {
+  it('标签页标题自己写：卫生壳那份 rail 名单里还没有这一页，认不出来会退回「卫生工作区」', async () => {
     await mountTrend()
     expect(document.title).toBe('卫生趋势 · 工作台')
   })

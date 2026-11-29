@@ -1087,6 +1087,15 @@ def test_annual_leave_only_in_the_month_the_seniority_bonus_lands(attendance_htt
         hire_date="2022-09-10",
         seniority_bonus=400,
     )
+    # 只勾了「厨房采购」：purchase 是员工岗位能力、不派生管理层（ADR 0158）→ 3 天。
+    purchase_only = _employee_id(
+        accounts,
+        "13800138056",
+        "只勾采购",
+        hire_date="2022-09-10",
+        seniority_bonus=400,
+        admin_caps=["purchase"],
+    )
     # 调整月是 8 月（2022-08-10 入职）的那个人：这个月不给。
     other_month = _employee_id(
         accounts, "13800138054", "八月调整月", hire_date="2022-08-10", seniority_bonus=400
@@ -1101,6 +1110,7 @@ def test_annual_leave_only_in_the_month_the_seniority_bonus_lands(attendance_htt
     assert _leave(sheet, manager)["annual_leave"] == 5
     assert _leave(sheet, staff)["annual_leave"] == 3
     assert _leave(sheet, titled)["annual_leave"] == 3
+    assert _leave(sheet, purchase_only)["annual_leave"] == 3
     assert _leave(sheet, other_month)["annual_leave"] == 0
     assert _leave(sheet, not_adjusted)["annual_leave"] == 0
 

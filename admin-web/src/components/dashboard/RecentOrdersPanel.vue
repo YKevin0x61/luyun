@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { api } from '../../api/client'
 import { useStationsStore } from '../../stores/stations'
 import SvgIcon from '../SvgIcon.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
 
 const props = defineProps({
   orders: { type: Array, default: () => [] },
@@ -16,6 +17,11 @@ const RECENT_ORDERS_DISPLAY_LIMIT = 20
 const LOUMIAN_STATION_ID = 'loumian'
 
 const stationOptions = computed(() => stationsStore.list.filter((s) => s.id !== LOUMIAN_STATION_ID))
+
+const stationChoices = computed(() => [
+  { value: '', label: '全部档口' },
+  ...stationOptions.value.map((station) => ({ value: station.id, label: station.name })),
+])
 
 const stationFilter = ref('')
 const tableFilter = ref('')
@@ -85,10 +91,14 @@ function formatTime(iso) {
     </div>
 
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
-      <select class="select" v-model="stationFilter" @change="applyFilters" style="max-width:130px" aria-label="按档口筛选">
-        <option value="">全部档口</option>
-        <option v-for="s in stationOptions" :key="s.id" :value="s.id">{{ s.name }}</option>
-      </select>
+      <div class="station-select-wrap">
+        <LuyunSelect
+          v-model="stationFilter"
+          aria-label="按档口筛选"
+          :options="stationChoices"
+          @change="applyFilters"
+        />
+      </div>
       <input
         class="input"
         v-model="tableFilter"
@@ -133,3 +143,9 @@ function formatTime(iso) {
     </div>
   </div>
 </template>
+
+<style scoped>
+.station-select-wrap {
+  width: 130px;
+}
+</style>

@@ -19,6 +19,8 @@ import {
 } from './purchaseUi.js'
 import PurchaseNav from './PurchaseNav.vue'
 import LuyunDatePicker from '../../components/ui/LuyunDatePicker.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
+import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
 
 const route = useRoute()
 
@@ -260,6 +262,32 @@ async function printTicket() {
 }
 
 const positions = computed(() => (meta.value.positions || []).filter((item) => item.active))
+
+// 自绘下拉的选项：value 保持原生 option 的类型。
+const statusFilterChoices = [
+  { value: '', label: '全部' },
+  { value: 'pending', label: '待处理' },
+  { value: 'completed', label: '已完成' },
+  { value: 'cancelled', label: '已取消' },
+]
+const positionChoices = computed(() => [
+  { value: 0, label: '全部岗位' },
+  ...positions.value.map((position) => ({ value: Number(position.id), label: position.name })),
+])
+const paperWidthChoices = [
+  { value: 58, label: '58mm（一行 16 个汉字）' },
+  { value: 80, label: '80mm' },
+]
+const fontScaleChoices = computed(() => [
+  { value: 'normal', label: '正常' },
+  { value: 'tall', label: '只变高（行数不变）' },
+  { value: 'big', label: '整体放大一倍' },
+  {
+    value: 'huge',
+    label: '放大两倍' + (printerForm.value.paper_width == 58 ? '（仅 80mm）' : ''),
+    disabled: printerForm.value.paper_width == 58,
+  },
+])
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / (pageSize.value || 10))))
 const summaryPositionNames = computed(() => {
   if (!summaryPositionId.value) return '全部岗位'
@@ -505,21 +533,11 @@ onMounted(async () => {
         </label>
         <label class="pl-field">
           <span>状态</span>
-          <select v-model="statusFilter" class="pl-select">
-            <option value="">全部</option>
-            <option value="pending">待处理</option>
-            <option value="completed">已完成</option>
-            <option value="cancelled">已取消</option>
-          </select>
+          <LuyunSelect v-model="statusFilter" aria-label="状态" :options="statusFilterChoices" />
         </label>
         <label class="pl-field">
           <span>岗位</span>
-          <select v-model.number="positionFilter" class="pl-select">
-            <option :value="0">全部岗位</option>
-            <option v-for="position in positions" :key="position.id" :value="position.id">
-              {{ position.name }}
-            </option>
-          </select>
+          <LuyunSelect v-model="positionFilter" aria-label="岗位" :options="positionChoices" />
         </label>
         <button type="button" class="pl-btn pl-btn-primary" @click="applyFilters">查询</button>
         <button type="button" class="pl-btn" :disabled="loadingOrders" @click="loadOrders">
@@ -612,12 +630,14 @@ onMounted(async () => {
 
       <label class="pl-summary-filter">
         <span class="pl-positions-label">岗位</span>
-        <select v-model.number="summaryPositionId" class="pl-select pl-summary-select" @change="loadSummary">
-          <option :value="0">全部岗位</option>
-          <option v-for="position in positions" :key="position.id" :value="position.id">
-            {{ position.name }}
-          </option>
-        </select>
+        <div class="pl-summary-select-wrap">
+          <LuyunSelect
+            v-model="summaryPositionId"
+            aria-label="岗位"
+            :options="positionChoices"
+            @change="loadSummary"
+          />
+        </div>
       </label>
 
       <div v-if="loadingSummary" class="pl-empty">正在汇总…</div>
@@ -725,21 +745,19 @@ onMounted(async () => {
           <div class='pl-modal-row'>
             <label class='pl-field'>
               <span>纸宽</span>
-              <select v-model.number='printerForm.paper_width' class='pl-select'>
-                <option :value='58'>58mm（一行 16 个汉字）</option>
-                <option :value='80'>80mm</option>
-              </select>
+              <LuyunSelect
+                v-model='printerForm.paper_width'
+                aria-label='纸宽'
+                :options='paperWidthChoices'
+              />
             </label>
             <label class='pl-field'>
               <span>字号</span>
-              <select v-model='printerForm.font_scale' class='pl-select'>
-                <option value='normal'>正常</option>
-                <option value='tall'>只变高（行数不变）</option>
-                <option value='big'>整体放大一倍</option>
-                <option value='huge' :disabled='printerForm.paper_width == 58'>
-                  放大两倍{{ printerForm.paper_width == 58 ? '（仅 80mm）' : '' }}
-                </option>
-              </select>
+              <LuyunSelect
+                v-model='printerForm.font_scale'
+                aria-label='字号'
+                :options='fontScaleChoices'
+              />
             </label>
           </div>
 
@@ -749,7 +767,7 @@ onMounted(async () => {
               <input v-model.number='printerForm.times' class='pl-input' type='number' min='1' max='5' />
             </label>
             <label class='pl-check'>
-              <input v-model='printerForm.enabled' type='checkbox' />
+              <LuyunCheckbox v-model='printerForm.enabled' />
               <span>开启小票打印</span>
             </label>
           </div>
@@ -1082,6 +1100,10 @@ onMounted(async () => {
 .pl-summary-select {
   min-width: 180px;
   max-width: 100%;
+}
+.pl-summary-select-wrap {
+  width: 200px;
+  min-width: 0;
 }
 .pl-stats {
   display: grid;

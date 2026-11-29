@@ -25,7 +25,7 @@
  * 所以页面不用再判断该信哪一个。
  */
 
-/** 十六项能力：`key` 是契约键名，`label` / `note` 只用于界面显示，顺序 = 花名册里的显示顺序。
+/** 十七项能力：`key` 是契约键名，`label` / `note` 只用于界面显示，顺序 = 花名册里的显示顺序。
  *
  *  `staffSide` 标的是**员工端有没有执行点**（后端 `STAFF_SIDE_CAPABILITIES` 的同义字段）：
  *  只有前九项在员工端（手机或电脑上的员工会话）真正生效 —— 三项在「卫生」页，`schedule` 在人事组四页（月历 /
@@ -37,7 +37,7 @@
  *  ## 为什么后七项还在表里，却不可勾
  *
  *  2026-10-06 的真机实测：十项并排画在一次，超管勾「数据与归档」→ 保存成功 → 员工端**零变化**
- *  （那七项对应的是现场八页，全是超级管理员在电脑端的活，员工端根本没有入口）。勾了
+ *  （那七项对应的是卫生八页，全是超级管理员在电脑端的活，员工端根本没有入口）。勾了
  *  不生效、界面也不说，是最坏的一类缺陷。所以把这一组降级成**只读说明**。
  *
  *  **键不删** —— 真理由是**把「这七项归超级管理员」显式编码进契约**，并保留扩展路径：将来
@@ -56,6 +56,7 @@ export const ADMIN_CAP_DEFS = [
   { key: 'prep_review', label: '备货复盘', note: '只读看备货复盘：偏差口径、分组对比与多备代价', staffSide: true },
   { key: 'recipe_qr', label: '岗位二维码', note: '只读查看并打印各岗位二维码', staffSide: true },
   { key: 'task', label: '任务管理', note: '发布、验收与改派工作任务', staffSide: true },
+  { key: 'training', label: '培训管理', note: '建课、指派学习、看培训档案、签核实操、看培训数据', staffSide: true },
   { key: 'attire', label: '仪容仪表', note: '看与判仪容打卡，维护仪容标准', staffSide: false },
   { key: 'standard', label: '标准图管理', note: '换标准图、改标注、导出整套标准', staffSide: false },
   { key: 'zone', label: '工作区与检查项', note: '加/改/删工作区与检查项', staffSide: false },
@@ -68,7 +69,7 @@ export const ADMIN_CAP_DEFS = [
 /** 键名清单（顺序 = 契约）：`normalizeCaps` 的排序与后端 `dump_caps` 的写法都以它为准。 */
 export const ADMIN_CAPABILITIES = ADMIN_CAP_DEFS.map((item) => item.key)
 
-/** 员工端有执行点的九项。花名册把厨房采购单独一勾，其余八项归「管理权限」开关。 */
+/** 员工端有执行点的十项。花名册把厨房采购单独一勾，其余九项归「管理权限」开关。 */
 export const ADMIN_CAP_STAFF_DEFS = ADMIN_CAP_DEFS.filter((item) => item.staffSide)
 
 /** 超管专属的七项：键保留、员工端暂无入口，花名册不渲染。 */

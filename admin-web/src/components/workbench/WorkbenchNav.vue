@@ -1,11 +1,11 @@
 <script setup>
-// 工作台**级**导航（今天 / 人事 / 现场 / 后勤 / 任务 / 我的）：从一个壳里抽出来，三个壳共用。
+// 工作台**级**导航（今天 / 人事 / 卫生 / 后勤 / 任务 / 我的）：从一个壳里抽出来，三个壳共用。
 //
 // 为什么会有这个文件（B1 那一条的结构性来龙去脉）：工作台现在是「一个子系统、三套壳」——
 //   - `/workbench`、`/workbench/staff/*`、`/workbench/kitchen/*` 套 `WorkbenchLayout`（一条顶栏）；
 //   - `/workbench/hr/*` 套 `SchedulingLayout`（人事自己的窄栏）；
 //   - `/workbench/floor/*` 套 `HygieneAdminLayout`（左侧 238px rail + 内容区横条）。
-// 三套壳各有各的导航，于是**人事 / 现场那 11 页里根本没有一条通往工作台首页「今天」的链接**
+// 三套壳各有各的导航，于是**人事 / 卫生那 11 页里根本没有一条通往工作台首页「今天」的链接**
 // （两组的 href 全集里都不含 `/workbench`，连写着「工作台」的牌子都指向本组首页）。
 //
 // 这次不把三组硬并进同一个 Layout（那是大改结构，风险与收益不成比例），走的是**小步**：
@@ -21,7 +21,7 @@
 // 页面墙的事，这里一个字都不碰。
 //
 // **2026-11-17：多页组都收成下拉**。七扇门并排时用户的原话是「入口太杂」；后勤先收成
-// 一格后，人事 / 现场 / 任务也按同一规则收（组内多页才收，只有一页的「今天」仍是直链）。
+// 一格后，人事 / 卫生 / 任务也按同一规则收（组内多页才收，只有一页的「今天」仍是直链）。
 // 点开是组内页面清单，点外面或 Esc 关闭。备货复盘 / 备货品 / 换算规则不在这张单里 ——
 // 它们是「备货计划」页内的模块 tab。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -37,7 +37,7 @@ const identityStore = useWorkbenchIdentityStore()
 // 探针由身份切换器开场（`onMounted`），三个壳里都挂着它。
 const identity = computed(() => identityStore.identity)
 const audience = computed(() => workbenchAudienceFor(identity.value))
-// 员工那一档还要按能力键过滤（`staffCap` 页：排班三页与损耗分析，2026-10-14）。
+// 员工那一档还要按能力键过滤（`staffCap` 页：排班四页与损耗分析，2026-10-14）。
 const navItems = computed(() => workbenchNavFor(identity.value, identityStore.staffCaps))
 const currentGroup = computed(() => workbenchGroupOf(route.path))
 
@@ -45,7 +45,7 @@ const currentGroup = computed(() => workbenchGroupOf(route.path))
  *
  *  标题的取法跟着"这一格是不是下拉"走：
  *  - **直链格**（今天 / 卫生）—— 用组表里的 `label`；
- *  - **下拉格**（人事 / 现场 / 后勤 / 任务 / 我的）—— 下拉里的每一项用**自己那一页
+ *  - **下拉格**（人事 / 卫生 / 后勤 / 任务 / 我的）—— 下拉里的每一项用**自己那一页
  *    在清单里的名字**（同一颗胶囊里写两遍组名看不出哪一项是哪一页）。
  *
  *  `dropdown: true` 是强制标记（后勤）；没有标记但组内有多页时也自动收下拉 ——
@@ -62,7 +62,7 @@ const navCells = computed(() => {
     cell.links.push(item)
   }
   for (const cell of cells) {
-    // 下拉内容从页面清单派生：人事 8 页、现场 9 页、任务 2 页、后勤 4 门。
+    // 下拉内容从页面清单派生：人事四域、卫生 9 页、任务 2 页、后勤 4 门。
     // 后勤另有手写 `pages`，功能页（配方详情 / 打印）不会混进来；其余组的所有页
     // 都是能当入口的页，直接按 `group` 取。
     cell.menuItems = workbenchPagesOf(cell.key, audience.value, identityStore.staffCaps)

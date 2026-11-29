@@ -15,10 +15,11 @@
 //
 // 反馈归属：每个动作区一条就地提示条，反馈落在**触发它的那个按钮旁边**（见 runSpotted）。
 // ============================================================================
-import { computed, inject, reactive, watch } from 'vue'
+import { computed, inject, reactive, ref, watch } from 'vue'
 import PanelHeader from '../../components/ui/PanelHeader.vue'
 import SvgIcon from '../../components/SvgIcon.vue'
 import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
 import LuyunNumberInput from '../../components/ui/LuyunNumberInput.vue'
 import LuyunTimePicker from '../../components/ui/LuyunTimePicker.vue'
 import { usePosCredentials } from '../../composables/usePosCredentials'
@@ -34,6 +35,12 @@ const props = defineProps({
 })
 
 const modalHost = inject(SETTINGS_MODAL_HOST, null)
+
+// 数据源下拉选项（原原生 select 的静态 option；值保持原字符串）。
+const POS_SOURCE_OPTIONS = [
+  { value: 'cy7mm', label: '浏览器采集（默认）' },
+  { value: 'yintai', label: '移动银台 Pro' },
+]
 
 // ===== 就地反馈条：一个动作区一条 =====
 const AUTO_HIDE_MS = 3500
@@ -139,12 +146,30 @@ const {
   fetchCurrent,
   onParseUrl,
   onDiscoverShops,
-  onPickDiscoveredShop,
+  onPickDiscoveredShop: pickDiscoveredShop,
   togglePasswordVisibility,
   onVerify,
   onSubmitCred,
   onClearCredentials,
 } = usePosCredentials({ showAlert, clearAlert })
+
+// 多门店切换下拉：原来的原生 select 没有 v-model，靠 DOM 默认选中第一项；
+// 自绘下拉要一份选中值，重新拉取门店时回到第一项（composable 也会把第一项填进表单）。
+const pickedShopIndex = ref(0)
+watch(discoveredShops, () => { pickedShopIndex.value = 0 })
+const discoveredShopChoices = computed(() => discoveredShops.value.map((shop, idx) => ({
+  value: idx,
+  label: `${shop.shop_name || shop.shop_id} — shop_id=${shop.shop_id}, company_id=${shop.company_id}`,
+})))
+
+/** LuyunSelect 的 change 给的是值本身；composable 那支读的是 DOM event，这里适配一层。 */
+function onPickDiscoveredShop(payload) {
+  const idx = Number(payload && typeof payload === 'object' && 'target' in payload
+    ? payload.target.value
+    : payload)
+  pickedShopIndex.value = idx
+  pickDiscoveredShop({ target: { value: idx } })
+}
 
 const {
   runtimeForm,
@@ -286,15 +311,13 @@ watch(() => props.refreshKey, () => {
               <p class="hint">未配置凭据时，需先填手机号与密码。</p>
               <div v-if="discoveredShops.length > 1" class="field-block__pick">
                 <label for="discoveredShopPick">多个门店时选择</label>
-                <select id="discoveredShopPick" class="input" @change="runSpotted('discover', () => onPickDiscoveredShop($event))">
-                  <option
-                    v-for="(shop, idx) in discoveredShops"
-                    :key="`${shop.shop_id}-${shop.company_id}`"
-                    :value="idx"
-                  >
-                    {{ shop.shop_name || shop.shop_id }} — shop_id={{ shop.shop_id }}, company_id={{ shop.company_id }}
-                  </option>
-                </select>
+                <LuyunSelect
+                  id="discoveredShopPick"
+                  v-model="pickedShopIndex"
+                  :options="discoveredShopChoices"
+                  aria-label="多个门店时选择"
+                  @change="runSpotted('discover', () => onPickDiscoveredShop($event))"
+                />
               </div>
             </div>
           </div>
@@ -339,10 +362,11 @@ watch(() => props.refreshKey, () => {
         <div class="grid">
           <div class="full">
             <label for="posSource">数据源</label>
-            <select id="posSource" class="input" v-model="credForm.posSource">
-              <option value="cy7mm">浏览器采集（默认）</option>
-              <option value="yintai">移动银台 Pro</option>
-            </select>
+            <LuyunSelect
+              id="posSource"
+              v-model="credForm.posSource"
+              :options="POS_SOURCE_OPTIONS"
+            />
             <p class="hint">移动银台需门店已开班。</p>
           </div>
         </div>

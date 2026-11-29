@@ -20,6 +20,7 @@ import RefundDetailTable from '../components/salesreport/RefundDetailTable.vue'
 import ReportDishSettingsModal from '../components/salesreport/ReportDishSettingsModal.vue'
 import { api } from '../api/client'
 import LuyunDatePicker from '../components/ui/LuyunDatePicker.vue'
+import LuyunSelect from '../components/ui/LuyunSelect.vue'
 
 const stationsStore = useStationsStore()
 const {
@@ -46,6 +47,12 @@ const refundSection = ref(null)
 
 const modal = ref(null) // 'text-export' | 'wecom-push' | 'refund' | 'report-dish-settings'
 const wecomMode = ref('report')
+
+const stationChoices = computed(() => [
+  { value: '', label: '厨房出品（不含楼面）' },
+  { value: 'all', label: '全店（含楼面）' },
+  ...stationsStore.list.map((item) => ({ value: item.id, label: item.name })),
+])
 
 const topDish = computed(() => dishSalesCache.value[0] || null)
 const stationShareTotal = computed(() => {
@@ -212,11 +219,9 @@ onBeforeUnmount(() => {
         <button class="btn btn-sm" @click="setQuick('lastMonth')">上月</button>
       </div>
       <label style="font-size:12px;color:var(--text-dim)">档口</label>
-      <select class="select" v-model="station">
-        <option value="">厨房出品（不含楼面）</option>
-        <option value="all">全店（含楼面）</option>
-        <option v-for="s in stationsStore.list" :key="s.id" :value="s.id">{{ s.name }}</option>
-      </select>
+      <div class="station-select-wrap">
+        <LuyunSelect v-model="station" aria-label="档口" :options="stationChoices" />
+      </div>
       <button class="btn btn-primary btn-sm" @click="loadReport"><SvgIcon name="search" :size="13" /> 查询报表</button>
       <button class="btn btn-sm" @click="loadReport" title="立即刷新"><SvgIcon name="refresh-cw" :size="13" /> 刷新</button>
       <button class="btn btn-sm" @click="exportCsvClient"><SvgIcon name="download" :size="13" /> 导出CSV</button>
@@ -425,5 +430,9 @@ onBeforeUnmount(() => {
   color: var(--text-dim);
   font-size: 12px;
   line-height: 1.6;
+}
+
+.station-select-wrap {
+  width: 190px;
 }
 </style>

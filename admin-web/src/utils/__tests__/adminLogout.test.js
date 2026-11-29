@@ -25,7 +25,7 @@ afterEach(() => {
 describe('logoutAdminSession（管理端登出唯一实现）', () => {
   it('发登出请求，然后走客户端路由回登录页并带上原页', async () => {
     const fetchMock = stubFetch()
-    const router = fakeRouter('/workbench/hr/roster?tab=2')
+    const router = fakeRouter('/workbench/hr/employees?tab=2')
 
     await logoutAdminSession(router)
 
@@ -35,7 +35,7 @@ describe('logoutAdminSession（管理端登出唯一实现）', () => {
     })
     expect(router.replace).toHaveBeenCalledWith({
       path: '/login',
-      query: { next: '/workbench/hr/roster?tab=2' },
+      query: { next: '/workbench/hr/employees?tab=2' },
     })
   })
 

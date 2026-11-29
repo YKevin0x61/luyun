@@ -18,10 +18,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 # 导出标准图时服务端要用 PIL 把「批注」文字画进图片，镜像里没有中文字体的话
 # 中文会渲染成方块（圆圈和箭头不受影响）。挑体积小的 wqy-zenhei；候选列表见
 # services/hygiene/standards_export.py 的 FONT_CANDIDATES。
+# ffmpeg/ffprobe 是菜品教学视频的转码与取时长（ADR 0160）：镜像里没有它们时视频
+# 能看、上传会 503，门店不该出现这种半残状态，所以装进镜像。
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
+        ffmpeg \
         fonts-wqy-zenhei \
         tar \
         tini \
