@@ -73,7 +73,8 @@ describe('staffUpload', () => {
       join(here, '../hygieneStaff.js'),
       'utf8',
     )
-    expect(source).toMatch(/xhr\.timeout = STAFF_UPLOAD_TIMEOUT_MS/)
+    expect(source).toMatch(/xhr\.timeout = timeoutMs/)
+    expect(source).toMatch(/timeoutMs = STAFF_UPLOAD_TIMEOUT_MS/)
     expect(source).toMatch(/xhr\.ontimeout = \(\) => reject\(new Error\('上传超时/)
   })
 })
