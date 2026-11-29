@@ -1,0 +1,399 @@
+/* 教学视频（2026-11-29）—— 工作台后勤组 + 员工「我的」共用的样式层。
+ *
+ * 为什么放 public/ 而不是各页 scoped：五屏（列表 / 播放 / 管理 / 数据 / 我的学习）
+ * 用的是同一套卡片、徽标、表格与工具条，复制五份会出现「改了列表忘了管理页」。
+ * 先例是 recipe.css、hygiene-admin.css —— 页面用 useScopedStylesheet('/teaching.css')
+ * 按需挂载，类名一律 tch- 前缀，卸载即消失，不会污染别的页面。
+ *
+ * 令牌全部走主题层（html[data-workbench]）：--edge / --paper-shadow / --r-2 /
+ * --surface-* / --ink* / --action。贴纸风规矩：2px 深墨描边 + 4px 4px 0 硬阴影，
+ * 圆角 20px；颜色只用暖纸白 / 深墨 / 主橙，青绿只作链接与「已学完」点缀。
+ */
+
+.tch-page {
+  padding: var(--sp-4) var(--sp-3) calc(var(--sp-8) + var(--safe-b));
+  max-width: 1080px;
+  margin: 0 auto;
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+@media (min-width: 900px) {
+  .tch-page { padding: var(--sp-6) var(--sp-6) var(--sp-8); }
+}
+
+/* ── 页头 ─────────────────────────────────────────────────────────────── */
+.tch-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--sp-3); flex-wrap: wrap; }
+.tch-head-main { min-width: 0; }
+.tch-kicker {
+  margin: 0 0 var(--sp-1);
+  font-size: var(--fs-11);
+  letter-spacing: var(--ls-3);
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+.tch-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-24);
+  font-weight: 800;
+  letter-spacing: var(--ls-1);
+  line-height: 1.2;
+}
+.tch-lead { margin: var(--sp-2) 0 0; color: var(--ink-dim); font-size: var(--fs-13); line-height: 1.6; }
+.tch-head-actions { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+
+/* ── 按钮 / 输入 / chip ───────────────────────────────────────────────── */
+.tch-btn {
+  appearance: none;
+  border: var(--edge-w) solid var(--edge);
+  background: var(--surface-1);
+  color: var(--ink);
+  border-radius: var(--r-full);
+  box-shadow: var(--paper-shadow-sm);
+  padding: 0 var(--sp-4);
+  min-height: 40px;
+  font: inherit;
+  font-size: var(--fs-13);
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  text-decoration: none;
+  transition: transform var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
+}
+.tch-btn:active { transform: translate(2px, 2px); box-shadow: none; }
+.tch-btn:disabled { opacity: .45; cursor: not-allowed; transform: none; box-shadow: var(--paper-shadow-sm); }
+.tch-btn.is-primary { background: var(--action); color: var(--action-ink); }
+.tch-btn.is-ghost { box-shadow: none; background: transparent; }
+.tch-btn.is-danger { color: var(--danger); }
+.tch-btn.is-sm { min-height: 32px; padding: 0 var(--sp-3); font-size: var(--fs-12); }
+/* 视频选择（2026-11-30）：原生 file 输入没有可自绘的外观，这里只留它承载
+   「点开系统选择器」这件事，视觉换成 .tch-btn 的 label；已选文件名由页面
+   自己的「已选：…」提示显示，不依赖原生控件的文件名回显。 */
+.tch-file-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.tch-file-pick { margin-top: var(--sp-2); }
+
+.tch-input,
+.tch-select,
+.tch-textarea {
+  appearance: none;
+  border: var(--edge-w) solid var(--edge);
+  background: var(--surface-1);
+  color: var(--ink);
+  border-radius: var(--r-1);
+  padding: 9px var(--sp-3);
+  min-height: 40px;
+  font: inherit;
+  font-size: var(--fs-13);
+  width: 100%;
+  box-sizing: border-box;
+}
+.tch-textarea { min-height: 76px; resize: vertical; line-height: 1.6; }
+.tch-input:focus-visible,
+.tch-select:focus-visible,
+.tch-textarea:focus-visible,
+.tch-btn:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.tch-field { display: grid; gap: 6px; }
+.tch-field > label { font-size: var(--fs-12); font-weight: 700; color: var(--ink-dim); }
+.tch-field-hint { font-size: var(--fs-11); color: var(--ink-faint); }
+
+.tch-chiprow { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+.tch-chip {
+  appearance: none;
+  border: var(--edge-w) solid var(--line-strong);
+  background: var(--surface-1);
+  color: var(--ink);
+  border-radius: var(--r-full);
+  min-height: 34px;
+  padding: 0 var(--sp-3);
+  font: inherit;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  cursor: pointer;
+}
+.tch-chip.is-on { background: var(--ink); color: var(--surface-0); }
+
+.tch-toolbar {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  align-items: center;
+  margin: var(--sp-4) 0;
+}
+.tch-toolbar .tch-input { flex: 1 1 200px; width: auto; }
+.tch-toolbar .tch-select { flex: 0 1 160px; width: auto; }
+
+/* ── 卡片墙 ───────────────────────────────────────────────────────────── */
+.tch-group { margin-top: var(--sp-6); }
+.tch-group-head {
+  display: flex; align-items: baseline; gap: var(--sp-2);
+  margin: 0 0 var(--sp-3);
+}
+.tch-group-title { margin: 0; font-family: var(--font-display); font-size: var(--fs-16); font-weight: 800; }
+.tch-group-count { font-size: var(--fs-12); color: var(--ink-faint); }
+
+.tch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-3); }
+@media (min-width: 760px) { .tch-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-4); } }
+@media (min-width: 1040px) { .tch-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+.tch-card {
+  display: flex; flex-direction: column;
+  border: var(--edge-w) solid var(--edge);
+  background: var(--surface-1);
+  border-radius: var(--r-2);
+  box-shadow: var(--paper-shadow);
+  overflow: hidden;
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+}
+a.tch-card { transition: transform var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease); }
+a.tch-card:active { transform: translate(2px, 2px); box-shadow: var(--paper-shadow-sm); }
+a.tch-card:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+
+.tch-cover {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: var(--surface-2);
+  border-bottom: var(--edge-w) solid var(--edge);
+  overflow: hidden;
+}
+.tch-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tch-cover-ph {
+  position: absolute; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--font-display);
+  font-size: var(--fs-20); font-weight: 800;
+  color: var(--ink-faint);
+}
+.tch-cover-time {
+  position: absolute; right: 8px; bottom: 8px;
+  background: var(--ink); color: var(--surface-0);
+  border-radius: var(--r-full);
+  padding: 2px 8px;
+  font-size: var(--fs-11); font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.tch-cover-progress {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 4px;
+  background: rgba(29,27,58,.22);
+}
+.tch-cover-progress > i { display: block; height: 100%; width: calc(var(--tch-lvl, 0) * 5%); background: var(--action); }
+
+.tch-card-body { padding: var(--sp-3); display: grid; gap: 6px; min-width: 0; }
+.tch-card-title {
+  margin: 0; font-size: var(--fs-14); font-weight: 700; line-height: 1.4;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.tch-card-meta { display: flex; gap: 6px; flex-wrap: wrap; font-size: var(--fs-11); color: var(--ink-dim); }
+
+/* ── 徽标 ─────────────────────────────────────────────────────────────── */
+.tch-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  border: 1.5px solid var(--line-control);
+  border-radius: var(--r-full);
+  padding: 2px 8px;
+  font-size: var(--fs-11); font-weight: 700;
+  color: var(--ink-dim);
+  white-space: nowrap;
+}
+.tch-badge.is-learned { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+.tch-badge.is-partial { background: var(--action-soft); border-color: var(--warn); color: var(--warn); }
+.tch-badge.is-muted { background: var(--surface-2); }
+.tch-badge.is-danger { background: var(--danger-soft); border-color: var(--danger); color: var(--danger); }
+.tch-tag { font-size: var(--fs-11); color: var(--ink-dim); background: var(--surface-2); border-radius: var(--r-full); padding: 2px 8px; }
+
+/* ── 面板 / 空态 / 提示 ──────────────────────────────────────────────── */
+.tch-panel {
+  border: var(--edge-w) solid var(--edge);
+  background: var(--surface-1);
+  border-radius: var(--r-2);
+  box-shadow: var(--paper-shadow);
+  padding: var(--sp-4);
+  margin-top: var(--sp-4);
+}
+.tch-panel-title { margin: 0 0 var(--sp-3); font-family: var(--font-display); font-size: var(--fs-16); font-weight: 800; }
+.tch-empty {
+  border: 2px dashed var(--line-control);
+  border-radius: var(--r-2);
+  padding: var(--sp-6) var(--sp-4);
+  text-align: center;
+  color: var(--ink-dim);
+  font-size: var(--fs-13);
+  line-height: 1.7;
+}
+.tch-note { margin: var(--sp-2) 0 0; font-size: var(--fs-12); color: var(--ink-dim); line-height: 1.6; }
+.tch-error { color: var(--danger); font-size: var(--fs-12); }
+.tch-ok { color: var(--ok); font-size: var(--fs-12); }
+
+/* ── 统计卡 ───────────────────────────────────────────────────────────── */
+.tch-stats { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--sp-3); margin-top: var(--sp-4); }
+@media (min-width: 760px) { .tch-stats { grid-template-columns: repeat(4, minmax(0,1fr)); } }
+.tch-stat {
+  border: var(--edge-w) solid var(--edge);
+  background: var(--surface-1);
+  border-radius: var(--r-2);
+  box-shadow: var(--paper-shadow-sm);
+  padding: var(--sp-3);
+}
+.tch-stat-label { font-size: var(--fs-11); color: var(--ink-faint); letter-spacing: var(--ls-2); }
+.tch-stat-num { font-family: var(--font-display); font-size: var(--fs-24); font-weight: 800; font-variant-numeric: tabular-nums; }
+.tch-stat-sub { font-size: var(--fs-11); color: var(--ink-dim); }
+
+/* ── 表格（手机上自动变卡片）─────────────────────────────────────────── */
+.tch-table-wrap { overflow-x: auto; margin-top: var(--sp-3); }
+.tch-table { width: 100%; border-collapse: collapse; font-size: var(--fs-12); }
+.tch-table th {
+  text-align: left; font-weight: 700; color: var(--ink-dim);
+  border-bottom: var(--edge-w) solid var(--edge);
+  padding: 8px 6px; white-space: nowrap;
+}
+.tch-table td { border-bottom: 1px solid var(--line); padding: 10px 6px; vertical-align: top; }
+.tch-table tr.is-clickable { cursor: pointer; }
+.tch-table tr.is-clickable:hover td { background: var(--surface-2); }
+.tch-table .is-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tch-table .is-strong { font-weight: 700; }
+
+@media (max-width: 719px) {
+  .tch-table thead { display: none; }
+  .tch-table, .tch-table tbody, .tch-table tr, .tch-table td { display: block; width: 100%; }
+  .tch-table tr {
+    border: var(--edge-w) solid var(--edge);
+    border-radius: var(--r-1);
+    margin-bottom: var(--sp-2);
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--surface-1);
+  }
+  .tch-table td { border: 0; padding: 3px 0; display: flex; justify-content: space-between; gap: var(--sp-3); }
+  .tch-table td::before { content: attr(data-label); color: var(--ink-faint); font-size: var(--fs-11); }
+  .tch-table td.is-num { text-align: right; }
+}
+
+/* ── 热度条 ───────────────────────────────────────────────────────────── */
+.tch-heat { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; align-items: end; height: 96px; margin-top: var(--sp-2); }
+/* height 必须占满 .tch-heat：里面的 <i> 按百分比长高，父级没高度时百分比算成 0，柱子会整排消失。 */
+.tch-heat-seg { background: var(--surface-2); border-radius: 3px 3px 0 0; min-height: 3px; height: 100%; position: relative; }
+.tch-heat-seg > i { display: block; width: 100%; height: calc(var(--tch-lvl, 0) * 5%); background: var(--action); border-radius: 3px 3px 0 0; position: absolute; bottom: 0; }
+.tch-heat-axis { display: flex; justify-content: space-between; font-size: var(--fs-11); color: var(--ink-faint); margin-top: 4px; }
+
+/* ── 播放页 ───────────────────────────────────────────────────────────── */
+.tch-player { max-width: 1080px; margin: 0 auto; padding: var(--sp-3) var(--sp-3) calc(var(--sp-8) + var(--safe-b)); }
+.tch-player-head { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
+.tch-player-title { margin: 0; font-family: var(--font-display); font-size: var(--fs-20); font-weight: 800; line-height: 1.3; }
+.tch-player-sub { margin: 4px 0 0; font-size: var(--fs-12); color: var(--ink-dim); }
+.tch-stage {
+  border: var(--edge-w) solid var(--edge);
+  border-radius: var(--r-2);
+  box-shadow: var(--paper-shadow);
+  background: #000;
+  overflow: hidden;
+  position: relative;
+}
+.tch-video { display: block; width: 100%; max-height: min(62vh, 620px); background: #000; }
+.tch-stage-note {
+  padding: var(--sp-6);
+  color: var(--surface-0);
+  text-align: center;
+  font-size: var(--fs-13);
+  line-height: 1.7;
+}
+.tch-controls { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; margin-top: var(--sp-3); }
+.tch-speed { display: flex; gap: 6px; }
+.tch-progress-readout { font-size: var(--fs-12); color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+.tch-hint {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-12);
+  color: var(--ink-dim);
+  background: var(--surface-2);
+  border-left: 4px solid var(--action);
+  border-radius: 0 var(--r-1) var(--r-1) 0;
+  padding: 8px var(--sp-3);
+}
+.tch-siblings { margin-top: var(--sp-5); }
+
+/* ── 管理页 ───────────────────────────────────────────────────────────── */
+.tch-form-grid { display: grid; gap: var(--sp-3); grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.tch-form-grid .is-span { grid-column: 1 / -1; }
+.tch-lib { display: grid; gap: var(--sp-2); grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.tch-lib-item { border: 1px solid var(--line); border-radius: var(--r-1); padding: var(--sp-2) var(--sp-3); background: var(--surface-2); }
+.tch-lib-item b { display: block; font-family: var(--font-display); font-size: var(--fs-16); }
+.tch-lib-item span { font-size: var(--fs-11); color: var(--ink-dim); }
+.tch-lib-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3); }
+
+.tch-row-versions { display: grid; gap: var(--sp-2); margin-top: var(--sp-2); }
+.tch-version {
+  display: flex; gap: var(--sp-2); align-items: center; flex-wrap: wrap;
+  border: 1px solid var(--line); border-radius: var(--r-1);
+  padding: var(--sp-2) var(--sp-3); background: var(--surface-1);
+  font-size: var(--fs-12);
+}
+.tch-version.is-current { border-color: var(--ok); background: var(--ok-soft); }
+.tch-version-name { font-weight: 700; }
+.tch-version-actions { display: flex; gap: 6px; margin-left: auto; flex-wrap: wrap; }
+
+.tch-upload-progress { height: 10px; border-radius: var(--r-full); background: var(--surface-2); overflow: hidden; border: 1px solid var(--line-control); margin-top: 12px; }
+.tch-upload-progress > i { display: block; height: 100%; width: calc(var(--tch-lvl, 0) * 5%); background: var(--action); transition: width var(--dur-2) var(--ease); }
+
+/* ── 员工「我的学习」 ─────────────────────────────────────────────────── */
+.tch-mine { display: grid; gap: var(--sp-3); }
+.tch-mine-card {
+  display: flex; gap: var(--sp-3); align-items: center;
+  border: var(--edge-w) solid var(--edge);
+  border-radius: var(--r-2);
+  box-shadow: var(--paper-shadow-sm);
+  background: var(--surface-1);
+  padding: var(--sp-3);
+  text-decoration: none; color: inherit;
+}
+.tch-mine-thumb { width: 96px; aspect-ratio: 16/10; border-radius: var(--r-1); overflow: hidden; background: var(--surface-2); flex: none; }
+.tch-mine-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tch-mine-main { min-width: 0; flex: 1; display: grid; gap: 4px; }
+.tch-mine-title { font-size: var(--fs-14); font-weight: 700; }
+.tch-mine-meta { font-size: var(--fs-11); color: var(--ink-dim); }
+.tch-mine-bar { height: 4px; border-radius: var(--r-full); background: var(--surface-2); overflow: hidden; margin-top: 2px; }
+.tch-mine-bar > i { display: block; height: 100%; width: calc(var(--tch-lvl, 0) * 5%); background: var(--action); }
+
+/* 进度条 / 柱子按 5% 一档取类（progressLevel() → tch-lvl-N）：设计护栏只数源码里的
+   style="，动态宽度高度也不能写内联。--tch-lvl 由类给出，上面几条规则用 calc 换算成百分比。 */
+.tch-lvl-0 { --tch-lvl: 0; }
+.tch-lvl-1 { --tch-lvl: 1; }
+.tch-lvl-2 { --tch-lvl: 2; }
+.tch-lvl-3 { --tch-lvl: 3; }
+.tch-lvl-4 { --tch-lvl: 4; }
+.tch-lvl-5 { --tch-lvl: 5; }
+.tch-lvl-6 { --tch-lvl: 6; }
+.tch-lvl-7 { --tch-lvl: 7; }
+.tch-lvl-8 { --tch-lvl: 8; }
+.tch-lvl-9 { --tch-lvl: 9; }
+.tch-lvl-10 { --tch-lvl: 10; }
+.tch-lvl-11 { --tch-lvl: 11; }
+.tch-lvl-12 { --tch-lvl: 12; }
+.tch-lvl-13 { --tch-lvl: 13; }
+.tch-lvl-14 { --tch-lvl: 14; }
+.tch-lvl-15 { --tch-lvl: 15; }
+.tch-lvl-16 { --tch-lvl: 16; }
+.tch-lvl-17 { --tch-lvl: 17; }
+.tch-lvl-18 { --tch-lvl: 18; }
+.tch-lvl-19 { --tch-lvl: 19; }
+.tch-lvl-20 { --tch-lvl: 20; }
+.tch-field-inline { display: inline-flex; gap: 6px; align-items: center; }
+.tch-date-input { flex: 0 1 150px; width: auto; }
+.tch-heat.is-short { height: 82px; }
+.tch-chiprow.is-spaced { margin-top: 20px; }
+.tch-panel-title.is-tight { margin: 0; }
+.tch-group-title.is-spaced { margin-top: 16px; }
+.tch-empty.is-spaced { margin-top: 16px; }
+
+
