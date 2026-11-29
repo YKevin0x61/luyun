@@ -3,7 +3,7 @@
  * 厨房采购 · 单据详情。
  *
  * 能做哪些动作由服务端在 order 上给的 can_* 标志决定（页面不重复判权限）：
- * 管理端可改单 / 完成核对 / 取消 / 软删；提交者本人只能取消自己的待处理单。
+ * 管理端可改单 / 完成核对 / 取消 / 软删；提交者本人可改、可取消自己的待处理单。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

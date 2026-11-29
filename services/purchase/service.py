@@ -391,17 +391,14 @@ class PurchaseService:
 
     def _require_admin(self, actor: PurchaseActor) -> None:
         if not actor.is_admin:
-            raise _forbidden("只有管理端能维护采购目录、改单或看采购分析")
+            raise _forbidden("只有管理端能维护目录、完成核对、删除单据或看采购分析")
 
     def ensure_admin(self, actor: PurchaseActor) -> None:
         """导出这类「先起后台任务、再慢慢算」的入口，要在起任务前就把 403 判掉。"""
         self._require_admin(actor)
 
-    def _can_cancel(self, actor: PurchaseActor, order: Mapping[str, Any]) -> bool:
-        if str(order.get("status")) != PENDING or order.get("deleted_at"):
-            return False
-        if actor.is_admin:
-            return True
+    def _is_own_order(self, actor: PurchaseActor, order: Mapping[str, Any]) -> bool:
+        """这张单是不是这个员工自己提交的（管理端的判断在 _can_* 里另算）。"""
         submitter = order.get("submitter_employee_id")
         return (
             actor.kind == "staff"
@@ -409,6 +406,17 @@ class PurchaseService:
             and submitter is not None
             and int(submitter) == int(actor.employee_id)
         )
+
+    def _can_edit(self, actor: PurchaseActor, order: Mapping[str, Any]) -> bool:
+        """待处理单：管理端都能改，员工只能改自己提交的那张（2026-11-30 用户裁定）。"""
+        if str(order.get("status")) != PENDING or order.get("deleted_at"):
+            return False
+        return actor.is_admin or self._is_own_order(actor, order)
+
+    def _can_cancel(self, actor: PurchaseActor, order: Mapping[str, Any]) -> bool:
+        if str(order.get("status")) != PENDING or order.get("deleted_at"):
+            return False
+        return actor.is_admin or self._is_own_order(actor, order)
 
     # ── 参考值 ────────────────────────────────────────────────
 
@@ -677,7 +685,7 @@ class PurchaseService:
         return {
             "order": {
                 **order,
-                "can_edit": actor.is_admin and str(order.get("status")) == PENDING,
+                "can_edit": self._can_edit(actor, order),
                 "can_complete": actor.is_admin and str(order.get("status")) == PENDING,
                 "can_cancel": self._can_cancel(actor, order),
                 "can_delete": actor.is_admin and not order.get("deleted_at"),
@@ -870,13 +878,15 @@ class PurchaseService:
 
     async def update_items(self, db, actor: PurchaseActor, order_id: int,
                            payload: Mapping[str, Any]) -> dict:
-        self._require_admin(actor)
+        self._require_reader(actor)
         store = self._store(db)
         order = await store.order_by_id(int(order_id))
         if order is None or order.get("deleted_at"):
             raise PurchaseError("order_not_found", "采购单 " + str(order_id) + " 不存在")
         if str(order.get("status")) != PENDING:
             raise PurchaseError("not_pending", "只有待处理单能改；已完成或已取消的单不能改")
+        if not self._can_edit(actor, order):
+            raise _forbidden("只有提交者本人或管理端能改这张单")
         raw_items = payload.get("items")
         if not isinstance(raw_items, list) or not raw_items:
             raise PurchaseError("bad_items", "采购单里没有商品：至少保留一项")

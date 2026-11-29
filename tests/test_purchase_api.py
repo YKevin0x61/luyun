@@ -464,6 +464,87 @@ def test_complete_cancel_and_employee_visibility(purchase_http):
     ).status_code == 409
 
 
+def test_submitter_can_edit_own_pending_order(purchase_http):
+    """员工改自己的待处理单（2026-11-30 用户裁定）：本人可改，别人只读，完成后再改 409。"""
+    client, accounts = purchase_http
+    _admin_cookie(client)
+    _supplier, _category, first, _second, product, _other = _setup_catalog(client)
+    _employee(accounts, caps=["purchase"])
+    _employee(accounts, phone=PHONE2, name=NAME2, caps=["purchase"])
+    _staff_cookie(client, accounts)
+    created = _post(
+        client,
+        "/api/purchase/orders",
+        {"position_id": first["id"], "items": [{"product_id": product["id"], "quantity": 1}]},
+    )
+    order_id = created["order"]["id"]
+    assert created["order"]["can_edit"] is True
+
+    # 同事看得到这张单（2026-11-22 起全店可见），但改不了。
+    _staff_cookie(client, accounts, PHONE2)
+    other_view = client.get("/api/purchase/orders/" + str(order_id)).json()
+    assert other_view["order"]["can_edit"] is False
+    assert client.patch(
+        "/api/purchase/orders/" + str(order_id) + "/items",
+        json={"items": [{"product_id": product["id"], "quantity": 5}]},
+    ).status_code == 403
+
+    # 本人改自己的待处理单：数量落库、updated_by 是自己、事件留痕。
+    _staff_cookie(client, accounts)
+    updated = client.patch(
+        "/api/purchase/orders/" + str(order_id) + "/items",
+        json={"items": [{"product_id": product["id"], "quantity": 4}]},
+    )
+    assert updated.status_code == 200, updated.text
+    body = updated.json()
+    assert float(body["items"][0]["quantity"]) == 4
+    assert body["order"]["updated_by"] == NAME
+    assert body["order"]["can_edit"] is True
+    assert body["events"][-1]["kind"] == "items_updated"
+    assert body["events"][-1]["actor_name"] == NAME
+
+    # 管理端仍能改员工的待处理单。
+    _admin_cookie(client)
+    admin_edit = client.patch(
+        "/api/purchase/orders/" + str(order_id) + "/items",
+        json={"items": [{"product_id": product["id"], "quantity": 6}]},
+    )
+    assert admin_edit.status_code == 200, admin_edit.text
+    assert float(admin_edit.json()["items"][0]["quantity"]) == 6
+
+    # 完成后谁都不能再改（本人也是 409）。
+    assert client.post(
+        "/api/purchase/orders/" + str(order_id) + "/complete"
+    ).status_code == 200
+    _staff_cookie(client, accounts)
+    assert client.patch(
+        "/api/purchase/orders/" + str(order_id) + "/items",
+        json={"items": [{"product_id": product["id"], "quantity": 2}]},
+    ).status_code == 409
+
+
+def test_staff_without_purchase_cap_cannot_edit(purchase_http):
+    """没勾采购能力的员工连改单入口都进不来（服务层先判 reader）。"""
+    client, accounts = purchase_http
+    _admin_cookie(client)
+    _supplier, _category, first, _second, product, _other = _setup_catalog(client)
+    _employee(accounts, caps=["purchase"])
+    _staff_cookie(client, accounts)
+    created = _post(
+        client,
+        "/api/purchase/orders",
+        {"position_id": first["id"], "items": [{"product_id": product["id"], "quantity": 1}]},
+    )
+    order_id = created["order"]["id"]
+
+    _employee(accounts, phone="13700137000", name="王五", caps=[])
+    _staff_cookie(client, accounts, "13700137000")
+    assert client.patch(
+        "/api/purchase/orders/" + str(order_id) + "/items",
+        json={"items": [{"product_id": product["id"], "quantity": 3}]},
+    ).status_code == 403
+
+
 def test_analysis_counts_and_zero_stock(purchase_http):
     client, accounts = purchase_http
     _admin_cookie(client)
