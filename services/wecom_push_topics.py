@@ -24,12 +24,20 @@ uischema 不可能各说各话。
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 from typing import Any, Dict, List, Mapping, Optional, Type
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from config import KITCHEN_STATIONS
 
@@ -44,6 +52,10 @@ CONTROL_TEXT = "text"
 # 多选一小撮固定选项（运营日报的模块）。前端为它专门写了一个控件，其余三类控件
 # 是 JSON Forms 自带渲染器就能画的形状。
 CONTROL_CHECKBOX_GROUP = "checkbox-group"
+# 选一张图上传（自定义消息）：值是一张已上传图片的引用 id，前端自己写上传控件。
+CONTROL_IMAGE = "image"
+# 多行文本（自定义消息的正文）：门店写的常常是几条要点，单行输入会把换行压成空格。
+CONTROL_TEXTAREA = "textarea"
 
 # 档口下拉排除楼面：销售报表不带楼面（既有口径，见 db_core/reports.py 的
 # KDS_EXCLUDED_STATION 与页面上原先写死的 jobStations）。
@@ -113,7 +125,15 @@ WEEKDAY_SHORT_LABELS = {value: label.replace("周", "") for value, label in WEEK
 # （完整列表）与 schedule_text（前三个 + 「等 N 个」），/meta 每一类多了
 # default_schedule_time（新建任务第一条时间的默认值）。页面要换表单与徽章才显示得对，
 # 所以 +1。
-WECOM_PUSH_API_VERSION = "v6"
+# v7（自定义消息 + 指定日期一次性）：slots 每条多了 date（YYYY-MM-DD，与 weekday
+# 互斥），/jobs 每一行多了 one_off / one_off_finished，/meta 多了「自定义消息」这一类
+# （参数里有 image 控件），并新增 /images 上传与读取两个端点；预览同时回文字与图片。
+# 旧页面保存时会把 date 丢掉、把一次性任务存成「每天」，按判据（前端不改就显示不对）
+# 所以 +1。
+# v8（发送时 @所有人）：/jobs 每一行与写请求多了 mention_all，预览多了 mention_all /
+# mention_text（只发图时会补一条「见上图」再 @）。旧页面保存时不认识这个字段，会把勾选
+# 丢掉；确认框也不会提「会 @所有人」，所以 +1。
+WECOM_PUSH_API_VERSION = "v8"
 
 
 
@@ -284,6 +304,46 @@ class WeeklyScheduleManualParams(BaseModel):
     manual: bool = Field(True, description="标记这是手动推送（不是定时任务那一发）。")
 
 
+#: 图片引用 id 的形状（上传时生成的 uuid4 hex），见 `services/wecom_push_images.py`。
+_IMAGE_ID_RE = re.compile(r"[0-9a-f]{32}")
+
+
+class CustomMessageParams(_FormParams):
+    """自定义消息：店长自己写的一句话 + 可选的一张图。
+
+    两类字段而不是两个内容类型：企微的图片消息带不了说明文字，所以「图 + 一段话」必须
+    发成两条（先图后文，见 `services/wecom_outbox.py` 的派发），但它们在**任务**这一层
+    是同一件事 —— 同一个时间点、同一批收件群，拆成两条任务只会让店长改两次时间。
+
+    图存的是**上传后的引用**（`image_id`），不是 base64：任务参数要进 `params_json`
+    与出站行，塞一张 2MB 的图进数据库既撑大每一行，也没法在发送时替换。
+    """
+
+    text: str = Field(
+        "",
+        max_length=2000,
+        title="文字内容",
+        description="要发到群里的话；最多 2000 字，超长会自动拆成几条。只发图片就留空。",
+        json_schema_extra={"x-ui-control": CONTROL_TEXTAREA},
+    )
+    image_id: str = Field(
+        "",
+        title="图片",
+        description="选一张图（最大 2MB，超出会自动压缩后发送）；只发文字就留空。",
+        json_schema_extra={"x-ui-control": CONTROL_IMAGE},
+    )
+
+    @model_validator(mode="after")
+    def check_content(self) -> "CustomMessageParams":
+        text = (self.text or "").strip()
+        image_id = (self.image_id or "").strip()
+        if not text and not image_id:
+            raise ValueError("文字和图片至少填一样")
+        if image_id and not _IMAGE_ID_RE.fullmatch(image_id):
+            raise ValueError("图片引用不合法，请重新上传")
+        return self
+
+
 class ReconcileDiffParams(_EventParams):
     """对账差异告警的事件侧：日终对账发现差异时即时投递。"""
 
@@ -414,6 +474,7 @@ TOPIC_STAFF_MEAL_PURCHASE = "staff_meal_purchase"
 TOPIC_WORK_TASK = "work_task"
 TOPIC_DAILY_OPS_REPORT = "daily_ops_report"
 TOPIC_PURCHASE_ANOMALY = "purchase_anomaly"
+TOPIC_CUSTOM_MESSAGE = "custom_message"
 
 
 def _format_errors(exc: ValidationError) -> str:
@@ -705,6 +766,16 @@ register_topic(PushTopic(
     event_params_model=ReconcileDiffParams,
     # 与 /meta 旧字段 job_templates 的 data_quality_daily 逐字一致（日终对账 22:05 后）。
     default_schedule_time="22:10",
+))
+# 店长自己填内容的一类：临时通知、团购接龙、贴在墙上的水牌照片。正文不现算 ——
+# 文字在参数里，图片是上传后的引用（发送时才读成字节）。单列为一类而不是塞进报表里，
+# 是因为它没有取数口径可言；新建任务时默认 09:00。
+register_topic(PushTopic(
+    id=TOPIC_CUSTOM_MESSAGE,
+    name="自定义消息",
+    triggers=frozenset({PushTrigger.SCHEDULED}),
+    schedule_params_model=CustomMessageParams,
+    default_schedule_time="09:00",
 ))
 register_topic(PushTopic(
     id=TOPIC_UNMAPPED_DISH,

@@ -9,6 +9,7 @@ import base64
 import hashlib
 import json
 import logging
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Mapping, Optional, Sequence
@@ -23,6 +24,7 @@ from services.credentials_store import _fernet
 from services.dish_normalize import normalize_dish_name
 from services.scheduling.week_view import cell_caption, cell_state
 from services.wecom_push_topics import (
+    TOPIC_CUSTOM_MESSAGE,
     TOPIC_DAILY_OPS_REPORT,
     TOPIC_RECONCILE_DIFF,
     TOPIC_SALES_REPORT,
@@ -36,10 +38,13 @@ from services.wecom_push_topics import (
 )
 from services.wecom_push_slots import (
     ScheduleSlot,
+    all_one_off,
     dump_last_sent,
     last_sent_map,
     record_last_sent,
+    slot_calendar_moment,
     slot_matches_day,
+    slot_sent_key,
     slots_from_row,
 )
 
@@ -53,6 +58,8 @@ SALES_REPORT_PUSH_TYPE = "sales_report_text"
 DATA_QUALITY_PUSH_TYPE = "data_quality_alert"
 ALLOWED_PUSH_TYPES = frozenset({SALES_REPORT_PUSH_TYPE, DATA_QUALITY_PUSH_TYPE})
 SCHEDULER_INTERVAL_SECONDS = 30
+# 推送图片孤儿清理：一天一次，藏在调度循环里，不新增常驻 task（单 worker 硬约束）。
+IMAGE_SWEEP_INTERVAL_SECONDS = 24 * 60 * 60
 # 漏发宽限：失败补发是 +10 分钟，一过点就报「漏发」会闪出一条几分钟后自己消失的告警。
 MISSED_GRACE_MINUTES = 30
 SEND_TIMEOUT_SECONDS = 10
@@ -454,6 +461,10 @@ def split_text_for_wecom(content: str, limit: int = WECOM_TEXT_BYTE_LIMIT) -> Li
 
 
 class WeComPushService:
+    def __init__(self) -> None:
+        # 图片孤儿清理上次执行后多久再跑；0 = 启动后第一轮就扫一次。
+        self._next_image_sweep_at = 0.0
+
     async def build_sales_report_message(
         self,
         db: DatabaseManager,
@@ -494,10 +505,23 @@ class WeComPushService:
         errmsg = str(data.get("errmsg", response_text))
         return errcode == 0, errmsg
 
-    async def send_text(self, webhook_url: str, content: str) -> tuple[bool, str]:
-        return await self._post_payload(
-            webhook_url, {"msgtype": "text", "text": {"content": content}}
-        )
+    async def send_text(
+        self,
+        webhook_url: str,
+        content: str,
+        *,
+        mentioned_list: Optional[List[str]] = None,
+    ) -> tuple[bool, str]:
+        """发一条文字；``mentioned_list`` 只在明确给了时写进消息。
+
+        企微的 @ 是**消息属性**不是正文：传 ``["@all"]`` 时由企微在气泡末尾追加
+        「@所有人」，正文里不要自己再写一遍，否则群里会看到两个。图片消息没有这个字段
+        （见 wecom_outbox 里「只发图时补一条文字」的处理）。
+        """
+        text: Dict[str, Any] = {"content": content}
+        if mentioned_list:
+            text["mentioned_list"] = [str(name) for name in mentioned_list]
+        return await self._post_payload(webhook_url, {"msgtype": "text", "text": text})
 
     async def send_image(self, webhook_url: str, image_bytes: bytes) -> tuple[bool, str]:
         """发一张图。
@@ -702,6 +726,13 @@ class WeComPushService:
             return await self.build_daily_ops_message(
                 db, modules=params.get("modules"), now=now
             )
+        if topic_id == TOPIC_CUSTOM_MESSAGE:
+            # 自定义消息的文字就是参数本身；只配了图的任务没有文字可预览，说清楚而不是
+            # 报一句「由触发点产出」—— 那会让店长以为自己建错了任务。
+            text = str(params.get("text") or "").strip()
+            if not text:
+                raise ValueError("这条任务只配了图片，没有文字内容")
+            return RenderedMessage(content=text, byte_length=len(text.encode("utf-8")))
         text = str(params.get("text") or "").strip()
         if text:
             return RenderedMessage(content=text, byte_length=len(text.encode("utf-8")))
@@ -723,6 +754,12 @@ class WeComPushService:
         from services.wecom_outbox import RenderedDelivery
 
         topic_id = str(job.get("topic_id") or "")
+        if topic_id == TOPIC_CUSTOM_MESSAGE:
+            # 文字与图片都在参数里，和真发走**同一个**渲染器（图在发送时才读成字节），
+            # 所以预览看到的那张图就是 09:00 要发出去的那张。
+            from services.wecom_push_images import render_custom_message
+
+            return await render_custom_message(job, job_params(job))
         if topic_id == TOPIC_WEEKLY_SCHEDULE:
             try:
                 image = await self.build_weekly_schedule_image(db, now=now)
@@ -801,6 +838,8 @@ class WeComPushService:
             # 发送记录页悬停能认出这是哪一封：报表类的正文在发送时才渲染，入队时拿不到
             # 首行，用「任务名 · 触发时刻」做摘要（同一任务多个触发点时两者缺一不可）。
             summary=summary_text,
+            # @所有人 跟着这一次入队冻结在出站行上：改任务只影响之后排进来的投递。
+            mention_all=bool(job.get("mention_all")),
             now=now,
         )
 
@@ -843,6 +882,15 @@ class WeComPushService:
             targets=targets,
             now=moment,
         )
+        # 这次到底会发几条：图 1 条 + 文字按 2048 字节拆，只发图又勾了 @所有人 时
+        # 还要多一条用来挂 @ 的文字（出站那边会补）。与预览的 chunk_count 同一口径。
+        mention_all = bool(job.get("mention_all"))
+        text_chunks = (
+            expand_messages([delivery.text]) if str(delivery.text or "").strip() else []
+        )
+        chunk_count = (1 if delivery.is_image else 0) + len(text_chunks)
+        if mention_all and delivery.is_image and not text_chunks:
+            chunk_count += 1
         return {
             "success": True,
             "status": "queued",
@@ -850,8 +898,8 @@ class WeComPushService:
             "target_count": len(targets),
             "kind": "image" if delivery.is_image else "text",
             "message_bytes": delivery.byte_length,
-            # 图片一条就是一封，不像文字要按 2048 字节拆条。
-            "chunk_count": 1 if delivery.is_image else len(expand_messages([delivery.text])),
+            "mention_all": mention_all,
+            "chunk_count": chunk_count,
         }
 
     async def send_test_message(self, db: DatabaseManager, webhook_id: int) -> Dict[str, Any]:
@@ -920,41 +968,94 @@ class WeComPushService:
         jobs = await db.wecom_jobs_all(include_disabled=False)
         dispatched_count = 0
         for job in jobs:
-            due_slots = self._due_slots(job, business_day, current_minute, business_date=current_date)
-            if not due_slots:
-                continue
-            # 同一分钟命中多个点（「每天 09:00」+「周一 09:00」）只入队一次：同一营业日
-            # 同一时刻推两遍一模一样的内容没有意义，而触发点列表本来允许这样叠。
-            slot = due_slots[0]
+            due_slots = self._due_slots(
+                job,
+                business_day,
+                current_minute,
+                business_date=current_date,
+                calendar_day=current_time.date(),
+            )
+            if due_slots:
+                # 同一分钟命中多个点（「每天 09:00」+「周一 09:00」）只入队一次：同一营业日
+                # 同一时刻推两遍一模一样的内容没有意义，而触发点列表本来允许这样叠。
+                if await self._dispatch_job(db, job, due_slots[0], current_date, current_time):
+                    dispatched_count += 1
+            # 一次性任务发完就收尾（全部日期已过、且每个点都真发过）。放在每轮的末尾、
+            # 不看这一分钟有没有到点：停机跨过那个日期之后也要能收尾，否则它永远挂在
+            # 「启用」里，每天都白算一遍，店长还以为它还会发。
             try:
-                outbox_ids = await self.enqueue_job(
-                    db,
-                    job,
-                    business_reference=f"{current_date}#{job.get('id')}#{slot.time}",
-                    slot_time=slot.time,
-                    now=current_time,
-                )
-                if not outbox_ids:
-                    logger.warning(
-                        "定时推送零订阅：任务 %s（内容类型 %s）没有任何目标渠道，本次一条不发",
+                if self.one_off_finished(job, current_time):
+                    await db.wecom_job_update(int(job["id"]), {"enabled": False})
+                    logger.info(
+                        "一次性定时任务已发完，自动停用 job_id=%s name=%s",
                         job.get("id"),
-                        job.get("topic_id"),
+                        job.get("name"),
                     )
-                    continue
-                sent_map = record_last_sent(
-                    last_sent_map(job), current_date, slot.time, current_time
-                )
-                await db.wecom_job_update(
-                    int(job["id"]),
-                    {
-                        "last_sent_date": current_date,
-                        "last_sent_json": dump_last_sent(sent_map),
-                    },
-                )
-                dispatched_count += 1
             except Exception as exc:
-                logger.error("企微定时推送任务失败 job_id=%s: %s", job.get("id"), exc)
+                logger.error("一次性定时任务收尾失败 job_id=%s: %s", job.get("id"), exc)
         return dispatched_count
+
+    async def _dispatch_job(
+        self,
+        db: DatabaseManager,
+        job: Mapping[str, Any],
+        slot: "ScheduleSlot",
+        business_date: str,
+        now: datetime,
+    ) -> bool:
+        """入队一条任务的这一封；成功（至少入队一个目标）返回 True。"""
+        try:
+            outbox_ids = await self.enqueue_job(
+                db,
+                job,
+                business_reference=f"{business_date}#{job.get('id')}#{slot_sent_key(slot)}",
+                slot_time=slot_sent_key(slot),
+                now=now,
+            )
+            if not outbox_ids:
+                logger.warning(
+                    "定时推送零订阅：任务 %s（内容类型 %s）没有任何目标渠道，本次一条不发",
+                    job.get("id"),
+                    job.get("topic_id"),
+                )
+                return False
+            sent_map = record_last_sent(
+                last_sent_map(job), business_date, slot_sent_key(slot), now
+            )
+            await db.wecom_job_update(
+                int(job["id"]),
+                {
+                    "last_sent_date": business_date,
+                    "last_sent_json": dump_last_sent(sent_map),
+                },
+            )
+            return True
+        except Exception as exc:
+            logger.error("企微定时推送任务失败 job_id=%s: %s", job.get("id"), exc)
+            return False
+
+    @classmethod
+    def one_off_finished(cls, job: Mapping[str, Any], now: Optional[datetime] = None) -> bool:
+        """这条任务是不是「全部指定日期、全部到点、并且每个点都发过」了。
+
+        三个条件缺一不可：还差一个未来的点就不算（任务还在用）；有个点过去但没发出去
+        也不算 —— 那应该留在「漏发」上让店长看见，而不是盖一句「已完成」。
+        停机跨过日期之后再看也成立：已发记录按 7 天保留，日期更早的一次性任务只要发过
+        就仍能找到那个键。
+        """
+        moment = now or datetime.now(CHINA_TZ)
+        slots = slots_from_row(job)
+        if not all_one_off(slots):
+            return False
+        sent = last_sent_map(job)
+        sent_keys = {key for entries in sent.values() for key in entries}
+        for slot in slots:
+            due_at = slot_calendar_moment(slot)
+            if due_at is None or due_at > moment:
+                return False
+            if slot_sent_key(slot) not in sent_keys:
+                return False
+        return True
 
     @staticmethod
     def _slot_moment(business_date: str, slot_time: str) -> Optional[datetime]:
@@ -984,10 +1085,20 @@ class WeComPushService:
         所以跳过 —— 与旧版 `_weekly_due` 遇到坏 weekday 时一样保守。保存接口也会拒绝
         这种写法，这里只是兜底。
         """
+        if slot.date:
+            # 一次性点自带日期，与「周任务必须给星期」无关（保存层也会拒周任务配日期）。
+            return True
         if topic is not None and topic.weekly and slot.weekday is None:
             logger.debug("周任务的触发点 %s 没有星期，跳过", slot.time)
             return False
         return True
+
+    @staticmethod
+    def _slot_matches(slot: "ScheduleSlot", business_day: date, calendar_day: date) -> bool:
+        """命中判断：指定日期比**日历日**，其余比营业日的星期几（两把尺子，别混）。"""
+        if slot.date:
+            return slot.date == calendar_day.isoformat()
+        return slot_matches_day(slot, business_day)
 
     @classmethod
     def _due_slots(
@@ -997,8 +1108,14 @@ class WeComPushService:
         current_minute: str,
         *,
         business_date: str,
+        calendar_day: Optional[date] = None,
     ) -> List["ScheduleSlot"]:
-        """这一分钟该触发的点：时刻相同、星期对得上、这个营业日还没发过。"""
+        """这一分钟该触发的点：时刻相同、日期 / 星期对得上、这个营业日还没发过。
+
+        `calendar_day` 只给「指定日期」的点用（那类点比日历日）；不传就退回营业日 ——
+        直接调这个函数的测试与旧调用方不必知道两把尺子的差别。
+        """
+        calendar_day = calendar_day or business_day
         slots = slots_from_row(job)
         if not slots:
             return []
@@ -1013,8 +1130,8 @@ class WeComPushService:
             for slot in slots
             if slot.time == current_minute
             and cls._slot_applies(slot, topic)
-            and slot_matches_day(slot, business_day)
-            and slot.time not in sent_today
+            and cls._slot_matches(slot, business_day, calendar_day)
+            and slot_sent_key(slot) not in sent_today
         ]
 
     @classmethod
@@ -1034,14 +1151,33 @@ class WeComPushService:
         slots = slots_from_row(job)
         enabled = bool(job.get("enabled"))
         day = date.fromisoformat(business_date)
-        sent = last_sent_map(job).get(business_date, {})
+        sent_map = last_sent_map(job)
+        sent = sent_map.get(business_date, {})
+        # 一次性点的发送记录可能落在**上一个营业日**：00:30 发出的那条，在 06:00
+        # 之前仍记在前一天的账上（营业日还没切）。所以一次性点跨营业日找。
+        all_sent = {key for entries in sent_map.values() for key in entries}
         flagged_today = str(job.get("last_sent_date") or "") == business_date
         entries: List[Dict[str, Any]] = []
         next_time = ""
         topic = get_topic(str(job.get("topic_id") or ""))
         for slot in slots:
-            due_at = cls._slot_moment(business_date, slot.time)
-            if not enabled or not cls._slot_applies(slot, topic) or not slot_matches_day(slot, day):
+            due_at = slot_calendar_moment(slot) or cls._slot_moment(business_date, slot.time)
+            key = slot_sent_key(slot)
+            if not enabled or not cls._slot_applies(slot, topic):
+                state = "off"
+            elif slot.date:
+                # 指定日期：发没发过看历史键，到没到点看它自己的日历时刻（不换算营业日）。
+                if key in all_sent:
+                    state = "sent"
+                elif due_at is not None and moment >= due_at + timedelta(
+                    minutes=MISSED_GRACE_MINUTES
+                ):
+                    state = "missed"
+                else:
+                    state = "pending"
+                    if due_at is not None and due_at > moment and not next_time:
+                        next_time = slot.time
+            elif not slot_matches_day(slot, day):
                 state = "off"
             elif slot.time in sent or flagged_today:
                 state = "sent"
@@ -1051,7 +1187,12 @@ class WeComPushService:
                 state = "pending"
                 if due_at is not None and due_at > moment and not next_time:
                     next_time = slot.time
-            entries.append({"time": slot.time, "weekday": slot.weekday, "state": state})
+            entry: Dict[str, Any] = {"time": slot.time, "weekday": slot.weekday, "state": state}
+            if slot.date:
+                # 只在一次性点上带日期：老任务的形状保持不变（同一时刻可以是不同日期
+                # 两个点，光看 time 分不出来）。
+                entry["date"] = slot.date
+            entries.append(entry)
         states = [entry["state"] for entry in entries]
         if not enabled or not entries or all(state == "off" for state in states):
             overall = "off"
@@ -1067,6 +1208,8 @@ class WeComPushService:
             "slots": entries,
             "missed": [entry["time"] for entry in entries if entry["state"] == "missed"],
             "next_time": next_time,
+            "one_off": all_one_off(slots),
+            "one_off_finished": cls.one_off_finished(job, moment),
         }
 
     @classmethod
@@ -1130,7 +1273,31 @@ class WeComPushService:
                 raise
             except Exception as exc:
                 logger.error("企微出站清理异常: %s", exc)
+            try:
+                await self.sweep_push_images_if_due(db)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.error("企微推送图片清理异常: %s", exc)
             await asyncio.sleep(SCHEDULER_INTERVAL_SECONDS)
+
+    async def sweep_push_images_if_due(self, db: DatabaseManager) -> int:
+        """一天一次回收没人引用的推送图片（换图 / 选完没保存留下的），返回删掉的张数。
+
+        挂在这条既有循环上而不是新开 task：单 worker 约束下常驻 task 的数量有测试
+        钉着。首次在启动后第一轮执行，之后每 24 小时一次。
+        """
+        now = time.monotonic()
+        if now < self._next_image_sweep_at:
+            return 0
+        self._next_image_sweep_at = now + IMAGE_SWEEP_INTERVAL_SECONDS
+        # 延迟导入：图片模块 import 了出站，出站又 import 本模块，模块级互相 import 成环。
+        from services.wecom_push_images import sweep_push_image_orphans
+
+        removed = await sweep_push_image_orphans(db)
+        if removed:
+            logger.info("企微推送图片清理：移除 %s 张没人引用的图", removed)
+        return removed
 
 
 wecom_push_service = WeComPushService()

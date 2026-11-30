@@ -156,7 +156,7 @@ class _WecomRepoMixin:
             tdb = self._connection.table("wecom_push_jobs")
             sql = """SELECT id, name, topic_id, params_json, schedule_time,
                             slots_json, enabled, last_sent_date, last_sent_json,
-                            notes, created_at, updated_at
+                            notes, mention_all, created_at, updated_at
                      FROM wecom_push_jobs"""
             params: List[Any] = []
             if not include_disabled:
@@ -178,7 +178,7 @@ class _WecomRepoMixin:
                 await cursor.execute(
                     """SELECT id, name, topic_id, params_json, schedule_time,
                               slots_json, enabled, last_sent_date, last_sent_json,
-                              notes, created_at, updated_at
+                              notes, mention_all, created_at, updated_at
                        FROM wecom_push_jobs WHERE id = ?""",
                     (job_id,),
                 )
@@ -197,8 +197,9 @@ class _WecomRepoMixin:
                 await cursor.execute(
                     """INSERT INTO wecom_push_jobs
                        (name, topic_id, params_json, schedule_time, slots_json, enabled,
-                        last_sent_date, last_sent_json, notes, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        last_sent_date, last_sent_json, notes, mention_all,
+                        created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         item["name"],
                         str(item["topic_id"]),
@@ -209,6 +210,7 @@ class _WecomRepoMixin:
                         item.get("last_sent_date", ""),
                         str(item.get("last_sent_json") or "{}"),
                         item.get("notes", ""),
+                        1 if item.get("mention_all") else 0,
                         now,
                         now,
                     ),
@@ -232,7 +234,7 @@ class _WecomRepoMixin:
                     """UPDATE wecom_push_jobs
                        SET name = ?, topic_id = ?, params_json = ?, schedule_time = ?,
                            slots_json = ?, enabled = ?, last_sent_date = ?,
-                           last_sent_json = ?, notes = ?, updated_at = ?
+                           last_sent_json = ?, notes = ?, mention_all = ?, updated_at = ?
                        WHERE id = ?""",
                     (
                         item.get("name", existing["name"]),
@@ -244,6 +246,7 @@ class _WecomRepoMixin:
                         item.get("last_sent_date", existing.get("last_sent_date", "")),
                         str(item.get("last_sent_json", existing.get("last_sent_json") or "{}")),
                         item.get("notes", existing.get("notes", "")),
+                        1 if item.get("mention_all", bool(existing.get("mention_all"))) else 0,
                         now,
                         job_id,
                     ),

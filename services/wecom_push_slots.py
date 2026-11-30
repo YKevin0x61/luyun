@@ -8,6 +8,10 @@
 * 一条任务 = **同一份内容参数** + 最多 `SCHEDULE_SLOT_LIMIT` 个触发点；点与点之间只有
   时刻（和可选的星期几）不同。想给两份不同的内容就建两条任务。
 * `weekday` 为 `None` 表示每天都发；`0`=`周一` … `6`=`周日`（与 `date.weekday()` 一致）。
+* `date`（`YYYY-MM-DD`）是**一次性**触发点：只在那个日历日的这个时刻发一次，与
+  `weekday` 互斥（给了 date 就把 weekday 当没填）。它按**消息真正发出的那一天**算，
+  不做营业日（06:00 切日）换算 —— 店长选「12-01 09:00」就是 12-01 早上收到，而不是
+  「营业日 11-30 的 09:00」。
 * 同一条任务里不允许两个完全相同的点 —— 同一分钟发两遍不是想要的东西，保存时就拒。
 * `slots_json` 为空（旧行，或迁移之前的写入路径）时回退到 `schedule_time` 列，于是
   升级后旧任务照旧只有一行，不会因为读不到 slots 就整条不发。
@@ -22,6 +26,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Iterable, Mapping, Optional, Sequence
 
+from database import CHINA_TZ
 from services.wecom_push_topics import WEEKDAY_LABELS
 
 logger = logging.getLogger(__name__)
@@ -35,14 +40,25 @@ LAST_SENT_KEEP_DAYS = 7
 _SLOT_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
+_SLOT_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 @dataclass(frozen=True)
 class ScheduleSlot:
-    """一个触发点。`weekday` 为 None 表示每天。"""
+    """一个触发点：每天 / 每周几 / 指定某一天。`weekday` 为 None 表示每天。"""
 
     weekday: Optional[int]
     time: str
+    #: `YYYY-MM-DD`：给了就是**一次性**（那个日历日发一次）。与 `weekday` 互斥。
+    date: Optional[str] = None
+
+    @property
+    def is_one_off(self) -> bool:
+        return bool(self.date)
 
     def label(self, *, with_weekday: bool = True) -> str:
+        if self.date:
+            return f"{self.date} {self.time}"
         if not with_weekday:
             return self.time
         if self.weekday is None:
@@ -51,7 +67,11 @@ class ScheduleSlot:
         return f"{WEEKDAY_LABELS.get(self.weekday, '')} {self.time}"
 
     def as_dict(self) -> dict[str, Any]:
-        return {"weekday": self.weekday, "time": self.time}
+        # 只有一次性点才带 `date`：普通点的形状与 v6 逐字相同，旧页面读到的还是那两栏。
+        payload: dict[str, Any] = {"weekday": self.weekday, "time": self.time}
+        if self.date:
+            payload["date"] = self.date
+        return payload
 
 
 def normalize_time(value: Any) -> str:
@@ -85,16 +105,47 @@ def normalize_weekday(value: Any) -> Optional[int]:
     return value
 
 
+def normalize_date(value: Any) -> Optional[str]:
+    """`None` / 空串 = 不是一次性；`YYYY-MM-DD` 原样返回；其它一律拒。"""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if not _SLOT_DATE_RE.match(text):
+        raise ValueError(f"日期格式不对（要 YYYY-MM-DD）：{value}")
+    try:
+        date.fromisoformat(text)
+    except ValueError as exc:
+        raise ValueError(f"日期不存在：{value}") from exc
+    return text
+
+
 def _unique(slots: Iterable[ScheduleSlot]) -> list[ScheduleSlot]:
-    seen: set[tuple[Optional[int], str]] = set()
+    seen: set[tuple[Optional[str], Optional[int], str]] = set()
     result: list[ScheduleSlot] = []
     for slot in slots:
-        key = (slot.weekday, slot.time)
+        key = (slot.date, slot.weekday, slot.time)
         if key in seen:
             raise ValueError(f"推送时间重复了：{slot.label()}")
         seen.add(key)
         result.append(slot)
     return result
+
+
+def _build_slot(weekday: Any, time_value: Any, date_value: Any) -> ScheduleSlot:
+    """拼一个触发点：给了日期就只认日期（一次性），星期那栏当没填。
+
+    老页面（v6）不会带 date，这里自然退化成「每天 / 每周几」。反过来，「日期与星期
+    同时来」只出现在页面切到指定日期却没清掉星期这类半改状态，按日期算更接近店长
+    的意思，所以不报错、直接以日期为准。
+    """
+    day = normalize_date(date_value)
+    return ScheduleSlot(
+        None if day else normalize_weekday(weekday),
+        normalize_time(time_value),
+        day,
+    )
 
 
 def parse_slots(
@@ -118,13 +169,10 @@ def parse_slots(
     slots: list[ScheduleSlot] = []
     for row in rows:
         if isinstance(row, ScheduleSlot):
-            slots.append(ScheduleSlot(normalize_weekday(row.weekday), normalize_time(row.time)))
+            slots.append(_build_slot(row.weekday, row.time, row.date))
         elif isinstance(row, Mapping):
             slots.append(
-                ScheduleSlot(
-                    normalize_weekday(row.get("weekday")),
-                    normalize_time(row.get("time")),
-                )
+                _build_slot(row.get("weekday"), row.get("time"), row.get("date"))
             )
         else:
             slots.append(ScheduleSlot(None, normalize_time(row)))
@@ -185,6 +233,12 @@ def schedule_text(slots: Sequence[ScheduleSlot], *, head: int = 3) -> str:
     """卡片徽章文案：`每天 11:30、21:30` / `每周日 13:00` / 长的折成「… 等 4 个」。"""
     if not slots:
         return ""
+    if any(slot.date for slot in slots):
+        # 混了指定日期就没法按「星期 + 时刻」压缩成一行，逐个列出来（超出折成「等 N 个」）。
+        labels = [slot.label() for slot in slots]
+        if len(labels) <= head:
+            return "、".join(labels)
+        return "、".join(labels[:head]) + f" 等 {len(labels)} 个"
     weekdays = {slot.weekday for slot in slots}
     if len(weekdays) == 1:
         only = next(iter(weekdays))
@@ -198,7 +252,48 @@ def schedule_text(slots: Sequence[ScheduleSlot], *, head: int = 3) -> str:
 
 
 def slot_matches_day(slot: ScheduleSlot, day: date) -> bool:
+    """按**星期**判断（营业日口径）。指定日期的点不走这里，见 `slot_applies_on`。"""
+    if slot.date:
+        return False
     return slot.weekday is None or slot.weekday == day.weekday()
+
+
+def slot_applies_on(slot: ScheduleSlot, day: date) -> bool:
+    """这个触发点在**这一天**该不该发。
+
+    指定日期的点比**日历日**（消息真正发出的那天），其余仍比星期几 —— 两者的「天」
+    不是同一把尺子（营业日 06:00 切），所以调用方要把两个都传进来，别混用。
+    """
+    if slot.date:
+        return slot.date == day.isoformat()
+    return slot.weekday is None or slot.weekday == day.weekday()
+
+
+def slot_sent_key(slot: ScheduleSlot) -> str:
+    """`last_sent_json` 里的键：一次性点带上日期，其余还是 `HH:MM`。
+
+    不带日期的话，「12-01 09:00」与「每天 09:00」会共用一个键：前者发过，后者当天就
+    被当成已发；后者发过，前者也会被吞掉。带上日期就各记各的，旧数据的键不变。
+    """
+    return f"{slot.date} {slot.time}" if slot.date else slot.time
+
+
+def slot_calendar_moment(slot: ScheduleSlot) -> Optional[datetime]:
+    """一次性点的**真实日历时刻**；按星期 / 每天的点没有固定日历时刻，返回 `None`。"""
+    if not slot.date:
+        return None
+    try:
+        day = date.fromisoformat(slot.date)
+        hour = int(slot.time[:2])
+        minute = int(slot.time[3:])
+    except (TypeError, ValueError):
+        return None
+    return datetime(day.year, day.month, day.day, hour, minute, tzinfo=CHINA_TZ)
+
+
+def all_one_off(slots: Sequence[ScheduleSlot]) -> bool:
+    """这条任务的触发点是不是**全部**指定日期（有一条是每天 / 每周几就不算一次性）。"""
+    return bool(slots) and all(slot.is_one_off for slot in slots)
 
 
 def last_sent_map(job: Mapping[str, Any]) -> dict[str, dict[str, str]]:

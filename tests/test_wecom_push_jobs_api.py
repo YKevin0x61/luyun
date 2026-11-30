@@ -654,7 +654,11 @@ def test_the_page_contract_version_moved_for_the_new_job_shape(api):
     `groups`，`topics[].channels[]` 每项多了 `via_group`。v4 是「发送记录补哪条任务」
     那一批（`/logs` 多了 `schedule_id` / `job_name` / `trigger` 与 `job_id` 筛选），
     v3 是「下周排班表」那一批（`/meta` 多了 `weekly`、`/jobs` 多了 `schedule_text`）。
+    v7 是「自定义消息」这一批（`/jobs` 的 slots 多 `date`、任务多 `one_off` /
+    `one_off_finished`、预览多图片字段，并新增 `/images` 上传与读取端点）。
+    v8 是「发送时 @所有人」这一批（任务多 `mention_all`、预览多 `mention_all` /
+    `mention_text`）。
     """
     meta = api.as_session("GET", f"{API_PREFIX}/meta").json()
 
-    assert meta["api_version"] == "v6"
+    assert meta["api_version"] == "v8"

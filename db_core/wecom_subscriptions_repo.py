@@ -463,9 +463,9 @@ class _WecomSubscriptionsRepoMixin:
                 await cursor.execute(
                     """INSERT INTO wecom_push_outbox
                        (topic_id, params_json, schedule_id, target_channel_id,
-                        content_summary, message_bytes, status, attempts, last_error,
-                        idempotency_key, scheduled_at, created_at, finished_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        content_summary, message_bytes, mention_all, status, attempts,
+                        last_error, idempotency_key, scheduled_at, created_at, finished_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                        ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
                        RETURNING id""",
                     (
@@ -475,6 +475,7 @@ class _WecomSubscriptionsRepoMixin:
                         int(target_channel_id),
                         str(item.get("content_summary", "")),
                         int(item.get("message_bytes", 0) or 0),
+                        1 if item.get("mention_all") else 0,
                         str(item.get("status", SUB_OUTBOX_STATUS_PENDING)),
                         int(item.get("attempts", 0) or 0),
                         str(item.get("last_error", "")),
@@ -507,8 +508,8 @@ class _WecomSubscriptionsRepoMixin:
             async with tdb.conn.cursor() as cursor:
                 await cursor.execute(
                     """SELECT id, topic_id, params_json, schedule_id, target_channel_id,
-                              content_summary, message_bytes, status, attempts, last_error,
-                              idempotency_key, scheduled_at, created_at, sending_at,
+                              content_summary, message_bytes, mention_all, status, attempts,
+                              last_error, idempotency_key, scheduled_at, created_at, sending_at,
                               finished_at
                        FROM wecom_push_outbox WHERE id = ?""",
                     (int(outbox_id),),
@@ -598,8 +599,8 @@ class _WecomSubscriptionsRepoMixin:
             async with tdb.conn.cursor() as cursor:
                 await cursor.execute(
                     """SELECT id, topic_id, params_json, schedule_id, target_channel_id,
-                              content_summary, message_bytes, status, attempts, last_error,
-                              idempotency_key, scheduled_at, created_at, sending_at,
+                              content_summary, message_bytes, mention_all, status, attempts,
+                              last_error, idempotency_key, scheduled_at, created_at, sending_at,
                               finished_at
                        FROM wecom_push_outbox
                        WHERE status = ? AND COALESCE(scheduled_at, '') <= ?
@@ -629,8 +630,8 @@ class _WecomSubscriptionsRepoMixin:
             async with tdb.conn.cursor() as cursor:
                 await cursor.execute(
                     """SELECT id, topic_id, params_json, schedule_id, target_channel_id,
-                              content_summary, message_bytes, status, attempts, last_error,
-                              idempotency_key, scheduled_at, created_at, sending_at,
+                              content_summary, message_bytes, mention_all, status, attempts,
+                              last_error, idempotency_key, scheduled_at, created_at, sending_at,
                               finished_at
                        FROM wecom_push_outbox
                        WHERE status = ? AND COALESCE(sending_at, created_at) < ?
@@ -655,8 +656,8 @@ class _WecomSubscriptionsRepoMixin:
             safe_limit = max(1, min(int(limit), 200))
             tdb = self._connection.table("wecom_push_outbox")
             sql = """SELECT id, topic_id, params_json, schedule_id, target_channel_id,
-                            content_summary, message_bytes, status, attempts, last_error,
-                            idempotency_key, scheduled_at, created_at, sending_at,
+                            content_summary, message_bytes, mention_all, status, attempts,
+                            last_error, idempotency_key, scheduled_at, created_at, sending_at,
                             finished_at
                      FROM wecom_push_outbox"""
             params: List[Any] = []

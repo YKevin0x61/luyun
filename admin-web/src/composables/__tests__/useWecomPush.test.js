@@ -146,6 +146,58 @@ describe('立即发送的确认文案与可点条件', () => {
     expect(text).not.toContain('当前预览对应的')
   })
 
+  // v7 的自定义消息可以「一张图 + 一段话」，那是两条企微消息（图片消息带不了说明文字）。
+  it('图 + 字：两样的字节数分开报，并说清先图后字', () => {
+    const text = sendNowConfirmText({
+      job: { name: '领料提醒', topic_name: '自定义消息', target_count: 1 },
+      bytes: 210000,
+      content: '记得领料',
+      kind: 'image',
+      textBytes: 12,
+      imageBytes: 209988,
+    })
+
+    expect(text).toContain('一张图片消息，209988 / 2097152 字节')
+    expect(text).toContain('后面紧跟一条文字消息，12 / 2048 字节')
+    expect(text).toContain('记得领料')
+    expect(text).toContain('无法撤回')
+  })
+
+  it('纯图（没有文字）时不说"后面紧跟一条文字消息"', () => {
+    const text = sendNowConfirmText({
+      job: { name: '通知', topic_name: '自定义消息', target_count: 1 },
+      bytes: 120000, content: '', kind: 'image', textBytes: 0, imageBytes: 120000,
+    })
+    expect(text).toContain('120000 / 2097152 字节')
+    expect(text).not.toContain('文字消息')
+  })
+
+  // v8：@所有人是消息属性，正文里没人手写「@所有人」。确认框要说清这一次会 @。
+  it('勾了 @所有人：说明会 @，并保留原来的字节数口径', () => {
+    const text = sendNowConfirmText({
+      job: JOB, bytes: 300, content: '今天补货', mentionAll: true,
+    })
+    expect(text).toContain('@所有人')
+    expect(text).toContain('300 / 2048 字节')
+  })
+
+  it('只发图 + @所有人：说清后面会自动补一条「见上图」的文字', () => {
+    const text = sendNowConfirmText({
+      job: JOB,
+      bytes: 120000,
+      content: '',
+      kind: 'image',
+      textBytes: 0,
+      imageBytes: 120000,
+      mentionAll: true,
+      mentionText: '见上图',
+    })
+    expect(text).toContain('补一条「见上图」的文字')
+    expect(text).toContain('@所有人')
+    // 补的那条不是正文说明：别把它说成「后面紧跟一条文字消息」。
+    expect(text).not.toContain('后面紧跟一条文字消息')
+  })
+
   it('别的内容类型用自己的显示名（名字来自注册表，不是页面写死的表）', () => {
     const text = sendNowConfirmText({
       job: { ...JOB, topic_name: '对账差异告警' },

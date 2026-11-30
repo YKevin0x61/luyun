@@ -16,6 +16,8 @@ export const CONTROL_TIME = 'time'
 export const CONTROL_SELECT = 'select'
 export const CONTROL_TEXT = 'text'
 export const CONTROL_CHECKBOX_GROUP = 'checkbox-group'
+export const CONTROL_IMAGE = 'image'
+export const CONTROL_TEXTAREA = 'textarea'
 
 /**
  * 控件类型 → JSON Forms 认的 `options.format`。
@@ -28,7 +30,15 @@ const FORMAT_BY_CONTROL = {
   // 多选没有原生控件对应，翻成 format 只是给自定义渲染器留一个能认的标记
   // （`options.control` 在这一步会被删掉，渲染器的 tester 看不到它）。
   [CONTROL_CHECKBOX_GROUP]: 'checkbox-group',
+  // 图片字段（自定义消息）：值是一个 image_id 字符串，渲染器要自己认出来才画得出缩略图。
+  [CONTROL_IMAGE]: 'image',
+  // 多行文本：vanilla 的 MultiStringControlRenderer 认的是 ui:options.multi === true，
+  // 不是 format —— 这一项在 toJsonFormsElement 里单独补（见 LONG_TEXT_CONTROLS）。
+  [CONTROL_TEXTAREA]: 'textarea',
 }
+
+/** 需要多行文本框的控件：翻 uischema 时要额外写 options.multi = true。 */
+const LONG_TEXT_CONTROLS = new Set([CONTROL_TEXTAREA])
 
 /**
  * 把整份 uischema 翻成 JSON Forms 用的那一份（返回新对象，不改传进来的数据 ——
@@ -47,6 +57,9 @@ function toJsonFormsElement(element) {
   delete options.control
   const format = FORMAT_BY_CONTROL[control]
   if (format) options.format = format
+  // 多行文本走 vanilla 自带的 MultiStringControlRenderer：它按 multi 选项挑渲染器，
+  // 不认 format。不补这一项，textarea 会退化成单行 input（换行被压成空格）。
+  if (LONG_TEXT_CONTROLS.has(control)) options.multi = true
   return { ...element, options }
 }
 
@@ -82,6 +95,11 @@ export function splitEmptySelectOption(options) {
  */
 export function isCheckboxGroupControl(uischema) {
   return Boolean(uischema && uischema.options && uischema.options.format === 'checkbox-group')
+}
+
+/** 是不是图片控件（自定义消息的「图片」）。 */
+export function isImageControl(uischema) {
+  return Boolean(uischema && uischema.options && uischema.options.format === 'image')
 }
 
 /** uischema 里声明成多选控件的字段名。 */

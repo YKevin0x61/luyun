@@ -57,7 +57,7 @@ class FakeOpsParams(BaseModel):
     )
 
 
-# 十五类内容类型：id / 显示名 / 触发方式（按声明顺序）。前八类的来源是票面与迁移 0016
+# 十六类内容类型：id / 显示名 / 触发方式（按声明顺序）。前八类的来源是票面与迁移 0016
 # 的头注释；其余各类都是纯注册表新增（复用订阅与出站两张表，没有结构变更），
 # 新增时同步这张清单即可。只有对账差异告警两种触发方式都支持；最后新增的
 # 「厨房采购超量/低量预警」由采购单提交时入队。
@@ -66,6 +66,7 @@ EXPECTED_TOPICS = [
     ("daily_ops_report", "运营日报", ("scheduled",)),
     ("weekly_schedule", "下周排班表", ("scheduled",)),
     ("reconcile_diff", "对账差异告警", ("scheduled", "event")),
+    ("custom_message", "自定义消息", ("scheduled",)),
     ("unmapped_dish", "未映射菜品提醒", ("event",)),
     ("scraper_failure", "采集失败告警", ("event",)),
     ("hygiene_reminder", "卫生提醒", ("event",)),
@@ -90,6 +91,7 @@ EXPECTED_SCHEDULE_TIMES = {
     "daily_ops_report": "22:15",
     "weekly_schedule": "13:00",
     "reconcile_diff": "22:10",
+    "custom_message": "09:00",
 }
 SCHEDULED_TOPICS = list(EXPECTED_SCHEDULE_TIMES)
 
@@ -105,6 +107,8 @@ EXPECTED_PARAMS = {
     "daily_ops_report": {"modules": ("checkbox-group", False)},
     # 下周排班表：同样没有参数（哪天推由触发点的 weekday 决定）。
     "weekly_schedule": {},
+    # 自定义消息：正文就是自己填的文字 / 图片，两者至少一样。
+    "custom_message": {"text": ("textarea", False), "image_id": ("image", False)},
     "hygiene_photo": {
         "ref_key": ("text", True),
         "capture_id": ("text", True),
@@ -124,9 +128,9 @@ EXPECTED_PARAMS = {
     "purchase_anomaly": {"text": ("text", True)},
 }
 
-# 前端 `admin-web/src/utils/jsonFormsControls.js` 要能画出这四种；多出来的控件
+# 前端 `admin-web/src/utils/jsonFormsControls.js` 要能画出这几种；多出来的控件
 # 会让页面把「勾选模块」渲染成一个裸输入框（见 ADR 0144）。
-CONTROL_TYPES = {"time", "select", "text", "checkbox-group"}
+CONTROL_TYPES = {"time", "select", "text", "textarea", "checkbox-group", "image"}
 
 
 def _payload(topic_id: str) -> dict:
@@ -192,7 +196,7 @@ def test_only_the_photo_topic_is_marked_as_carrying_employee_photos():
     assert _payload("hygiene_reminder")["contains_employee_photos"] is False
 
 
-def test_registry_declares_the_nine_topics_in_order():
+def test_registry_declares_the_topics_in_order():
     assert [(t.id, t.name) for t in all_topics()] == [
         (row[0], row[1]) for row in EXPECTED_TOPICS
     ]
@@ -273,7 +277,7 @@ def test_each_topic_declares_exactly_the_expected_params(topic_id):
 
 
 def test_only_the_data_quality_daily_topics_support_the_scheduled_trigger():
-    """定时类**就是**这三个：销售报表、下周排班表、对账差异告警（原数据质量日报）。
+    """定时类就是这五个：销售报表、运营日报、下周排班表、对账差异告警、自定义消息。
 
     多一个或少一个都要在这里响——票 08 的定时任务表单的内容类型下拉直接来自这一层，
     注册表把承载定时任务的内容类型标成纯事件，等于把现有功能从表单里抹掉。
@@ -492,7 +496,7 @@ def test_meta_keeps_the_fields_the_old_page_reads(meta_client):
     assert payload["job_templates"][0]["schedule_time"] == "21:30"
 
 
-def test_meta_lists_the_nine_topics_with_their_schema_and_uischema(meta_client):
+def test_meta_lists_the_topics_with_their_schema_and_uischema(meta_client):
     payload = meta_client.get("/api/wecom-push/meta").json()
 
     assert [topic["id"] for topic in payload["topics"]] == [

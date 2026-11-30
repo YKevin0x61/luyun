@@ -12,7 +12,7 @@ import { api } from '../api/client'
  * `admin-web/src/composables/__tests__/useWecomPushSubscriptions.test.js`
  * 与 `tests/test_wecom_push_channels_api.py`。
  */
-export const WECOM_PUSH_API_VERSION = 'v6'
+export const WECOM_PUSH_API_VERSION = 'v8'
 
 /**
  * 订阅视图切「多选列表」的渠道数阈值。
@@ -786,20 +786,34 @@ export function jobParamsForTopic(topic, params) {
  * 归一在这一个函数里做完 —— 表单里加了一行空时间、星期选的是空串、`<input type=time>`
  * 交上来 `21:30:00`，都先变成后端认得的形状再上送。空时间的那一行直接丢掉：它只是
  * 用户点了「加一个时间」还没填，不该让保存报错。
+ *
+ * v7 起一行还可能是**指定日期**（`date: 'YYYY-MM-DD'`，一次性任务）：它与 weekday
+ * 互斥，有日期就把 weekday 置空；没有日期的那一行不带 `date` 键，形状与 v6 逐字相同。
  */
 export function normalizeJobSlots(slots) {
   return (Array.isArray(slots) ? slots : [])
-    .map((slot) => ({
-      weekday: slot && slot.weekday !== null && slot.weekday !== undefined && slot.weekday !== ''
+    .map((slot) => {
+      const date = String((slot && slot.date) || '').trim()
+      const weekday = slot && slot.weekday !== null && slot.weekday !== undefined && slot.weekday !== ''
         ? Number(slot.weekday)
-        : null,
-      time: String((slot && slot.time) || '').trim().slice(0, 5),
-    }))
+        : null
+      return {
+        // 指定日期（一次性）与「星期几」互斥：有日期就以日期为准，星期几丢掉。
+        date,
+        weekday: date ? null : weekday,
+        time: String((slot && slot.time) || '').trim().slice(0, 5),
+      }
+    })
     .filter((slot) => slot.time)
-    .map((slot) => ({
-      weekday: Number.isInteger(slot.weekday) ? slot.weekday : null,
-      time: slot.time,
-    }))
+    .map((slot) => {
+      const row = {
+        weekday: Number.isInteger(slot.weekday) ? slot.weekday : null,
+        time: slot.time,
+      }
+      // 只有指定日期的那一行才带 date 键：普通触发点的形状与 v6 逐字相同。
+      if (slot.date) row.date = slot.date
+      return row
+    })
 }
 
 /** 新建任务时的那一行：时间与星期取注册表的默认值（周排班是「每周日 13:00」）。 */
@@ -816,7 +830,9 @@ export function defaultJobSlots(topic) {
  * 是同一份内容的两次投递。`schedule_time` 仍带上第一条，只为兼容还没升级的旧后端。
  * 收件人不在请求体里 —— 它由该内容类型的订阅决定，带上旧的 `webhook_id` 会被明确拒绝。
  */
-export function jobPayload({ name = '', topicId = '', params = {}, slots = [], notes = '', enabled = true } = {}, topics = []) {
+export function jobPayload({
+  name = '', topicId = '', params = {}, slots = [], notes = '', enabled = true, mentionAll = false,
+} = {}, topics = []) {
   const topic = (topics || []).find((item) => item.id === topicId)
   let rows = normalizeJobSlots(slots)
   if (!rows.length) {
@@ -833,6 +849,8 @@ export function jobPayload({ name = '', topicId = '', params = {}, slots = [], n
     schedule_time: rows.length ? rows[0].time : '',
     enabled: !!enabled,
     notes: String(notes || '').trim(),
+    // v8：发送时 @所有人。存在任务上（不是内容参数里）—— 同一份内容发两个点，两个点都要 @。
+    mention_all: !!mentionAll,
   }
 }
 
@@ -893,6 +911,10 @@ export function sendNowConfirmText({
   targetNames = [],
   kind = 'text',
   staleReason = '',
+  textBytes = null,
+  imageBytes = null,
+  mentionAll = false,
+  mentionText = '',
 } = {}) {
   const typeLabel = job?.topic_name || '推送内容'
   const targets = Number(job?.target_count) || 0
@@ -904,6 +926,11 @@ export function sendNowConfirmText({
 
   const size = Number(bytes) || 0
   const isImage = kind === 'image'
+  // v7：图与字可以同时有（自定义消息）。两样各有自己的上限，所以分开报字节数 ——
+  // 只说「共 12000 字节」的话，店长看不出是图超了还是字要拆成几条。
+  const hasText = Boolean(String(content || '').trim())
+  const textSize = textBytes === null || textBytes === undefined ? size : Number(textBytes) || 0
+  const imageSize = imageBytes === null || imageBytes === undefined ? size : Number(imageBytes) || 0
   // 预览失效（票 01）：预览已经和当前任务 / 参数对不上，正文是**上一条**的。这时绝不
   // 能给「正文首行」—— 拿别人的正文当这次要发的东西，比不给更危险。
   const stale = String(staleReason || '').trim()
@@ -916,9 +943,25 @@ export function sendNowConfirmText({
     lines.push('注意：当前没有预览内容，将按任务配置现算后发送，你没有核对过正文。')
   }
   if (isImage) {
-    lines.push(`这次发的是一张图片消息，${size} / ${WECOM_IMAGE_LIMIT} 字节。`)
+    lines.push(`这次发的是一张图片消息，${imageSize} / ${WECOM_IMAGE_LIMIT} 字节。`)
+    if (hasText) {
+      // 图与字是两条企微消息（图片消息带不了说明文字），顺序是先图后字。
+      lines.push(`后面紧跟一条文字消息，${textSize} / 2048 字节。`)
+    }
   } else {
-    lines.push(`消息大小 ${size} / 2048 字节。`)
+    // 纯文字（含「预览为空 / 失效」那些情况）：字节数照报，正文首行由下面那段按 stale 决定。
+    lines.push(`消息大小 ${textSize} / 2048 字节。`)
+  }
+  // v8：@所有人。图片消息带不了 mention，所以只发图时后端会**多补一条文字**来挂 @；
+  // 确认框要把这条说清楚，否则店长以为群里只多了一张图。
+  if (mentionAll) {
+    const companion = String(mentionText || '').trim()
+    lines.push(companion
+      ? `图片后面会补一条「${companion}」的文字，用来 @所有人。`
+      : '发送时会在末尾 @所有人。')
+  }
+  if (hasText) {
+    // 预览失效时绝不回显正文首行（票 01）：那一行属于上一条任务 / 上一版参数。
     const head = stale
       ? ''
       : String(content || '').split('\n').map((line) => line.trim()).find(Boolean)
@@ -974,7 +1017,12 @@ export function useWecomPush() {
   const previewContent = ref('')
   // 图片类内容（下周排班表）预览的 data URL：文本预览框对它是空的，页面按 kind 分支。
   const previewImage = ref('')
-  const previewMeta = ref({ bytes: 0, chunkCount: 1, kind: 'text', limit: 2048 })
+  const previewMeta = ref({
+    bytes: 0, chunkCount: 1, kind: 'text', limit: 2048,
+    hasImage: false, hasText: false, textBytes: 0, imageBytes: 0,
+    textLimit: 2048, imageLimit: WECOM_IMAGE_LIMIT,
+    mentionAll: false, mentionText: '',
+  })
   // 预览失效原因（票 01）：预览与「选中的任务 + 表单里这份参数」严格绑定。三者一旦
   // 对不上就清空预览并记下原因 —— 否则店长会看着 A 的正文、按下去发的却是 B，而这条
   // 消息撤回不了。空串表示「预览有效（或还没预览过）」。
@@ -998,7 +1046,10 @@ export function useWecomPush() {
   }
   function emptyJobForm() {
     // `slots` 是触发点列表（v6）：选内容类型后按它的默认时间铺一行，之后可以再加。
-    return { id: '', name: '', topic_id: '', params: {}, slots: [], notes: '', enabled: true }
+    return {
+      id: '', name: '', topic_id: '', params: {}, slots: [], notes: '', enabled: true,
+      mention_all: false,
+    }
   }
 
   function resetChannelForm() { Object.assign(channelForm, emptyChannelForm()) }
@@ -1383,6 +1434,7 @@ export function useWecomPush() {
       ),
       notes: item.notes || '',
       enabled: !!item.enabled,
+      mention_all: !!item.mention_all,
     })
   }
 
@@ -1420,6 +1472,7 @@ export function useWecomPush() {
       slots: jobForm.slots,
       notes: jobForm.notes,
       enabled: jobForm.enabled,
+      mentionAll: jobForm.mention_all,
     }, meta.value.topics)
     const data = await api[id ? 'put' : 'post'](
       id ? `/api/wecom-push/jobs/${id}` : '/api/wecom-push/jobs', payload)
@@ -1446,7 +1499,12 @@ export function useWecomPush() {
   function invalidatePreview(reason = '预览已失效，请重新预览') {
     previewContent.value = ''
     previewImage.value = ''
-    previewMeta.value = { bytes: 0, chunkCount: 1, kind: 'text', limit: 2048 }
+    previewMeta.value = {
+      bytes: 0, chunkCount: 1, kind: 'text', limit: 2048,
+      hasImage: false, hasText: false, textBytes: 0, imageBytes: 0,
+      textLimit: 2048, imageLimit: WECOM_IMAGE_LIMIT,
+      mentionAll: false, mentionText: '',
+    }
     previewStaleReason.value = reason
   }
 
@@ -1465,16 +1523,29 @@ export function useWecomPush() {
   async function previewSelectedJob() {
     if (!selectedJobId.value) throw new Error('请先选择任务')
     const data = await api.post(`/api/wecom-push/jobs/${selectedJobId.value}/preview`, {})
-    // 预览与实际投递是同一条渲染路径：后端给图就显示图、给文字就显示文字。图片的
-    // `content` 是空串，页面必须按 `kind` 分支，否则会把「一张图」显示成「空内容」。
-    const kind = data.kind === 'image' ? 'image' : 'text'
-    previewImage.value = kind === 'image' ? (data.image_data_url || '') : ''
-    previewContent.value = kind === 'image' ? '' : (data.content || '')
+    // 预览与实际投递是同一条渲染路径：后端给图就显示图、给文字就显示文字。v7 起
+    // **两样可以同时有**（自定义消息「图 + 一段话」）：`hasImage` / `hasText` 各自独立，
+    // 页面按这两项分别渲染，而不是按 kind 二选一 —— kind 只表示「这次主要发什么」。
+    const hasImage = Boolean(data.has_image) || data.kind === 'image'
+    const hasText = data.has_text === undefined
+      ? Boolean(String(data.content || '').trim())
+      : Boolean(data.has_text)
+    previewImage.value = hasImage ? (data.image_data_url || '') : ''
+    previewContent.value = hasText ? (data.content || '') : ''
     previewMeta.value = {
       bytes: data.byte_length || 0,
       chunkCount: data.chunk_count || 1,
-      kind,
-      limit: data.limit || (kind === 'image' ? WECOM_IMAGE_LIMIT : 2048),
+      kind: hasImage ? 'image' : 'text',
+      limit: data.limit || (hasImage ? WECOM_IMAGE_LIMIT : 2048),
+      hasImage,
+      hasText,
+      textBytes: data.text_byte_length || 0,
+      imageBytes: data.image_byte_length || 0,
+      textLimit: data.text_limit || 2048,
+      imageLimit: data.image_limit || WECOM_IMAGE_LIMIT,
+      // v8：@所有人。mentionText 非空表示「只发图，后端会补这条文字来挂 @」。
+      mentionAll: Boolean(data.mention_all),
+      mentionText: data.mention_text || '',
     }
     // 重新预览过，失效标记就清掉（票 01）：现在这份预览就是当前任务 / 参数的。
     previewStaleReason.value = ''

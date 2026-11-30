@@ -20,6 +20,7 @@ import PushParamsForm from '../components/wecom/PushParamsForm.vue'
 import LuyunCheckbox from '../components/ui/LuyunCheckbox.vue'
 import LuyunSelect from '../components/ui/LuyunSelect.vue'
 import LuyunTimePicker from '../components/ui/LuyunTimePicker.vue'
+import LuyunDatePicker from '../components/ui/LuyunDatePicker.vue'
 
 // 页内 tab：**路径不变**（页面清单契约保持绿），只把当前 tab 记进 URL 的 `?tab=`（票 02）。
 //「变更历史」是票 11 的第五个 tab。
@@ -123,6 +124,36 @@ function flash(msg, type = 'info') {
  */
 const channelsLoading = computed(() => loading.value && !channels.value.length)
 const groupsLoading = computed(() => loading.value && !groups.value.length)
+
+/**
+ * 页头右上角的三块数：这一页现在是什么状态，不用切 tab 也看得见。
+ *
+ * 首屏还没回来时写「—」而不是 0 —— 「0 个渠道」是"确实没有"，会让人去新建一个
+ * 已经存在的渠道（与 U4 的空态口径一致）。数字本身点得动，直接去对应的 tab。
+ */
+const heroStats = computed(() => [
+  {
+    id: 'channels',
+    label: '启用渠道',
+    value: channelsLoading.value ? '—' : channels.value.filter((item) => item.enabled).length,
+    unit: '个',
+    hint: channelsLoading.value ? '加载中' : `共 ${channels.value.length} 个`,
+  },
+  {
+    id: 'jobs',
+    label: '运行任务',
+    value: channelsLoading.value ? '—' : jobs.value.filter((item) => item.enabled && !item.one_off_finished).length,
+    unit: '条',
+    hint: `共 ${jobs.value.length} 条 · 含一次性`,
+  },
+  {
+    id: 'logs',
+    label: '发送记录',
+    value: loading.value && !deliveries.rows.length ? '—' : deliveries.total,
+    unit: '条',
+    hint: '最近入库的记录',
+  },
+])
 
 /** 页顶错误条上的「重试」：三份首屏数据 + 发送记录一起重拉（口径在 composable 里）。 */
 async function handleRetryLoad() {
@@ -276,8 +307,17 @@ const sendReady = computed(() => canSendNow({
   // 「立即发送」会在预览明明显示了图的情况下一直是灰的。
   hasImage: Boolean(previewImage.value),
 }))
-// 预览是不是一张图：图片没有正文可复制，字节上限也走 2MB 那条（不是 2048）。
-const previewIsImage = computed(() => previewMeta.value.kind === 'image' && Boolean(previewImage.value))
+// 预览里图与字各自独立（v7 起两样可以同时有）：字节上限也不一样 —— 图 2MB、文字 2048。
+const previewHasImage = computed(() => Boolean(previewMeta.value.hasImage && previewImage.value))
+const previewHasText = computed(() => Boolean(previewMeta.value.hasText && previewContent.value))
+
+/** 字节数给人看：图片动辄几十万字节，按 B / KB / MB 报比一长串数字好读。 */
+function formatBytes(bytes) {
+  const value = Number(bytes) || 0
+  if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(2)} MB`
+  if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${value} B`
+}
 // 这次会发给哪些群（U7）：名字从订阅矩阵里取，判据在 composable（名字数与
 // `target_count` 对不上时给空数组，确认框退回只说数量）。
 const sendTargetNames = computed(() => sendNowTargetNames({
@@ -625,8 +665,14 @@ async function handleSend() {
     content: previewContent.value,
     targetNames: sendTargetNames.value,
     kind: previewMeta.value.kind,
+    // 图与字的上限不同，分开报（v7）：只看总字节数看不出是图要压还是文字要拆条。
+    textBytes: previewMeta.value.textBytes,
+    imageBytes: previewMeta.value.imageBytes,
     // 预览失效时确认框不能给出正文首行（票 01）：那一行属于上一条任务 / 上一版参数。
     staleReason: previewStaleReason.value,
+    // v8：@所有人。只发图时后端会补一条文字来挂 @，确认框要提前说清楚。
+    mentionAll: previewMeta.value.mentionAll,
+    mentionText: previewMeta.value.mentionText,
   })
   if (!window.confirm(text)) return
   const job = selectedJob.value
@@ -758,15 +804,54 @@ function handlePickJobTopic(topicId) {
 // 前端先拦住能少一趟 400；后端仍然会校验（另有 422 的静态上限）。
 const SLOT_LIMIT = 12
 const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+/** 「哪天」这一格选的是「指定日期」时用的哨兵值（与 weekday 的 0-6 / 空串分开）。 */
+const DATE_SLOT = 'date'
 const weekdaySlotChoices = [
   { value: '', label: '每天' },
   ...WEEKDAY_LABELS.map((label, day) => ({ value: day, label })),
+  // v7：指定日期 = 一次性，发完这一条任务就自动停用。
+  { value: DATE_SLOT, label: '指定日期' },
 ]
+
+/** 本地日历日（yyyy-MM-dd）：与后端「消息真正发出的那个日历日」同一把尺子，不做时区换算。 */
+function localDateIso(offsetDays = 0) {
+  const day = new Date()
+  day.setDate(day.getDate() + offsetDays)
+  const pad = (value) => String(value).padStart(2, '0')
+  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`
+}
+/** 日期选择器最早只能选今天：选昨天等于永远不发。 */
+const slotMinDate = computed(() => localDateIso(0))
+
+/** 这一行现在是哪种「哪天」：有日期就是指定日期，否则是星期几（空串 = 每天）。 */
+function slotMode(slot) {
+  if (slot && slot.date) return DATE_SLOT
+  return slot && slot.weekday !== null && slot.weekday !== undefined ? slot.weekday : ''
+}
+
+/**
+ * 换「哪天」的形态。
+ *
+ * 日期与星期是互斥的两套口径（后端也这么判）：切到「指定日期」时把 weekday 清空、
+ * 给一个明天做起点（今天多半已经过了要发的钟点，选今天等于建一条不会发的任务）；
+ * 切回星期时把 date 清掉 —— 留着 date 会让下拉显示「每天」而实际按旧日期发。
+ */
+function setSlotMode(slot, value) {
+  if (value === DATE_SLOT) {
+    slot.date = slot.date || localDateIso(1)
+    slot.weekday = null
+    return
+  }
+  slot.date = ''
+  slot.weekday = value === '' ? null : Number(value)
+}
 function addJobSlot() {
   if (jobForm.slots.length >= SLOT_LIMIT) return
   const last = jobForm.slots[jobForm.slots.length - 1]
-  // 新行沿用上一行的时刻与星期：多数人多半只想再加一个别的钟点，先给个能改的起点。
-  jobForm.slots.push({ weekday: last ? last.weekday : null, time: last ? last.time : '' })
+  // 新行沿用上一行的时刻：多数人多半只想再加一个别的钟点，先给个能改的起点。
+  // 「哪天」不沿用（尤其是指定日期 —— 两个一次性点撞在同一天基本不是想要的），
+  // 默认回到「每天」，要指定日期再自己选。
+  jobForm.slots.push({ weekday: null, date: '', time: last ? last.time : '' })
 }
 function removeJobSlot(index) {
   // 至少留一行：全删光后表单会变成「没有推送时间」，保存只能报错。
@@ -791,7 +876,30 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div style="display:flex;flex-direction:column;gap:12px">
+  <div class="wp-page">
+    <!-- 页头：这一页是做什么的 + 现在什么状态。原来的页面一打开就是表单与表格，
+         没有一个「总览」的位置；渠道/任务/记录三块数放在这里，点一下就去对应 tab。 -->
+    <header class="wp-hero">
+      <div class="wp-hero__intro">
+        <div class="wp-eyebrow">WECOM PUSH · 企业微信</div>
+        <h1 class="wp-hero__title">推送中心</h1>
+        <p class="wp-hero__sub">经营报表、门店提醒和自定义消息，按时发到该收的群。渠道、订阅、定时任务与发送记录都在这一页。</p>
+      </div>
+      <div class="wp-hero__stats">
+        <button
+          v-for="stat in heroStats"
+          :key="stat.id"
+          class="wp-stat"
+          type="button"
+          :aria-label="`${stat.label} ${stat.value} ${stat.unit}，去${stat.label}页`"
+          @click="handleSwitchTab(stat.id)"
+        >
+          <span class="wp-stat__label">{{ stat.label }}</span>
+          <span class="wp-stat__value">{{ stat.value }}<span class="wp-stat__unit">{{ stat.unit }}</span></span>
+          <span class="wp-stat__hint">{{ stat.hint }}</span>
+        </button>
+      </div>
+    </header>
     <!-- 加载失败：只给人话 + 重试，技术原文折叠进「详情」（U5）。后端 5xx 的 detail 是
          英文的 `Internal Server Error`，直接透传给店长等于没说。 -->
     <div v-if="error" class="dash-error-banner wp-load-error">
@@ -816,7 +924,7 @@ onMounted(async () => {
     <!-- toast 只是辅助（票 05）：真正的发送结果在「本次发送」卡上，这里让读屏也能听到。 -->
     <div
       v-if="toastMsg"
-      class="badge"
+      class="badge wp-toast"
       role="status"
       aria-live="polite"
       :style="toastType === 'error' ? 'color:var(--red);border-color:var(--red)' : 'color:var(--green);border-color:var(--green)'"
@@ -827,7 +935,7 @@ onMounted(async () => {
     <!-- 页内 tab 条：390 下 5 个标签 + 版本徽章抢同一行，标签会被压成「渠 道」这种
          竖排（D4）。所以标签进一个可横向滚动的行、版本徽章窄屏让位（不匹配时页顶
          有专门的提示条），见 <style scoped> 里的 .wp-tabbar / .wp-api-version。 -->
-    <div class="view-tabs">
+    <div class="view-tabs wp-toolbar">
       <div class="wp-tabbar luyun-scrollbar">
         <button
           v-for="tab in TABS"
@@ -842,17 +950,12 @@ onMounted(async () => {
     </div>
 
     <!-- ═══ 渠道 ══════════════════════════════════════════════════════════ -->
-    <div v-if="activeTab === 'channels'" class="grid" style="grid-template-columns: minmax(280px, 420px) minmax(0, 1fr)">
-      <div style="display:flex;flex-direction:column;gap:12px">
-        <!-- 渠道地址 -->
-        <div class="card">
-          <div class="panel-title" style="display:flex;justify-content:space-between">
-            <span>渠道</span>
-            <!-- 数据没回来时说「加载中…」，不说「0 个」——后者是"确实一个都没有"（U4）。 -->
-            <span style="color:var(--text-dim);font-size:var(--fs-12)">
-              {{ channelsLoading ? '加载中…' : `${channels.length} 个` }}
-            </span>
-          </div>
+    <div v-if="activeTab === 'channels'" class="grid wp-channels-grid">
+      <!-- 渠道表单 -->
+      <div class="card">
+        <div class="panel-title">
+          <span>渠道设置</span>
+        </div>
           <form @submit.prevent="handleSaveChannel" style="display:flex;flex-direction:column;gap:10px">
             <div class="badge" :style="isEditingChannel ? 'color:var(--yellow);border-color:var(--yellow)' : ''">
               {{ isEditingChannel ? `正在编辑：${channelForm.name}` : '新增渠道' }}
@@ -893,8 +996,18 @@ onMounted(async () => {
               <button class="btn" type="button" @click="resetChannelForm">清空 / 新增</button>
             </div>
           </form>
+      </div>
 
-          <div style="display:flex;flex-direction:column;gap:8px;margin-top:12px">
+      <!-- 渠道列表 -->
+      <div class="card">
+        <div class="panel-title" style="display:flex;justify-content:space-between">
+          <span>渠道</span>
+          <!-- 数据没回来时说「加载中…」，不说「0 个」——后者是"确实一个都没有"（U4）。 -->
+          <span style="color:var(--text-dim);font-size:var(--fs-12)">
+            {{ channelsLoading ? '加载中…' : `${channels.length} 个` }}
+          </span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px">
             <div v-if="channelsLoading" class="wp-skeleton" role="status" aria-live="polite" aria-label="正在加载渠道">
               <span class="wp-skeleton__line"></span>
               <span class="wp-skeleton__line"></span>
@@ -940,12 +1053,10 @@ onMounted(async () => {
             </div>
           </div>
         </div>
-      </div>
 
-      <div style="display:flex;flex-direction:column;gap:12px">
-        <!-- 群组与成员 -->
-        <div class="card">
-          <div class="panel-title" style="display:flex;justify-content:space-between">
+      <!-- 群组与成员 -->
+      <div class="card">
+        <div class="panel-title" style="display:flex;justify-content:space-between">
             <span>渠道群组</span>
             <span style="color:var(--text-dim);font-size:var(--fs-12)">
               {{ groupsLoading ? '加载中…' : `${groups.length} 个` }}
@@ -1023,7 +1134,6 @@ onMounted(async () => {
             </div>
           </div>
         </div>
-      </div>
     </div>
 
     <!-- ═══ 订阅 ══════════════════════════════════════════════════════════ -->
@@ -1278,19 +1388,37 @@ onMounted(async () => {
             <div class="form-row">
               <label>推送时间</label>
               <div class="wp-slot-list">
-                <div v-for="(slot, index) in jobForm.slots" :key="index" class="wp-slot-row">
+                <div
+                  v-for="(slot, index) in jobForm.slots"
+                  :key="index"
+                  class="wp-slot-row"
+                  :class="{ 'is-one-off': Boolean(slot.date) }"
+                >
                   <LuyunSelect
-                    :model-value="slot.weekday ?? ''"
+                    class="wp-slot-mode"
+                    :model-value="slotMode(slot)"
                     :options="weekdaySlotChoices"
-                    :aria-label="`第 ${index + 1} 个推送时间的星期`"
-                    @update:model-value="slot.weekday = $event === '' ? null : $event"
+                    :aria-label="`第 ${index + 1} 个推送时间的日期`"
+                    @update:model-value="setSlotMode(slot, $event)"
+                  />
+                  <!-- 指定日期（一次性）：日期排在时刻前面，读起来就是「2026-12-01 09:00」。
+                       放不下一行 —— 日期控件要 ~130px 才不把日期截成「2026-12-」，所以
+                       一次性行改成两行（日期 / 时刻），见 .wp-slot-row.is-one-off。 -->
+                  <LuyunDatePicker
+                    v-if="slot.date"
+                    v-model="slot.date"
+                    :dark="false"
+                    :min-date="slotMinDate"
+                    :aria-label="`第 ${index + 1} 个推送时间的日期`"
+                    class="wp-slot-date"
                   />
                   <LuyunTimePicker
                     v-model="slot.time"
+                    class="wp-slot-time"
                     :aria-label="`第 ${index + 1} 个推送时刻`"
                   />
                   <button
-                    class="btn btn-sm"
+                    class="btn btn-sm wp-slot-del"
                     type="button"
                     :disabled="jobForm.slots.length <= 1"
                     @click="removeJobSlot(index)"
@@ -1327,6 +1455,14 @@ onMounted(async () => {
             <div class="form-row">
               <label for="wp-job-notes">备注</label>
               <textarea id="wp-job-notes" class="input" v-model="jobForm.notes" maxlength="200" placeholder="可选" style="min-height:74px;resize:vertical"></textarea>
+            </div>
+            <label class="luyun-check-row">
+              <LuyunCheckbox v-model="jobForm.mention_all" /> 发送时 @所有人
+            </label>
+            <!-- 企微的图片消息没有 @ 字段（v8）：只发图时后端会多补一条「见上图」的文字来挂 @。
+                 这不是隐藏行为，勾选时就在这里说清，否则群里会莫名多一条消息。 -->
+            <div v-if="jobForm.mention_all" class="wp-job-hint">
+              企微只有文字消息能 @ 人：只发图的任务会在图片后面自动补一条「见上图」的文字来 @所有人。
             </div>
             <label class="luyun-check-row">
               <LuyunCheckbox v-model="jobForm.enabled" /> 启用定时推送
@@ -1366,13 +1502,24 @@ onMounted(async () => {
             >
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
                 <strong style="font-size:var(--fs-13)">{{ item.name }}</strong>
-                <span class="badge" :style="item.enabled ? 'color:var(--green);border-color:var(--green)' : ''">{{ item.enabled ? (item.schedule_text || item.schedule_time) : '停用' }}</span>
+                <!-- 一次性任务发完就自动停用（后端 dispatch 收尾），但它不是「被停用」，
+                     所以徽章要分三种：已完成 / 停用 / 正常的推送时间。 -->
+                <span
+                  v-if="item.one_off_finished"
+                  class="badge wp-badge-done"
+                >已完成（一次性）</span>
+                <span
+                  v-else
+                  class="badge"
+                  :style="item.enabled ? 'color:var(--green);border-color:var(--green)' : ''"
+                >{{ item.enabled ? (item.schedule_text || item.schedule_time) : '停用' }}</span>
               </div>
               <div style="color:var(--text-dim);font-size:var(--fs-12)">内容类型：{{ item.topic_name || item.topic_id }}</div>
               <!-- 收件人来自订阅（票 08）：卡片说清这类内容当前有几个群会收到，而不是某个群名。
                    一个都没有时直接写出来 —— 否则店长会以为任务照发。 -->
               <div style="color:var(--text-dim);font-size:var(--fs-12)">
                 订阅目标：{{ item.target_count ? `${item.target_count} 个群` : '暂无群订阅，不会投递' }}
+                <span v-if="item.mention_all" class="badge wp-job-mention">@所有人</span>
               </div>
               <div style="color:var(--text-dim);font-size:var(--fs-12);display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                 <!-- 一天可以有多个点，只报日期看不出是哪个点发的（v6）→ 报具体时刻；
@@ -1382,7 +1529,7 @@ onMounted(async () => {
                      第二天才自动恢复。只看「上次发送」时，今天还没到点与今天漏了
                      长得一模一样，所以两种都说一句；真漏了才用警示色，并点名是哪个时刻。 -->
                 <span
-                  v-if="jobMissedLabel(item) || jobTodayStateLabel(item.today_state)"
+                  v-if="!item.one_off_finished && (jobMissedLabel(item) || jobTodayStateLabel(item.today_state))"
                   class="badge"
                   :style="item.today_state === 'missed' ? 'color:var(--yellow);border-color:var(--yellow)' : ''"
                 >{{ jobMissedLabel(item) || jobTodayStateLabel(item.today_state) }}</span>
@@ -1415,18 +1562,28 @@ onMounted(async () => {
               >立即发送</button>
               <button
                 class="btn btn-sm"
-                :disabled="previewIsImage || !previewContent"
-                :title="previewIsImage ? '图片消息没有正文可复制' : ''"
+                :disabled="!previewHasText"
+                :title="previewHasText ? '' : '这次没有文字正文可复制'"
                 @click="copyPreview"
               >复制</button>
             </div>
           </div>
           <div style="display:flex;justify-content:space-between;color:var(--text-dim);font-size:var(--fs-12);margin-bottom:8px">
             <span>{{ selectedJob ? `当前任务：${selectedJob.name}` : '请选择任务' }}</span>
+            <!-- 图与字各有各的上限：分开报，否则「共 12 万字节」看不出是图要压还是文字要拆条。 -->
             <span :style="previewMeta.chunkCount > 1 ? 'color:var(--yellow)' : ''">
-              <template v-if="previewIsImage">{{ previewMeta.bytes }} / {{ previewMeta.limit }} 字节 · 一条图片消息</template>
+              <template v-if="previewHasImage && previewHasText">
+                图片 {{ formatBytes(previewMeta.imageBytes) }} / 2 MB · 文字 {{ previewMeta.textBytes }} / 2048 字节
+                {{ previewMeta.chunkCount > 1 ? ` · 发送时共 ${previewMeta.chunkCount} 条` : '' }}
+                {{ previewMeta.mentionAll ? ' · @所有人' : '' }}
+              </template>
+              <template v-else-if="previewHasImage">
+                图片 {{ formatBytes(previewMeta.imageBytes) }} / 2 MB · 一条图片消息
+                {{ previewMeta.mentionAll ? ' · @所有人（另补一条文字）' : '' }}
+              </template>
               <template v-else>
                 {{ previewMeta.bytes }} / 2048 字节{{ previewMeta.chunkCount > 1 ? ` · 发送时拆为 ${previewMeta.chunkCount} 条` : '' }}
+                {{ previewMeta.mentionAll ? ' · @所有人' : '' }}
               </template>
             </span>
           </div>
@@ -1435,12 +1592,21 @@ onMounted(async () => {
                以为按钮坏了。 -->
           <div v-if="previewStaleReason" class="wp-preview-stale">{{ previewStaleReason }}</div>
           <!-- 预览与实际外发是同一条渲染路径：后端给图就显示图。图片按原比例缩到面板宽，
-               不裁不放大 —— 店长要看的是"这周末谁上班"，不是缩略图本身。 -->
-          <div v-if="previewIsImage" class="wp-preview-image">
-            <img :src="previewImage" alt="消息预览图片（下周排班表）" />
+               不裁不放大 —— 店长要看的是"这周末谁上班"，不是缩略图本身。
+               v7 起图与字可以同时有（自定义消息）：两样一起显示，顺序就是外发顺序 ——
+               先图后字，因为企微的图片消息带不了说明文字。 -->
+          <div v-if="previewHasImage" class="wp-preview-image">
+            <img :src="previewImage" alt="消息预览图片" />
+          </div>
+          <div v-if="previewHasImage && previewHasText" class="wp-preview-order">
+            上面这张图先发，紧接着发下面这段文字：
+          </div>
+          <!-- 只发图 + @所有人（v8）：补的那条文字不在上面这段说明里，单独说一句。 -->
+          <div v-if="previewMeta.mentionText && !previewHasText" class="wp-preview-order">
+            图片发完后会自动补一条「{{ previewMeta.mentionText }}」的文字，用来 @所有人：
           </div>
           <textarea
-            v-else
+            v-if="previewHasText || !previewHasImage"
             id="wp-job-preview"
             class="input"
             readonly
@@ -1680,7 +1846,7 @@ onMounted(async () => {
       </div>
       <p style="color:var(--text-dim);font-size:var(--fs-12);margin:0 0 8px">
         渠道、群组与成员、订阅、任务的每一次变更都留一条记录：谁、什么时候、改了什么。
-        与「发送记录」不同，变更历史**长期保留**，不会被自动清理。
+        与「发送记录」不同，变更历史<strong>长期保留</strong>，不会被自动清理。
       </p>
 
       <!-- 筛选：对象类型（选项来自读接口，加一种对象类型只改后端）+ 分页 -->
@@ -1813,6 +1979,14 @@ onMounted(async () => {
   .grid { grid-template-columns: minmax(0, 1fr) !important; }
   /* 卡片本身也要能收缩：块级子元素的 min-width 默认是 0。 */
   .grid > div > * { min-width: 0; }
+
+  /* 浅色页头在单列档改成上下排：标题占整行，三块数均分一行。
+     选择器带 .wp-page 是为了压过后面的基础样式（基础样式定义在文件末尾）。 */
+  .wp-page { gap: 12px; }
+  .wp-page .wp-hero { flex-direction: column; align-items: stretch; padding: 16px; }
+  .wp-page .wp-hero__stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .wp-page .wp-stat { min-width: 0; }
+  .wp-page .wp-toolbar { margin-left: -4px; margin-right: -4px; padding-left: 4px; padding-right: 4px; }
 }
 
 /* 渠道卡片的标题行（名称 + 启用/未订阅徽章）：桌面档是左右各一边，窄屏
@@ -1835,6 +2009,16 @@ onMounted(async () => {
   .wp-hook-head { justify-content: flex-start; }
   .wp-hook-name { flex: 1 1 100%; }
   .wp-hook-badges { flex: 1 1 100%; }
+
+  /* 390 下页头的三块数仍然横排：压缩内边距与字号，隐藏「共 N 条」这类补充说明。
+     带 .wp-page 同样是为了压过文件末尾的基础样式。 */
+  .wp-page .wp-hero { padding: 14px; }
+  .wp-page .wp-hero__title { font-size: var(--fs-20); }
+  .wp-page .wp-hero__sub { font-size: var(--fs-12); }
+  .wp-page .wp-stat { padding: 8px 10px; }
+  .wp-page .wp-stat__value { font-size: var(--fs-20); }
+  .wp-page .wp-stat__hint { display: none; }
+  .wp-page :deep(.card) { padding: 14px; }
 }
 
 /* 订阅矩阵：零订阅的行整行高亮（页顶还有一条提示条，两处说的是同一件事）。 */
@@ -1896,6 +2080,9 @@ onMounted(async () => {
   color: var(--text-dim);
 }
 
+/* 任务卡「订阅目标」行尾的 @所有人 徽章：跟在渠道数后面，别贴着字数。 */
+.wp-job-mention { margin-left: 6px; }
+
 /* 推送时间列表（v6）：一条任务可以有好几个触发点，每行「星期 + 时刻 + 删除」。
    星期列定宽、时刻列吃满，删除按钮按内容宽 —— 行与行之间对齐才不会看成两条记录。 */
 .wp-slot-list { display: flex; flex-direction: column; gap: 6px; }
@@ -1904,6 +2091,27 @@ onMounted(async () => {
   grid-template-columns: 84px minmax(0, 1fr) auto;
   gap: 6px;
   align-items: center;
+}
+/* 一次性行不挤成一行：日期控件在 ~120px 里会把「2026-12-01」截成「2026-12-」，
+   所以让日期与时刻上下两行，左侧「指定日期」与右侧删除各自跨两行居中。 */
+.wp-slot-row.is-one-off {
+  grid-template-columns: 100px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "mode date del"
+    "mode time del";
+}
+.wp-slot-row.is-one-off .wp-slot-mode { grid-area: mode; }
+.wp-slot-row.is-one-off .wp-slot-date { grid-area: date; width: 100%; }
+/* 时刻跟日期左对齐、不拉满：一行 09:00 摊到 200px 宽会像漏了控件。 */
+.wp-slot-row.is-one-off .wp-slot-time { grid-area: time; width: 120px; justify-self: start; }
+.wp-slot-row.is-one-off .wp-slot-del { grid-area: del; }
+/* 「已完成（一次性）」徽章：比正常的时间徽章弱一档，但它不是「停用」。 */
+.wp-badge-done { color: var(--text-dim); }
+/* 图 + 字两条消息时的顺序提示：外发顺序就是屏幕上的顺序。 */
+.wp-preview-order {
+  margin: 10px 0 6px;
+  font-size: var(--fs-12);
+  color: var(--text-dim);
 }
 .wp-slot-row .select,
 .wp-slot-row .input { width: 100%; min-width: 0; }
@@ -2212,4 +2420,259 @@ onMounted(async () => {
 }
 /* 只缩不放：排班图 880px 比面板窄时按原尺寸显示，放大到面板宽反而会糊。 */
 .wp-preview-image img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+
+/* ══ 浅色皮肤 · 专业科技（2026-11-30）══════════════════════════════════════
+   这一页单独走浅色：冷灰蓝底、白卡、信息密、数字等宽。做法是**只在本页作用域**
+   把语义令牌回指到 theme.css 里的 --push-*，全局 card / input / badge / 表格
+   都按令牌走，于是它们不用逐条改；只有卡片背景是硬编码的 rgba，必须覆盖。
+   不动 theme.css 的 :root，后台其余页面仍然是暗色。 */
+.wp-page {
+  --bg: var(--push-bg);
+  --card: var(--push-surface);
+  --card2: var(--push-surface-muted);
+  --border: var(--push-line);
+  --text: var(--push-ink);
+  --text-dim: var(--push-ink-muted);
+  --accent: var(--push-primary);
+  --green: var(--push-ok);
+  --red: var(--push-danger);
+  --yellow: var(--push-warn);
+  --cyan: var(--push-info);
+  --blue: var(--push-primary);
+  --surface-0: var(--push-bg);
+  --surface-1: var(--push-surface);
+  --surface-2: var(--push-surface-muted);
+  --ink: var(--push-ink);
+  --ink-dim: var(--push-ink-muted);
+  --ink-faint: var(--push-ink-muted);
+  --edge: var(--push-line);
+  --action: var(--push-primary);
+  --action-soft: hsl(225 91% 55% / 0.08);
+  --paper-shadow: var(--push-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 8px;
+  color: var(--push-ink);
+  font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 页头：左标题、右三块数。数字是主信息，所以用 24px / 600；单位与说明退到次要色。 */
+.wp-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 20px 22px;
+  background: linear-gradient(120deg, var(--push-surface) 0%, var(--push-surface-muted) 100%);
+  border: 1px solid var(--push-line);
+  border-left: 3px solid var(--push-accent);
+  border-radius: 8px;
+  box-shadow: var(--push-shadow);
+}
+.wp-hero__intro { min-width: 0; }
+.wp-eyebrow {
+  color: var(--push-accent);
+  font-size: var(--fs-11);
+  font-weight: 700;
+  letter-spacing: 0.12em;
+}
+.wp-hero__title {
+  margin: 4px 0 6px;
+  color: var(--push-ink);
+  font-size: var(--fs-24);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+}
+.wp-hero__sub {
+  margin: 0;
+  max-width: 640px;
+  color: var(--push-ink-muted);
+  font-size: var(--fs-13);
+  line-height: 1.6;
+}
+.wp-channels-grid { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); align-items: start; }
+.wp-hero__stats { display: flex; gap: 8px; flex: 0 0 auto; }
+.wp-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 104px;
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--push-surface);
+  border: 1px solid var(--push-line);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.wp-stat:hover { border-color: var(--push-primary); box-shadow: var(--push-shadow); }
+.wp-stat:focus-visible { outline: 2px solid var(--push-primary); outline-offset: 2px; }
+.wp-stat__label { color: var(--push-ink-muted); font-size: var(--fs-11); }
+.wp-stat__value {
+  color: var(--push-ink);
+  font-size: var(--fs-24);
+  font-weight: 600;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.wp-stat__unit { margin-left: 2px; color: var(--push-ink-muted); font-size: var(--fs-11); font-weight: 500; }
+.wp-stat__hint { color: var(--push-ink-muted); font-size: var(--fs-11); }
+
+/* tab 条：切页时停在页顶，长页面滚到一半也能换 tab。底色跟页面一致，
+   横向滚动条只出现在标签放不下时（窄屏）。 */
+.wp-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-tabbar);
+  margin-bottom: 0;
+  padding: 4px 0 0;
+  background: hsl(219 33% 97% / 0.94);
+  border-bottom: 1px solid var(--push-line);
+}
+.wp-page .view-tab {
+  padding: 8px 14px;
+  color: var(--push-ink-muted);
+  font-size: var(--fs-13);
+}
+.wp-page .view-tab:hover { color: var(--push-ink); }
+.wp-page .view-tab.active {
+  color: var(--push-primary);
+  border-bottom-color: var(--push-primary);
+  background: hsl(225 91% 55% / 0.06);
+  border-radius: 6px 6px 0 0;
+}
+.wp-api-version { color: var(--push-ink-muted); }
+
+/* 卡片：白底、8px 圆角、一档浅阴影。嵌在卡片里的条目（渠道 / 群组 / 任务卡）用
+   浅灰面，否则白卡套白卡只剩一条边框，层级看不出来。 */
+.wp-page :deep(.card) {
+  background: var(--push-surface);
+  border: 1px solid var(--push-line);
+  border-radius: 8px;
+  box-shadow: var(--push-shadow);
+  padding: 16px;
+}
+.wp-page :deep(.card .card) {
+  background: var(--push-surface-muted);
+  box-shadow: none;
+}
+.wp-page :deep(.card .wp-job-card) { background: var(--push-surface); }
+.wp-page :deep(.panel-title) {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--push-line);
+  color: var(--push-ink);
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+.wp-page :deep(.form-row) { margin-bottom: 12px; }
+.wp-page :deep(.form-row label) {
+  color: var(--push-ink-muted);
+  font-size: var(--fs-11);
+  letter-spacing: 0.01em;
+}
+.wp-page :deep(.input),
+.wp-page :deep(.select) {
+  background: var(--push-surface);
+  border-color: var(--push-line);
+  border-radius: 6px;
+  color: var(--push-ink);
+}
+.wp-page :deep(.input:focus),
+.wp-page :deep(.select:focus) {
+  border-color: var(--push-primary);
+  box-shadow: 0 0 0 2px var(--push-focus);
+}
+.wp-page :deep(.badge) {
+  gap: 5px;
+  background: var(--push-surface-muted);
+  border-color: var(--push-line);
+  color: var(--push-ink-muted);
+  border-radius: 6px;
+}
+.wp-page :deep(.wp-job-card .badge)::before,
+.wp-page :deep(.wp-delivery-table .badge)::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: currentColor;
+}
+.wp-page :deep(.empty-state) { color: var(--push-ink-muted); }
+.wp-page :deep(.dash-error-banner) {
+  background: hsl(38 92% 95%);
+  border-color: hsl(32 95% 74%);
+  border-radius: 8px;
+  color: var(--push-warn);
+}
+.wp-toast { align-self: flex-start; }
+.wp-page :deep(.wp-load-error) { align-items: center; }
+
+/* 表格：表头浅灰、行高 44–48、数字等宽。失败行在首列留一道红边，扫一眼就能定位。 */
+.wp-page :deep(.data-table-wrap) {
+  background: var(--push-surface);
+  border-color: var(--push-line);
+  border-radius: 8px;
+}
+.wp-page :deep(table.data-table) { color: var(--push-ink); }
+.wp-page :deep(table.data-table th) {
+  background: var(--push-surface-muted);
+  color: var(--push-ink-muted);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.wp-page :deep(table.data-table th),
+.wp-page :deep(table.data-table td) { border-bottom-color: var(--push-line); }
+.wp-page :deep(table.data-table td) { padding: 12px; line-height: 20px; }
+.wp-page :deep(table.data-table tbody tr:hover) { background: hsl(219 33% 97%); }
+.wp-page :deep(.wp-delivery-failed td:first-child) { box-shadow: inset 3px 0 0 var(--push-danger); }
+.wp-page :deep(.wp-delivery-table td) { font-variant-numeric: tabular-nums; }
+.wp-page :deep(.wp-delivery-detail td) { background: var(--push-surface-muted); }
+.wp-page :deep(.wp-error-full__raw) {
+  background: var(--push-surface-muted);
+  color: var(--push-ink);
+  border: 1px solid var(--push-line);
+}
+.wp-page :deep(.wp-th) { white-space: nowrap; }
+
+/* 任务卡：选中态除了外框换成主色，保存后的一闪再多一圈柔光，扫视时找得到刚改的那条。 */
+.wp-page :deep(.wp-job-card) { border-radius: 8px; transition: border-color 0.15s, box-shadow 0.15s; }
+.wp-page :deep(.wp-job-card.is-saved) { box-shadow: 0 0 0 3px hsl(225 91% 55% / 0.14); }
+.wp-page :deep(.wp-job-card:hover) { border-color: hsl(225 91% 55% / 0.45); }
+.wp-page :deep(.wp-badge-done) { color: var(--push-ink-muted); }
+.wp-page :deep(.wp-job-mention) { color: var(--push-info); border-color: hsl(197 90% 32% / 0.35); }
+
+/* 预览面板：正文区是「读」不是「填」，用浅灰面把它压下去。 */
+.wp-page :deep(.wp-preview-stale) { color: var(--push-warn); }
+.wp-page :deep(.wp-preview-order) { color: var(--push-ink-muted); }
+.wp-page :deep(#wp-job-preview) { background: var(--push-surface-muted); }
+.wp-page :deep(.wp-preview-image) { border-color: var(--push-line); border-radius: 8px; }
+.wp-page :deep(.wp-send-result) { border-color: var(--push-line); }
+
+/* 筛选行在窄屏会挤成三行；给一条浅灰底把它和表格分开。 */
+.wp-page :deep(.wp-delivery-filters),
+.wp-page :deep(.wp-audit-filters) {
+  padding: 12px;
+  background: var(--push-surface-muted);
+  border: 1px solid var(--push-line);
+  border-radius: 8px;
+}
+.wp-page :deep(.wp-delivery-pager),
+.wp-page :deep(.wp-audit-pager) { color: var(--push-ink-muted); }
+
+/* 自绘控件的浮层（LuyunSelect 的菜单是触发器的兄弟节点、TimePicker 的浮层在组件根里）
+   会继承页面令牌；只有阴影与强调底色是组件里写死的，需要按浅色重答。 */
+.wp-page :deep(.luyun-time-picker__popover) {
+  background: var(--push-surface);
+  border-color: var(--push-line);
+  box-shadow: var(--push-shadow-raised);
+}
+.wp-page :deep(.luyun-time-picker__item.is-active) { background: var(--action-soft); color: var(--push-primary); }
+.wp-page :deep(.wp-skeleton__line) { background: hsl(214 32% 91% / 0.8); }
+
 </style>

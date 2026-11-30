@@ -104,7 +104,7 @@ function jobFixture(overrides = {}) {
 }
 
 function metaPayload() {
-  return { success: true, api_version: 'v6', topics: TOPICS, job_templates: [] }
+  return { success: true, api_version: 'v8', topics: TOPICS, job_templates: [] }
 }
 
 beforeEach(() => {
@@ -148,6 +148,7 @@ describe('任务的请求体', () => {
       schedule_time: '21:30',
       enabled: true,
       notes: '早班',
+      mention_all: false,
     })
     // 旧的收件人字段一个都不能带：带上就会被后端明确拒绝
     expect(payload.webhook_id).toBeUndefined()
@@ -167,6 +168,21 @@ describe('任务的请求体', () => {
     expect(payload.slots).toEqual([{ weekday: null, time: '09:05' }])
   })
 
+  it('@所有人（v8）随任务上送，不是内容参数', () => {
+    const payload = jobPayload({
+      topicId: 'sales_report',
+      params: { station: 'shulong' },
+      slots: [{ weekday: null, time: '21:30' }],
+      mentionAll: true,
+    }, TOPICS)
+
+    expect(payload.mention_all).toBe(true)
+    expect(payload.params.mention_all).toBeUndefined()
+    // 不勾时也要显式带 false：编辑一条勾过的任务时不带，后端会保住旧值。
+    expect(jobPayload({ topicId: 'sales_report', slots: [{ weekday: null, time: '21:30' }] }, TOPICS).mention_all)
+      .toBe(false)
+  })
+
   it('一条任务可以有好几个触发点，星期几照原样上送', () => {
     const payload = jobPayload({
       topicId: 'sales_report',
@@ -183,6 +199,25 @@ describe('任务的请求体', () => {
       .toEqual([{ weekday: 1, time: '09:05' }])
     const payload = jobPayload({ topicId: 'reconcile_diff', slots: [] }, TOPICS)
     expect(payload.slots).toEqual([{ weekday: null, time: '22:10' }])
+  })
+
+  it('指定日期（v7）：有日期的那一行不带星期几，日期原样上送', () => {
+    // 指定日期是一次性任务，与「星期几」互斥：表单里切到日期模式时 weekday 就置空了，
+    // 这里再兜一层，免得切模式时残留的星期几让后端按周重复。
+    expect(normalizeJobSlots([{ weekday: 3, date: '2026-12-01', time: '09:00' }]))
+      .toEqual([{ weekday: null, time: '09:00', date: '2026-12-01' }])
+    // 普通触发点的形状与 v6 逐字相同：没有日期就不带 date 键（旧后端不会因多一个键报错，
+    // 但存量任务的 slots_json 不该被前端悄悄改形）。
+    expect(normalizeJobSlots([{ weekday: null, date: '', time: '09:00' }]))
+      .toEqual([{ weekday: null, time: '09:00' }])
+
+    const payload = jobPayload({
+      topicId: 'custom_message',
+      params: { text: '记得领料' },
+      slots: [{ date: '2026-12-01', time: '09:00:00' }],
+    }, TOPICS)
+    expect(payload.slots).toEqual([{ weekday: null, time: '09:00', date: '2026-12-01' }])
+    expect(payload.schedule_time).toBe('09:00')
   })
 
   it('参数里还塞着旧的时间（旧调用方）时，把它当成一行触发点', () => {

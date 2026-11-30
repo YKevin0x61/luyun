@@ -48,6 +48,21 @@ describe('控件类型到 JSON Forms 的映射', () => {
     expect(elements[2].options).toEqual({})
   })
 
+  // 自定义消息的正文是多行文本：vanilla 的 MultiStringControlRenderer 按
+  // ui:options.multi 挑渲染器（不认 format），漏了 multi 就会用单行 input ——
+  // 门店写的换行会被压成空格。
+  it('textarea 控件翻成 format=textarea 且 multi=true（多行才留得住换行）', () => {
+    const uiSchema = {
+      type: 'VerticalLayout',
+      elements: [
+        { type: 'Control', scope: '#/properties/text', options: { control: 'textarea' } },
+      ],
+    }
+
+    expect(toJsonFormsUiSchema(uiSchema).elements[0].options)
+      .toEqual({ format: 'textarea', multi: true })
+  })
+
   it('没有 options 的元素与没有 uischema 的情况都原样返回', () => {
     const bare = { type: 'VerticalLayout', elements: [{ type: 'Control', scope: '#/properties/a' }] }
 

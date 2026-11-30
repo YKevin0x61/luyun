@@ -15,7 +15,7 @@ import WecomPushView from '../WecomPushView.vue'
 // 里，下拉里就有它、选中之后参数区就渲染出它自己的字段。哪天有人把某一类内容的字段名
 // 写进前端，这条就会红。
 
-const API_VERSION = 'v6'
+const API_VERSION = 'v8'
 
 const SALES_TOPIC = {
   id: 'sales_report',

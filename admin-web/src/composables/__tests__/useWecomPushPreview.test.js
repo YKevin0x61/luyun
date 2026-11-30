@@ -58,6 +58,47 @@ beforeEach(() => {
   })
 })
 
+describe('图 + 字的预览（v7）', () => {
+  it('图和字同时回来时两样都留着，字节数分开记', async () => {
+    const state = useWecomPush()
+    await state.loadJobs()
+
+    apiPost.mockResolvedValueOnce({
+      success: true,
+      kind: 'image',
+      content: '记得领料',
+      has_image: true,
+      has_text: true,
+      image_data_url: 'data:image/jpeg;base64,AAAA',
+      byte_length: 210000,
+      text_byte_length: 12,
+      image_byte_length: 209988,
+      chunk_count: 2,
+    })
+    await state.previewSelectedJob()
+
+    // 两样各自独立：不是按 kind 二选一，否则图后面那句话就永远核不到。
+    expect(state.previewImage.value).toBe('data:image/jpeg;base64,AAAA')
+    expect(state.previewContent.value).toBe('记得领料')
+    expect(state.previewMeta.value.hasImage).toBe(true)
+    expect(state.previewMeta.value.hasText).toBe(true)
+    expect(state.previewMeta.value.textBytes).toBe(12)
+    expect(state.previewMeta.value.imageBytes).toBe(209988)
+    expect(state.previewMeta.value.chunkCount).toBe(2)
+  })
+
+  it('只有文字的老接口（没有 has_text 字段）仍按正文判断', async () => {
+    const state = useWecomPush()
+    await state.loadJobs()
+
+    apiPost.mockResolvedValueOnce(previewPayload('只有文字'))
+    await state.previewSelectedJob()
+
+    expect(state.previewMeta.value.hasImage).toBe(false)
+    expect(state.previewMeta.value.hasText).toBe(true)
+  })
+})
+
 describe('预览失效（票 01）', () => {
   it('换任务：正文 / 图片 / 字节数一起清空，并给出「任务已切换」的理由', async () => {
     const state = useWecomPush()

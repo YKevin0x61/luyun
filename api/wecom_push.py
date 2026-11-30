@@ -14,17 +14,24 @@ import logging
 import re
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from api.security import require_session, verify_admin_token
+from services.hygiene.images import sniff_image_content_type
 from database import get_db, DatabaseManager
 from services import auth_service, wecom_audit
-from services.wecom_outbox import ResolvedTarget, resolve_targets, wecom_outbox
+from services.wecom_outbox import (
+    IMAGE_MENTION_TEXT,
+    ResolvedTarget,
+    resolve_targets,
+    wecom_outbox,
+)
 from services.wecom_push_slots import (
     SCHEDULE_SLOT_LIMIT,
     ScheduleSlot,
     dump_slots,
+    normalize_date,
     parse_slots,
     row_last_sent_at,
     schedule_text as schedule_text_of,
@@ -68,6 +75,11 @@ router = APIRouter(
 # 群组重名是「名称已存在」而不是「服务器出错」：repo 层用返回 0 表达（它不复用同名
 # 群组，见 `wecom_channel_group_create` 的理由），路由层把它翻成 400 给页面。
 _DUPLICATE_GROUP_NAME = "群组名称已存在，请换一个"
+
+def _image_mime_type(data: bytes) -> str:
+    """预览时 data URL 的 MIME：自定义消息的图是压缩后的 JPEG，报表图是 PNG。"""
+    return "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/png"
+
 
 # ISO 时间戳 → 页面上那串「2026-10-05 21:30:12」。只留到秒：卡片上不需要毫秒，
 # 而 `last_sent_at` 由迁移 0016 搬来的历史行也长得不完全一样（有的没带时区）。
@@ -174,6 +186,7 @@ async def _job_snapshot(db: DatabaseManager, job_id: int) -> Optional[Dict[str, 
         # 这种改动在变更历史里看起来毫无变化。
         "slots": [slot.as_dict() for slot in slots_from_row(job)],
         "enabled": bool(job.get("enabled")),
+        "mention_all": bool(job.get("mention_all")),
     }
 
 
@@ -274,15 +287,24 @@ class WebhookIn(BaseModel):
 
 
 class JobSlotIn(BaseModel):
-    """一个触发点：weekday 省略 = 每天都推，给了 0-6 就只在那天推。"""
+    """一个触发点：weekday 省略 = 每天都推，给了 0-6 就只在那天推；date 给了就是
+    指定那一天的一次性（与 weekday 互斥，服务端以日期为准）。"""
 
     weekday: Optional[int] = Field(None, ge=0, le=6)
     time: str = Field(..., min_length=1, max_length=8)
+    # 只在那一个日历日的这个时刻发一次；发完任务自动停用。
+    date: Optional[str] = Field(None, max_length=10)
 
     @field_validator("time")
     @classmethod
     def normalize_time(cls, value: str) -> str:
         return validate_schedule_time(value)
+
+    @field_validator("date")
+    @classmethod
+    def normalize_date_value(cls, value: Optional[str]) -> Optional[str]:
+        """空串当成「每天」；给了日期就校验格式与是否存在（不让页面自己判）。"""
+        return normalize_date(value)
 
 
 class JobIn(BaseModel):
@@ -304,6 +326,9 @@ class JobIn(BaseModel):
     schedule_time: str = ""
     enabled: bool = True
     notes: str = Field("", max_length=200)
+    # 发送时 @所有人（企微 text 消息的 mentioned_list；图片消息没有这个字段，只发图的
+    # 任务由出站补一条「见上图」的文字再 @，见 services/wecom_outbox.py）。
+    mention_all: bool = False
 
     @field_validator("name")
     @classmethod
@@ -755,6 +780,8 @@ def _job_payload(row: Dict[str, Any], targets: List[ResolvedTarget]) -> Dict[str
         # 会让店长以为它每天都推。中文名与注册表同一份（`WEEKDAY_LABELS`）。
         "schedule_text": schedule_text_of(slots),
         "enabled": bool(row.get("enabled")),
+        # 发送时 @所有人：卡片与编辑表单都要回显这一项。
+        "mention_all": bool(row.get("mention_all")),
         "last_sent_date": row.get("last_sent_date", ""),
         # 卡片上「上次发送：11-23 21:30」用的具体时刻（只记到日期看不出是哪一次）。
         "last_sent_at": row_last_sent_at(row),
@@ -766,6 +793,10 @@ def _job_payload(row: Dict[str, Any], targets: List[ResolvedTarget]) -> Dict[str
         "missed_slots": state["missed"],
         # 下一个要触发的时刻（HH:MM），今天已全部发完时为空。
         "next_time": state["next_time"],
+        # 全部触发点都是指定日期 = 一次性任务；发完（每个点都发过、且都过了）之后
+        # 调度器会自动停用，卡片据此显示「已完成（一次性）」。
+        "one_off": state["one_off"],
+        "one_off_finished": state["one_off_finished"],
         "notes": row.get("notes", ""),
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
@@ -813,6 +844,9 @@ def _require_weekly_slots(topic: PushTopic, slots: List[ScheduleSlot]) -> None:
     if not topic.weekly:
         return
     for slot in slots:
+        if slot.is_one_off:
+            # 指定日期的点自带「哪一天」，不需要星期几（周排班表也可以在某一天发一次）。
+            continue
         if slot.weekday is None:
             raise HTTPException(
                 status_code=400,
@@ -833,6 +867,97 @@ def _job_params(topic: PushTopic, payload: JobIn) -> Dict[str, Any]:
         return topic.validate_params(payload.params, trigger=PushTrigger.SCHEDULED)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ------------------------------------------------------- 自定义消息的图片上传 / 读取
+# 自定义消息要发一张店长自己选的图。图**不建素材库**：上传即落盘在
+# `DATABASE_DIR/wecom-push-images/`，任务参数里只存引用 id，发送与预览时才读成字节
+# （`services/wecom_push_images.py`）。这样任务行与出站行不会各自驮着一份 base64，
+# 历史发送记录也不会因为后来换了图就跟着变。
+_PUSH_IMAGE_UPLOAD_LIMIT = 10 * 1024 * 1024
+_UPLOAD_CHUNK_BYTES = 256 * 1024
+
+# iPhone 相机默认存 HEIC（`....ftyp<brand>`）：PIL 解码不了，也不是「坏图」。单独认出来
+# 说一句能照做的话（转成 JPG），比笼统的「换一张」有用。
+_HEIF_BRANDS = (b"heic", b"heix", b"hevc", b"heim", b"heis", b"hevm", b"hevs", b"mif1", b"msf1", b"avif")
+
+
+def _looks_like_heif(data: bytes) -> bool:
+    return len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] in _HEIF_BRANDS
+
+
+async def _read_push_image_upload(file: UploadFile) -> bytes:
+    """按块读上传，超 10MB 就 413 —— 先看 `size` 再边读边判，不把整个文件读进内存。"""
+    declared = getattr(file, "size", None)
+    if declared is not None and declared > _PUSH_IMAGE_UPLOAD_LIMIT:
+        raise HTTPException(status_code=413, detail="图片不能超过 10 MB")
+    data = bytearray()
+    while True:
+        chunk = await file.read(_UPLOAD_CHUNK_BYTES)
+        if not chunk:
+            break
+        data.extend(chunk)
+        if len(data) > _PUSH_IMAGE_UPLOAD_LIMIT:
+            raise HTTPException(status_code=413, detail="图片不能超过 10 MB")
+    return bytes(data)
+
+
+@router.post("/images")
+async def upload_push_image(
+    file: UploadFile = File(...),
+    _session: str = Depends(require_session),
+):
+    """上传自定义消息的一张图，返回引用 id（任务参数里填它）。
+
+    类型按**字节内容**识别，不信客户端的 Content-Type（SVG 里的 <script> 会跟着同源
+    响应头执行，是存储型 XSS；与卫生、损耗两处同一判据）。图在这里就压到企微 2MB
+    以内：压不下去直接 400，而不是存一张发不出去的图、等发送记录里才报错。
+    """
+    from services.wecom_push_images import (
+        MAX_PUSH_IMAGE_BYTES,
+        PushImageError,
+        fit_push_image,
+        push_image_store,
+    )
+
+    data = await _read_push_image_upload(file)
+    if not data:
+        raise HTTPException(status_code=400, detail="图片是空的：请重新选一张")
+    if sniff_image_content_type(data) is None:
+        if _looks_like_heif(data):
+            raise HTTPException(
+                status_code=400,
+                detail="这是 iPhone 相机默认的 HEIC 格式，网页这边处理不了：请先转成 JPG 再上传",
+            )
+        raise HTTPException(status_code=400, detail="这不是一张能用的图片：请换 JPG / PNG")
+    try:
+        fitted = fit_push_image(data, max_bytes=MAX_PUSH_IMAGE_BYTES)
+    except PushImageError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    image_id = push_image_store().put(fitted)
+    return {
+        "success": True,
+        "image_id": image_id,
+        "url": f"/api/wecom-push/images/{image_id}",
+        "byte_length": len(fitted),
+        "limit": MAX_PUSH_IMAGE_BYTES,
+    }
+
+
+@router.get("/images/{image_id}")
+async def read_push_image(image_id: str) -> Response:
+    """读回一张已上传的图（表单里的缩略图、预览）。内容寻址，可以放心让浏览器缓存。"""
+    from services.wecom_push_images import PushImageError, push_image_store
+
+    try:
+        data = push_image_store().get(image_id)
+    except (PushImageError, FileNotFoundError):
+        raise HTTPException(status_code=404, detail="图片不存在")
+    return Response(
+        content=data,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
 
 
 @router.get("/webhooks")
@@ -1360,6 +1485,7 @@ async def create_job(
         "slots_json": dump_slots(slots),
         "enabled": payload.enabled,
         "notes": payload.notes,
+        "mention_all": payload.mention_all,
     })
     if not new_id:
         raise HTTPException(status_code=500, detail="创建推送任务失败")
@@ -1399,6 +1525,7 @@ async def update_job(
         "slots_json": dump_slots(slots),
         "enabled": payload.enabled,
         "notes": payload.notes,
+        "mention_all": payload.mention_all,
         # `last_sent_date` 不在写请求里：改任务不该让今天已经推过的那一次「重新可推」。
         "last_sent_date": existing.get("last_sent_date", ""),
     })
@@ -1459,37 +1586,55 @@ async def preview_job(
         delivery = await wecom_push_service.preview_job_delivery(db, job_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    if delivery.is_image:
-        return {
-            "success": True,
-            "kind": "image",
-            "content": "",
-            "byte_length": delivery.byte_length,
-            "limit": WECOM_IMAGE_BYTE_LIMIT,
-            "within_limit": delivery.byte_length <= WECOM_IMAGE_BYTE_LIMIT,
-            "chunk_count": 1,
-            "part_count": 1,
-            "image_data_url": (
-                "data:image/png;base64,"
-                + base64.b64encode(delivery.image_bytes or b"").decode("ascii")
-            ),
-        }
-    # 文字分支直接用上面那份 delivery —— 再调一次 preview_job 会把报表类的数据查询
-    # 重算一遍（预览本来就慢），而两份结果必然是同一份正文。
+    # 只用上面那一份 delivery：再调一次 preview_job 会把报表类的数据查询重算一遍
+    # （预览本来就慢），而两份结果必然是同一份正文。
+    job = await db.wecom_job_get(job_id)
+    mention_all = bool((job or {}).get("mention_all"))
     content = delivery.text
-    byte_length = len(content.encode("utf-8"))
-    parts = [content]
-    chunk_count = len(expand_messages(parts))
+    text_bytes = len(content.encode("utf-8"))
+    text_chunks = expand_messages([content]) if content.strip() else []
+    has_image = delivery.is_image
+    image_bytes = delivery.image_bytes or b""
+    # 图一条（不拆）+ 文字按 2048 字节拆：自定义消息「一张图 + 一段话」就是 1 + N 条。
+    chunk_count = (1 if has_image else 0) + len(text_chunks)
+    # 只发图又勾了 @所有人：图片消息没有 mentioned_list，出站会补一条文字挂 @，
+    # 所以预览的条数要把它算进去，页面上「发送时共 N 条」才对得上。
+    mention_text = IMAGE_MENTION_TEXT if mention_all and has_image and not text_chunks else ""
+    if mention_text:
+        chunk_count += 1
     return {
         "success": True,
-        "kind": "text",
+        # kind 表示「这次主要发什么」：两样都有时按图片走（图下面照样显示文字）。
+        "kind": "image" if has_image else "text",
         "content": content,
-        "byte_length": byte_length,
-        "limit": WECOM_TEXT_BYTE_LIMIT,
-        "within_limit": byte_length <= WECOM_TEXT_BYTE_LIMIT,
+        "has_image": has_image,
+        "has_text": bool(content.strip()),
+        "image_data_url": (
+            "data:"
+            + _image_mime_type(image_bytes)
+            + ";base64,"
+            + base64.b64encode(image_bytes).decode("ascii")
+        )
+        if has_image
+        else "",
+        "byte_length": delivery.byte_length,
+        "text_byte_length": text_bytes,
+        "image_byte_length": len(image_bytes),
+        # 旧字段：kind=image 时是图片上限，反之是文字上限。
+        "limit": WECOM_IMAGE_BYTE_LIMIT if has_image else WECOM_TEXT_BYTE_LIMIT,
+        "text_limit": WECOM_TEXT_BYTE_LIMIT,
+        "image_limit": WECOM_IMAGE_BYTE_LIMIT,
+        # 文字超长会拆条，所以按「每段都不超」算；图片必须整张装进 2MB。
+        "within_limit": (
+            (not has_image or len(image_bytes) <= WECOM_IMAGE_BYTE_LIMIT)
+            and text_bytes <= WECOM_TEXT_BYTE_LIMIT * max(1, len(text_chunks))
+        ),
         "chunk_count": chunk_count,
-        "part_count": len(parts),
-        "image_data_url": "",
+        # @所有人：勾了要回显；只发图时 mention_text 是出站会补的那句「见上图」。
+        "mention_all": mention_all,
+        "mention_text": mention_text,
+        # part_count 是「几样东西」：图算一样、字算一样（拆条不算）。
+        "part_count": (1 if has_image else 0) + (1 if content.strip() else 0),
     }
 
 

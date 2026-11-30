@@ -44,6 +44,31 @@
   width: 100%;
 }
 
+/* 多行文本（自定义消息的正文）：vanilla 的 textarea 没有样式，默认只有两行高；
+   theme.css 也只为 .input / .select 定义了外观，所以这里按同一套令牌补齐。 */
+.wp-params-form .control > .wrapper > .text-area {
+  /* 6 行 × 20px + 上下内边距 16 + 边框 2：常见的一段通知整段可见，末行不会被切半行；
+     支持的浏览器按内容长高（上限 260px），不支持时就是这 6 行，超出的滚动看。 */
+  min-height: 138px;
+  max-height: 260px;
+  field-sizing: content;
+  padding: 8px 10px;
+  background: var(--card2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-12);
+  line-height: 20px;
+  outline: none;
+  resize: vertical;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.wp-params-form .control > .wrapper > .text-area:focus {
+  border-color: var(--accent);
+}
+
 /* 参数说明一直显示（组件里开了 showUnfocusedDescription）：门店页面上它是「这个参数
    是什么」的唯一解释。 */
 .wp-params-form .control > .description {

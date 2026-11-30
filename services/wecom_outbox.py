@@ -103,10 +103,11 @@ class ResolvedTarget:
 
 @dataclass(frozen=True)
 class RenderedDelivery:
-    """一次投递实际要发出去的东西：一段文字**或**一张图（二选一）。
+    """一次投递实际要发出去的东西：一张图和/或一段文字。
 
-    图片存的是采集图引用，发送时才读成字节穿到这里（ADR 0095）；一条图片投递就是
-    一条消息，不像文字那样按字节分块。
+    图示存的是引用，发送时才读成字节穿到这里（ADR 0095）。**图与字可以并存**（自定义
+    消息就是「一张图 + 一句说明」）：企微的图片消息带不了文字，所以派发时会发成两条
+    ——先图后字。图是一条消息、不按字节分块；字照旧按 2048 字节拆条。
     """
 
     text: str = ""
@@ -117,10 +118,20 @@ class RenderedDelivery:
         return self.image_bytes is not None
 
     @property
+    def has_content(self) -> bool:
+        return self.image_bytes is not None or bool(self.text.strip())
+
+    @property
     def byte_length(self) -> int:
+        total = len(self.text.encode("utf-8"))
         if self.image_bytes is not None:
-            return len(self.image_bytes)
-        return len(self.text.encode("utf-8"))
+            total += len(self.image_bytes)
+        return total
+
+
+# 只发图又想 @所有人 时，补的这条文字：图片消息没有 mentioned_list，@ 必须挂在一条
+# 文字消息上。内容要短 —— 群里看到的是「见上图 @所有人」，不是一段解释。
+IMAGE_MENTION_TEXT = "见上图"
 
 
 # 渲染器：(出站行, 已解析的参数) → 这次要发的东西。事件类内容的正文由触发点算好放进
@@ -302,6 +313,7 @@ class WeComOutbox:
         commit: bool = True,
         now: Optional[datetime] = None,
         manual: bool = False,
+        mention_all: bool = False,
     ) -> List[int]:
         """一类内容 → 每个目标渠道一行出站记录，返回这些行的 id。
 
@@ -310,6 +322,8 @@ class WeComOutbox:
         - 停用的渠道也落一行，就地标成 skipped 并写明原因（订阅保留，投递跳过）；
         - 零订阅 → 一条不发，只记日志；
         - ``scheduled_at`` 给定时类内容：派发循环只捞已到点的 pending 行，NULL = 立即。
+        - ``mention_all`` 写进出站行并在**入队时冻结**：任务之后改这个开关，只影响之后
+          排进来的投递；已经排队的行仍按当时登记的来。
 
         ``now`` 是「这一次入队发生在什么时候」，只用于冻结营业日：调度循环把自己的
         假时钟（测试）或墙上时钟（生产）传进来，与它算 `last_sent_date` 用的是同一个
@@ -351,6 +365,7 @@ class WeComOutbox:
                 "schedule_id": schedule_id,
                 "target_channel_id": target.channel_id,
                 "content_summary": content_summary,
+                "mention_all": bool(mention_all),
                 "scheduled_at": scheduled_at,
                 "idempotency_key": build_idempotency_key(
                     topic_id, business_reference, target.channel_id
@@ -476,12 +491,23 @@ class WeComOutbox:
             )
             return False
 
-        if delivery.is_image:
-            outgoing: List[str] = []
-            message_count = 1  # 一张图 = 一条消息，不按字节分块
-        else:
-            outgoing = expand_messages([delivery.text])
-            message_count = len(outgoing)
+        # 企微一条消息只能是图或文字，所以「图 + 说明」要拆成两条：图一条、文字按字节
+        # 再拆。两条都算这次投递的消息数，节流按合计算。
+        mention_all = bool(row.get("mention_all"))
+        outgoing = expand_messages([delivery.text]) if delivery.text.strip() else []
+        companion_text = ""
+        if mention_all and not outgoing and delivery.is_image:
+            # 图片没有 mentioned_list：@所有人 得另起一条文字，先图后字。
+            companion_text = IMAGE_MENTION_TEXT
+            outgoing = [companion_text]
+        message_count = len(outgoing) + (1 if delivery.is_image else 0)
+        if message_count == 0:
+            await db.wecom_outbox_mark_failed(
+                row_id,
+                "正文渲染失败：既没有图片也没有文字",
+                attempts=self._attempts(row) + 1,
+            )
+            return False
         now = self._now()
         if not self._throttle_allow(int(channel_id), message_count, now):
             return False  # 超出本渠道这一分钟的额度：留在待发，下一轮再来
@@ -496,12 +522,20 @@ class WeComOutbox:
         await db.wecom_outbox_mark_sending(row_id, sending_at=now.isoformat())
         if delivery.is_image:
             ok, error = await self._send_image(webhook_url, delivery.image_bytes or b"")
+            if ok and outgoing:
+                # 图先到、说明跟一句。文字发不出来仍算整条失败：定时类补发会把图再发
+                # 一次（群里多一张图），这比「只有图、没说明」可接受。
+                ok, error = await self._send_all(
+                    webhook_url, outgoing, mention_all=mention_all
+                )
         else:
-            ok, error = await self._send_all(webhook_url, outgoing)
+            ok, error = await self._send_all(
+                webhook_url, outgoing, mention_all=mention_all
+            )
         if ok:
             await db.wecom_outbox_mark_sent(
                 row_id,
-                delivery.byte_length,
+                delivery.byte_length + len(companion_text.encode("utf-8")),
                 attempts=self._attempts(row) + 1,
             )
             return True
@@ -523,12 +557,27 @@ class WeComOutbox:
         except Exception as exc:
             return False, f"图片发送异常：{exc}"
 
-    async def _send_all(self, webhook_url: str, outgoing: Sequence[str]) -> tuple[bool, str]:
-        """同一投递的拆分段**按顺序**发送；任何一段失败就整条算失败。"""
+    async def _send_all(
+        self,
+        webhook_url: str,
+        outgoing: Sequence[str],
+        *,
+        mention_all: bool = False,
+    ) -> tuple[bool, str]:
+        """同一投递的拆分段**按顺序**发送；任何一段失败就整条算失败。
+
+        @所有人 只挂在**最后一段**：企微把它追加在气泡末尾，挂中间那段会 @ 到半句话
+        后面；多段都传还会在群里刷出好几行「@所有人」。
+        """
         total = len(outgoing)
         for index, chunk in enumerate(outgoing, start=1):
             try:
-                ok, response_text = await self._sender.send_text(webhook_url, chunk)
+                if mention_all and index == total:
+                    ok, response_text = await self._sender.send_text(
+                        webhook_url, chunk, mentioned_list=["@all"]
+                    )
+                else:
+                    ok, response_text = await self._sender.send_text(webhook_url, chunk)
             except Exception as exc:
                 return False, f"第 {index}/{total} 条发送异常：{exc}"
             if not ok:
