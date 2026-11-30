@@ -22,6 +22,7 @@ import QRCode from 'qrcode'
 import ConfirmDialog from '../../components/admin/ConfirmDialog.vue'
 import LuyunDatePicker from '../../components/ui/LuyunDatePicker.vue'
 import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
+import LuyunSelect from '../../components/ui/LuyunSelect.vue'
 import { api } from '../../api/client'
 import { useHygieneRealtime } from '../../composables/useHygieneRealtime'
 import {
@@ -41,6 +42,11 @@ import { workbenchDocumentTitle } from '../../utils/workbenchCopy'
 const ADMIN_CAP_MANAGEMENT_DEFS = ADMIN_CAP_STAFF_DEFS.filter((cap) => cap.key !== 'purchase')
 
 const employees = ref([])
+// 职级清单（app_settings 里可改，工作台「员工 → 职级」页维护）：花名册只读它来给下拉出选项。
+// **懒加载**：只在第一次打开编辑抽屉时读一次。这一页的数据契约是「只读花名册这一条接口」
+// （rosterOverride.test.js），多一条启动请求就会把那条断言的 RTT 账算乱。
+const rankOptions = ref([])
+let ranksRequested = false
 const loading = ref(true)
 const loadedOnce = ref(false)
 const loadError = ref('')
@@ -64,6 +70,14 @@ const SEGMENTS = [
 // **不覆盖正在编辑的草稿**（design §3.8）——否则管理员刚输入的值会被冲掉。
 const drawerRow = ref(null)
 const draft = ref(null)
+
+// 抽屉里的下拉选项：当前值不在清单里时（懒加载还没回来，或设置页把这一档删了），先把
+// 当前值补进选项——否则 LuyunSelect 找不到匹配项会显示「请选择」，看着像档案里的职级丢了。
+const rankOptionsForDraft = computed(() => {
+  const current = String(draft.value?.job_rank || '').trim()
+  if (!current || rankOptions.value.some((item) => item.value === current)) return rankOptions.value
+  return [{ value: current, label: current }, ...rankOptions.value]
+})
 const drawerError = ref('')
 const busy = ref(false)
 const discardOpen = ref(false)
@@ -208,6 +222,22 @@ function healthChip(row) {
 }
 
 // ── 读取 ──────────────────────────────────────────────────────────────────
+/** 职级选项：失败就空着（抽屉里的下拉退化成只剩当前值），下次打开抽屉再试，不挡这一页。 */
+async function loadRanks() {
+  if (ranksRequested) return
+  ranksRequested = true
+  try {
+    const data = await api.get('/api/employee-ranks')
+    rankOptions.value = (data.items || []).map((item) => ({
+      value: item.label,
+      label: item.label,
+    }))
+  } catch (err) {
+    rankOptions.value = []
+    ranksRequested = false
+  }
+}
+
 async function loadRoster(options = {}) {
   const quiet = options.quiet === true
   if (!quiet) loading.value = true
@@ -267,6 +297,8 @@ function draftFrom(row) {
   const managementCaps = caps.filter((key) => key !== 'purchase')
   return {
     name: row.name || '',
+    // 职级是受控档位（下拉），岗位是自由文本；两者在显示上互补，见 utils/employeeTitle.js。
+    job_rank: row.job_rank || '',
     job_title: row.job_title || '',
     id_card_no: row.id_card_no || '',
     health_cert_date: row.health_cert_date || '',
@@ -322,6 +354,7 @@ function salaryValue(raw) {
 function patchBody(source, row) {
   return {
     name: String(source.name || '').trim(),
+    job_rank: String(source.job_rank || '').trim(),
     job_title: String(source.job_title || '').trim(),
     id_card_no: String(source.id_card_no || '').trim().toUpperCase(),
     health_cert_date: source.health_cert_date || null,
@@ -526,6 +559,8 @@ async function resetCertSettings() {
 }
 
 function openDrawer(row) {
+  // 职级清单是懒加载的：第一次开抽屉才去读（见 rankOptions 上面的注释）。
+  if (!rankOptions.value.length) loadRanks()
   drawerRow.value = row
   draft.value = draftFrom(row)
   drawerError.value = ''
@@ -990,14 +1025,26 @@ async function copyInvite() {
               >
             </label>
 
+            <!-- 职级 = 受控档位（工作台「员工 → 职级」维护，考勤表和导出按它排序/回退显示）；
+                 岗位 = 自由文本。两者都不参与「档案待补」的四项。 -->
+            <label title="考勤表按它排组内次序；工作台「员工 → 职级」里维护档位">
+              <span class="roster-field-head"><span>职级</span></span>
+              <LuyunSelect
+                v-model="draft.job_rank"
+                :options="rankOptionsForDraft"
+                aria-label="职级"
+                :disabled="busy"
+              />
+            </label>
+
             <label>
-              <span class="roster-field-head"><span>职位</span></span>
+              <span class="roster-field-head"><span>岗位</span></span>
               <input
                 v-model="draft.job_title"
                 class="input"
                 type="text"
                 maxlength="40"
-                placeholder="头衔，比如领班"
+                placeholder="做哪一档，比如明档 / 帮熟笼"
                 :disabled="busy"
               >
             </label>

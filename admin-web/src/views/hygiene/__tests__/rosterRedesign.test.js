@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import HygieneRosterView from '../HygieneRosterView.vue'
 import LuyunDatePicker from '../../../components/ui/LuyunDatePicker.vue'
+import LuyunSelect from '../../../components/ui/LuyunSelect.vue'
 import { ADMIN_CAP_STAFF_DEFS } from '../../../utils/adminCaps'
 
 /**
@@ -20,6 +21,7 @@ function person(overrides = {}) {
     name: '张三',
     phone: '13800000000',
     job_title: '案板',
+    job_rank: '员工',
     permission: '普通员工',
     admin_caps: [],
     approved: true,
@@ -112,6 +114,10 @@ beforeEach(() => {
       })
     }
     if (path === '/api/hygiene/admin/roster') return jsonResponse({ employees: rows, zones: [] })
+    // 职级清单是懒加载的：第一次开抽屉才读（工作台「员工 → 职级」维护的那份，ADR 0166）。
+    if (path === '/api/employee-ranks') {
+      return jsonResponse({ items: [{ id: 'lead', label: '领班' }, { id: 'staff', label: '员工' }] })
+    }
     if (path === '/api/hygiene/admin/roster-export.csv') {
       return jsonResponse({}, 200, { 'content-disposition': 'attachment; filename="roster-2026-10-07.csv"' })
     }
@@ -253,7 +259,7 @@ describe('花名册 · 列表行内容', () => {
 })
 
 describe('花名册 · 编辑抽屉', () => {
-  it('点行打开抽屉：13 项字段按定稿顺序，手机号与注册时间只读', async () => {
+  it('点行打开抽屉：字段按定稿顺序，职级是自绘下拉、岗位是文本框', async () => {
     const wrapper = await mountRoster()
     await openDrawer(wrapper, '王强')
 
@@ -262,9 +268,13 @@ describe('花名册 · 编辑抽屉', () => {
     const labels = drawer.findAll('.roster-field-head > span:first-child').map((node) => node.text())
     expect(labels).toEqual([
       // 「登录密码」是 2026-11-02 加的（只有重设入口，没有查看原文）。
-      '姓名', '职位', '手机号', '登录密码', '注册时间', '身份证号', '健康证办理日期',
+      // 「职级 / 岗位」是 2026-11-30 拆的两格（ADR 0166）：职级受控、岗位自由文本。
+      '姓名', '职级', '岗位', '手机号', '登录密码', '注册时间', '身份证号', '健康证办理日期',
       '底薪', '入职日期', '工龄奖', '管理权限',
     ])
+    // 职级必须走自绘的 LuyunSelect（用户裁定：界面不用浏览器原生控件）。
+    expect(drawer.findComponent(LuyunSelect).exists()).toBe(true)
+    expect(drawer.find('select').exists()).toBe(false)
     // 王强是普通员工：具体权限整块不渲染（开了开关才出现，见 rosterAdminCaps.test.js）。
     expect(drawer.text()).not.toContain('具体权限')
 
@@ -290,13 +300,14 @@ describe('花名册 · 编辑抽屉', () => {
     expect(button(wrapper, '保存').attributes('disabled')).toBeUndefined()
   })
 
-  it('保存发一次 PATCH：七个键，底薪空值发 null，不含 permission', async () => {
+  it('保存发一次 PATCH：八个键，底薪空值发 null，不含 permission', async () => {
     const wrapper = await mountRoster()
     await openDrawer(wrapper, '赵敏')
 
     const drawer = wrapper.get('.roster-drawer')
     // 2026-10-13 起两格日期换成 `LuyunDatePicker`（原生 date 的显示格式跟浏览器语言走），
-    // 于是还留在 `input.input` 里的只剩：姓名 / 职位 / 身份证号 / 底薪。
+    // 2026-11-30 起职级换成 `LuyunSelect`；于是还留在 `input.input` 里的只剩：
+    // 姓名 / 岗位 / 身份证号 / 底薪。
     const inputs = drawer.findAll('input.input')
     await inputs[0].setValue('赵敏敏')
     await inputs[2].setValue('110101199003077213')
@@ -315,6 +326,7 @@ describe('花名册 · 编辑抽屉', () => {
     expect(patch.body).toEqual({
       name: '赵敏敏',
       job_title: '案板',
+      job_rank: '员工',
       id_card_no: '110101199003077213',
       health_cert_date: '2024-05-06',
       base_salary: 5200,
@@ -524,6 +536,7 @@ describe('花名册 · 导出', () => {
     vi.stubGlobal('fetch', vi.fn(async (url) => {
       const path = String(url).split('?')[0]
       if (path === '/api/hygiene/admin/roster') return jsonResponse({ employees: rows })
+      if (path === '/api/employee-ranks') return jsonResponse({ items: [{ id: 'staff', label: '员工' }] })
       if (path === '/api/hygiene/admin/roster-export.csv') {
         return jsonResponse({ detail: '这个分组没有可导出的人' }, 400)
       }

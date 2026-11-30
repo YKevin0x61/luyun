@@ -301,6 +301,9 @@ watch(
       @refresh="refreshVersionCheck"
     />
 
+    <!-- 职级清单 2026-11-30 已单开一页（工作台 · 员工 → 职级），本节不再挂它：
+         系统节只剩「更新」与「系统」两件事。 -->
+
     <!-- data-default-note：默认态就摆在这儿的说明性文字（ADR 0099 的 ≤200 字预算）。
          机制解释一律进 <details class="section-help">，这里只留操作必需与风险提示。 -->
     <fieldset v-if="preflightChecks.length">

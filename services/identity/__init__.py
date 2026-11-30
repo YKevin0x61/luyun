@@ -21,6 +21,7 @@ from services.identity.accounts import (
     is_forever_expiry,
     normalize_phone,
     remember_session_forever,
+    resignation_in_month,
     serialized_write,
 )
 
@@ -44,5 +45,6 @@ __all__ = [
     "is_forever_expiry",
     "normalize_phone",
     "remember_session_forever",
+    "resignation_in_month",
     "serialized_write",
 ]

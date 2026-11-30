@@ -91,6 +91,13 @@ const VERSION_CHECK = {
   pending_migrations: { count: 0, versions: [] },
 }
 
+const RANKS = {
+  items: [
+    { id: 'a-supervisor', label: 'A级主管' },
+    { id: 'supervisor', label: '主管' },
+    { id: 'staff', label: '员工' },
+  ],
+}
 const JOB_IDLE = { job: { stage: 'idle' }, log_tail: '' }
 const GITHUB_CONFIG = { repo: 'acme/luyun', token_configured: false, updated_at: null }
 const HISTORY_OK = {
@@ -130,6 +137,10 @@ function setupApi({
         return github
       case '/api/db-migrations':
         return migrations
+      // 人事 · 职级选项（ADR 0166）：挂在系统节里，但它的说明折在 <details> 里，
+      // 不吃默认态 200 字的预算。
+      case '/api/employee-ranks':
+        return RANKS
       default:
         throw new Error(`未预期的 GET ${path}`)
     }
@@ -615,6 +626,7 @@ describe('写操作反馈就近', () => {
       if (path === '/api/release-update/job') return JOB_IDLE
       if (path === '/api/release-update/history') return HISTORY_OK
       if (path === '/api/db-migrations') return MIGRATIONS
+      if (path === '/api/employee-ranks') return RANKS
       throw new Error(`未预期的 GET ${path}`)
     })
     const wrapper = mount(SystemSection, { props: { active: true } })
@@ -676,6 +688,7 @@ describe('写操作反馈就近', () => {
       if (path === '/api/release-update/history') return HISTORY_OK
       if (path === '/api/release-update/github-config') return GITHUB_CONFIG
       if (path === '/api/db-migrations') return MIGRATIONS
+      if (path === '/api/employee-ranks') return RANKS
       throw new Error(`未预期的 GET ${path}`)
     })
     const wrapper = mount(SystemSection, { props: { active: true } })

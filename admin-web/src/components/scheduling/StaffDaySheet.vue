@@ -24,6 +24,7 @@ import { useNudgePull } from '../../composables/useNudgePull'
 import { staffRequest } from '../../utils/hygieneStaff'
 import { loginRedirectTarget } from '../../utils/loginNext'
 import { dayDiff } from '../../utils/dateRange'
+import { employeeTitle } from '../../utils/employeeTitle'
 import { canCancel, incomingLine, requestLine, statusTone } from '../../utils/leaveRequest'
 import { dayLabel, isMe, myDayText, offLabel, rosterSummary } from '../../utils/todayShift'
 import {
@@ -249,7 +250,7 @@ const allPeople = computed(() => colleagues.value.map((person) => ({
   name: person.name,
   zone: '',
   shift_name: '',
-  job_title: person.job_title,
+  job_title: employeeTitle(person),
 })))
 const daySwapPeerOptions = computed(() => [
   { value: '', label: '选一位同事' },

@@ -46,6 +46,7 @@ from services.hygiene.accounts import (
     normalize_phone,
 )
 from services.identity.accounts import PERSISTENT_SESSION_COOKIE_SECONDS
+from services.identity.ranks import default_rank_label, display_title, load_ranks
 from services.identity.capabilities import CAPABILITY_LABELS, STAFF_SIDE_CAPABILITIES
 from services.identity.profile import (
     HEALTH_CERT_VALID_MONTHS,
@@ -164,7 +165,8 @@ _ERROR_DETAILS = {
     "approve_missing_base_salary": "还缺底薪",
     "approve_missing_hire_date": "还缺入职日期",
     "invalid_permission": "卫生权限只能是普通员工或管理员",
-    "invalid_job_title": "职位过长",
+    "invalid_job_title": "岗位过长",
+    "invalid_job_rank": "职级不在清单里，请重选一档",
     "employee_not_found": "员工不存在",
     "invalid_shift": "班次只能是白班或夜班",
     "shift_already_picked": "当天班次已选定，不能自己改",
@@ -458,7 +460,10 @@ class StaffPasswordIn(BaseModel):
 
 class RosterPatchIn(BaseModel):
     name: Optional[str] = None
+    # 岗位（自由文本，2026-11-30 起只管「干哪一摊」）与职级（受控档位，值必须是
+    # `app_settings.employee_ranks` 里的某一档）。分列的口径见 ADR 0166。
     job_title: Optional[str] = None
+    job_rank: Optional[str] = None
     permission: Optional[str] = None
     # 管理权限开关（2026-10-05）：整组替换那十个勾；不传就是不动它。
     # `permission` 那个下拉现在只是人话标签（花名册里显示"管理员 / 普通员工"），
@@ -799,6 +804,7 @@ async def standard_version_image(
 async def staff_register(
     body: StaffRegisterIn,
     accounts: EmployeeAccounts = Depends(_get_accounts),
+    db=Depends(get_db),
 ) -> Dict[str, Any]:
     """员工自助注册。
 
@@ -832,6 +838,8 @@ async def staff_register(
             id_card_no=body.id_card_no,
             health_cert_date=body.health_cert_date,
             hire_date=body.hire_date,
+            # 新员工的职级 = 当前清单的默认档（内置的是「员工」）。店长之后再改。
+            job_rank=default_rank_label(await load_ranks(db)),
         )
     except EmployeeAccountsError as exc:
         raise _http_error(exc) from exc
@@ -1373,7 +1381,8 @@ async def admin_roster_export_csv(
             [
                 row.get("name") or "",
                 row.get("phone") or "",
-                row.get("job_title") or "",
+                # 职位：**岗位空了显示职级**（与考勤表导出同一条口径，ADR 0166）。
+                display_title(row.get("job_title"), row.get("job_rank")),
                 _roster_export_status(row),
                 row.get("permission") or "",
                 _roster_export_caps(row),
@@ -1520,7 +1529,7 @@ def _profile_updates(body: RosterPatchIn) -> Dict[str, Any]:
     """
     provided = body.model_fields_set
     updates: Dict[str, Any] = {}
-    for field in ("name", "job_title", "permission", "admin_caps"):
+    for field in ("name", "job_title", "job_rank", "permission", "admin_caps"):
         if field in provided:
             updates[field] = getattr(body, field)
     for field in _ROSTER_PROFILE_FIELDS:
@@ -1536,8 +1545,9 @@ async def admin_patch_roster(
     body: RosterPatchIn,
     _session_id: str = Depends(require_session),
     accounts: EmployeeAccounts = Depends(_get_accounts),
+    db=Depends(get_db),
 ) -> Dict[str, Any]:
-    """花名册抽屉保存：姓名、职位、四项档案、管理权限开关各**可选**。
+    """花名册抽屉保存：姓名、岗位、职级、四项档案、管理权限开关各**可选**。
 
     * 四项档案的校验（身份证形状/校验位/同号唯一、健康证不得晚于今天、底薪整数与
       0–999999、日期形状）都在服务层一处实现，注册与这里共用；
@@ -1547,6 +1557,14 @@ async def admin_patch_roster(
     updates = _profile_updates(body)
     if not updates:
         raise HTTPException(status_code=400, detail=_ERROR_DETAILS["no_changes"])
+    if "job_rank" in updates:
+        # 职级是受控档位：值必须在这份清单里（清单外的人会沉到考勤表组尾，
+        # 下拉框里也选不中他）。空值不算「清空」—— 职级必填。
+        labels = [item["label"] for item in await load_ranks(db)]
+        if str(updates["job_rank"] or "").strip() not in labels:
+            raise HTTPException(
+                status_code=400, detail=_ERROR_DETAILS["invalid_job_rank"]
+            )
     try:
         employee = await accounts.update_fields(employee_id, **updates)
     except EmployeeAccountsError as exc:

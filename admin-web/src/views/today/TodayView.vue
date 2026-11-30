@@ -35,6 +35,7 @@ import { monthText } from '../../utils/seniorityReminder'
 import { PURCHASE_HOME_PATH } from '../../utils/purchasePaths.js'
 import { TRAINING_STAFF_HOME_PATH } from '../../utils/trainingPaths.js'
 import { formatMinutes } from '../../utils/trainingFormat.js'
+import { employeeTitle } from '../../utils/employeeTitle'
 
 const router = useRouter()
 const route = useRoute()
@@ -1132,7 +1133,7 @@ useNudgePull({
           </div>
           <div>
             <dt>职位</dt>
-            <dd>{{ staffMe.job_title || '未设置' }}</dd>
+            <dd>{{ employeeTitle(staffMe) || '未设置' }}</dd>
           </div>
           <div v-if="staffMe.birthday">
             <dt>生日</dt>

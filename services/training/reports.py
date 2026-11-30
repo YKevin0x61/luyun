@@ -23,6 +23,7 @@ from .common import (
     today,
 )
 from .courses import CourseStore, PROGRESS_COMPLETED, _strip_html
+from services.identity.ranks import display_title
 
 DUE_SOON_DAYS = 3
 
@@ -202,7 +203,7 @@ class ReportStore(StoreBase):
         start_ts = datetime.combine(start, datetime.min.time())
         end_ts = datetime.combine(end + timedelta(days=1), datetime.min.time())
         rows = await self._all(
-            "SELECT e.id, e.name, e.job_title,"
+            "SELECT e.id, e.name, e.job_title, e.job_rank,"
             " COUNT(en.id) AS assigned,"
             " COUNT(en.id) FILTER (WHERE en.status = 'completed') AS completed,"
             " COUNT(en.id) FILTER (WHERE en.status = 'active' AND en.due_at < NOW()) AS overdue,"
@@ -210,7 +211,7 @@ class ReportStore(StoreBase):
             " FROM hygiene_employees e"
             " LEFT JOIN training_enrollments en ON en.employee_id = e.id"
             "   AND en.assigned_at >= ? AND en.assigned_at < ?"
-            " WHERE e.disabled = 0 GROUP BY e.id, e.name, e.job_title"
+            " WHERE e.disabled = 0 GROUP BY e.id, e.name, e.job_title, e.job_rank"
             " ORDER BY overdue DESC, assigned DESC, e.name",
             (start_ts, end_ts),
         )
@@ -240,21 +241,21 @@ class ReportStore(StoreBase):
 
     async def archive_people(self) -> List[Dict[str, Any]]:
         rows = await self._all(
-            "SELECT e.id, e.name, e.job_title, e.created_at, e.hire_date,"
+            "SELECT e.id, e.name, e.job_title, e.job_rank, e.created_at, e.hire_date,"
             " COUNT(en.id) AS assigned,"
             " COUNT(en.id) FILTER (WHERE en.status = 'completed') AS completed,"
             " COUNT(en.id) FILTER (WHERE en.status = 'active' AND en.due_at < NOW()) AS overdue,"
             " MAX(en.assigned_at) AS last_at"
             " FROM hygiene_employees e"
             " LEFT JOIN training_enrollments en ON en.employee_id = e.id"
-            " WHERE e.disabled = 0 GROUP BY e.id, e.name, e.job_title, e.created_at, e.hire_date"
+            " WHERE e.disabled = 0 GROUP BY e.id, e.name, e.job_title, e.job_rank, e.created_at, e.hire_date"
             " ORDER BY overdue DESC, completed DESC, e.name"
         )
         return rows
 
     async def archive_detail(self, employee_id: int) -> Dict[str, Any]:
         employee = await self._one(
-            "SELECT id, name, job_title, created_at, hire_date FROM hygiene_employees WHERE id = ?",
+            "SELECT id, name, job_title, job_rank, created_at, hire_date FROM hygiene_employees WHERE id = ?",
             (int(employee_id),),
         )
         if not employee:
@@ -340,7 +341,8 @@ class ReportStore(StoreBase):
         rows: List[List[Any]] = [["员工", "岗位", "报名", "完成", "逾期", "完成率"]]
         for person in people:
             rows.append([
-                person.get("name") or "", person.get("job_title") or "",
+                person.get("name") or "",
+                display_title(person.get("job_title"), person.get("job_rank")),
                 person.get("assigned") or 0, person.get("completed") or 0,
                 person.get("overdue") or 0, f"{person.get('rate') or 0}%",
             ])

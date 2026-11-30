@@ -13,6 +13,7 @@ import {
   rangePreset,
 } from '../../utils/teachingFormat'
 import { TEACHING_HOME_PATH, TEACHING_MANAGE_PATH } from '../../utils/teachingPaths'
+import { employeeTitle } from '../../utils/employeeTitle'
 
 useScopedStylesheet('/teaching.css')
 
@@ -253,7 +254,7 @@ onMounted(() => {
               <tr v-for="row in byPeople" :key="row.employee_id" class="is-clickable" @click="openPerson(row)">
                 <td data-label="员工" class="is-strong">
                   {{ row.name }}
-                  <div class="tch-field-hint">{{ row.job_title || '未填岗位' }}</div>
+                  <div class="tch-field-hint">{{ employeeTitle(row) || '未填岗位' }}</div>
                 </td>
                 <td data-label="视频数" class="is-num">{{ row.videos }}</td>
                 <td data-label="次数" class="is-num">{{ row.sessions }}</td>
@@ -303,7 +304,7 @@ onMounted(() => {
               </thead>
               <tbody>
                 <tr v-for="row in drillSessions" :key="row.session_id">
-                  <td data-label="员工">{{ row.employee_name }}<div class="tch-field-hint">{{ row.job_title || '' }}</div></td>
+                  <td data-label="员工">{{ row.employee_name }}<div class="tch-field-hint">{{ employeeTitle(row) }}</div></td>
                   <td data-label="开始">{{ formatDateTime(row.started_at) }}</td>
                   <td data-label="覆盖" class="is-num">{{ formatPercent(row.coverage) }}</td>
                   <td data-label="时长" class="is-num">{{ formatClock(row.covered_ms) }}</td>
@@ -325,7 +326,7 @@ onMounted(() => {
           <h2 class="tch-panel-title is-tight">{{ drillPerson.name }} · 看过的视频</h2>
           <button class="tch-btn is-sm" type="button" @click="drillPerson = null">收起</button>
         </div>
-        <p class="tch-field-hint">{{ drillPerson.job_title || '未填岗位' }} · 共 {{ drillPerson.sessions }} 次 · {{ formatSpan(drillPerson.covered_ms) }}</p>
+        <p class="tch-field-hint">{{ employeeTitle(drillPerson) || '未填岗位' }} · 共 {{ drillPerson.sessions }} 次 · {{ formatSpan(drillPerson.covered_ms) }}</p>
         <div v-if="!drillPerson.videos.length" class="tch-empty">这段时间没看过视频。</div>
         <div v-else class="tch-table-wrap">
           <table class="tch-table">

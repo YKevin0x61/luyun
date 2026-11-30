@@ -32,6 +32,7 @@ const HR_CHILDREN = [
   ['/workbench/hr/scheduling/overtime', 'OvertimeReviewView.vue'],
   ['/workbench/hr/attendance/holidays', 'HolidayCalendarView.vue'],
   ['/workbench/hr/employees/reminders', 'HrRemindersView.vue'],
+  ['/workbench/hr/employees/ranks', 'JobRanksView.vue'],
 ]
 const HR_PAGES = [...HR_PARENTS, ...HR_CHILDREN]
 

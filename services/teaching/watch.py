@@ -526,7 +526,7 @@ async def by_people(store: TeachingStore, *, start: Any, end: Any) -> List[Dict[
              WHERE started_at >= {_DAY_START} AND started_at < {_DAY_END}
              GROUP BY employee_id
         )
-        SELECT e.id, e.name, e.job_title,
+        SELECT e.id, e.name, e.job_title, e.job_rank,
                COALESCE(act.sessions, 0) AS sessions,
                COALESCE(act.videos, 0) AS videos,
                COALESCE(act.covered_ms, 0) AS covered_ms,
@@ -553,6 +553,7 @@ async def by_people(store: TeachingStore, *, start: Any, end: Any) -> List[Dict[
                 "employee_id": int(row["id"]),
                 "name": row.get("name") or "",
                 "job_title": row.get("job_title") or "",
+                "job_rank": row.get("job_rank") or "",
                 "sessions": int(row.get("sessions") or 0),
                 "videos": int(row.get("videos") or 0),
                 "covered_ms": int(row.get("covered_ms") or 0),
@@ -647,7 +648,7 @@ async def video_sessions(
         f"""
         SELECT s.id, s.employee_id, s.version_id, s.started_at, s.last_event_at, s.ended_at,
                s.covered_ms, s.position_ms, s.completed, s.wall_seconds,
-               e.name AS employee_name, e.job_title,
+               e.name AS employee_name, e.job_title, e.job_rank,
                ver.version_no, ver.duration_ms
           FROM teaching_watch_sessions s
           LEFT JOIN hygiene_employees e ON e.id = s.employee_id
@@ -669,6 +670,7 @@ async def video_sessions(
                 "employee_id": int(row["employee_id"]),
                 "employee_name": row.get("employee_name") or "",
                 "job_title": row.get("job_title") or "",
+                "job_rank": row.get("job_rank") or "",
                 "version_id": int(row["version_id"]),
                 "version_no": int(row.get("version_no") or 0),
                 "started_at": row.get("started_at"),
@@ -690,7 +692,8 @@ async def person_detail(
 ) -> Dict[str, Any]:
     start_day, end_day = resolve_range(start, end)
     employee = await store._one(
-        "SELECT id, name, job_title FROM hygiene_employees WHERE id = ?", (int(employee_id),)
+        "SELECT id, name, job_title, job_rank FROM hygiene_employees WHERE id = ?",
+        (int(employee_id),),
     )
     if not employee:
         raise TeachingError("not_found", "没有这名员工")
@@ -734,6 +737,7 @@ async def person_detail(
         "employee_id": int(employee["id"]),
         "name": employee.get("name") or "",
         "job_title": employee.get("job_title") or "",
+        "job_rank": employee.get("job_rank") or "",
         "start": start_day.isoformat(),
         "end": end_day.isoformat(),
         "sessions": sum(item["sessions"] for item in items),

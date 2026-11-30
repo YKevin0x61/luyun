@@ -143,12 +143,19 @@ const routes = [
     },
   ]),
   // 员工域：花名册（默认，票 05 从卫生那八页搬进人事组）/ 人事提醒（票 05：该调工龄奖的
-  // 人含历史欠调 + 档案待补，只提醒，钱要人工点确认）。花名册仍跑在卫生的库与接口上。
+  // 人含历史欠调 + 档案待补，只提醒，钱要人工点确认）/ 职级（2026-11-30 从设置页搬来，
+  // 维护 app_settings.employee_ranks 那份清单）。花名册仍跑在卫生的库与接口上。
   workbenchHrPage('/workbench/hr/employees', 'workbench-hr-employees', () => import('../views/hygiene/HygieneRosterView.vue'), [
     {
       path: '/workbench/hr/employees/reminders',
       name: 'workbench-hr-employees-reminders',
       component: () => import('../views/hr/HrRemindersView.vue'),
+    },
+    {
+      // 职级清单（2026-11-30 用户裁定）：从设置页搬来单开一页，排在人事提醒后面。
+      path: '/workbench/hr/employees/ranks',
+      name: 'workbench-hr-employees-ranks',
+      component: () => import('../views/hr/JobRanksView.vue'),
     },
   ]),
   // 培训是独立的一域，但它自己页内已有七个栏（总览 / 课程 / 视频库 / 题库 / 考试 / 档案 /

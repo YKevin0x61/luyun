@@ -18,6 +18,7 @@ import { api } from '../../api/client'
 import { useNudgePull } from '../../composables/useNudgePull'
 import { useSchedulingPendingStore } from '../../stores/schedulingPending'
 import { WORKBENCH_HR_HOME, workbenchDocumentTitle } from '../../utils/workbenchCopy'
+import { employeeTitle } from '../../utils/employeeTitle'
 // 共享样式表由壳加载（`SchedulingLayout.vue`）：三个子页各加载一份会挂出重复的
 // <link>，壳一层管住就跟卫生管理端一个做法。
 import {
@@ -270,7 +271,7 @@ useNudgePull({ id: 'workbench-inbox', topics: ['scheduling'], pull: load })
           <ul class="iPeople">
             <li v-for="person in ruleless.active" :key="person.id">
               <b>{{ person.name }}</b>
-              <span>{{ person.job_title || '员工' }}</span>
+              <span>{{ employeeTitle(person) || '员工' }}</span>
               <span v-if="person.phone" class="iPhone">{{ person.phone }}</span>
             </li>
           </ul>

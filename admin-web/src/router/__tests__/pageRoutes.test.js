@@ -156,6 +156,8 @@ describe('页面清单（唯一来源）', () => {
       '/workbench/hr/training',
       // 人事提醒（overtime-and-reminders 票 05）：工龄奖该调名单 + 档案待补，同套工作台外壳。
       '/workbench/hr/employees/reminders',
+      // 职级（2026-11-30 用户裁定）：从设置页搬来单开一页，员工域第三个页签。
+      '/workbench/hr/employees/ranks',
       // 加班补钟审批（2026-11-03）：加班与补钟的唯一管理页（原「加班统计」并入这里），
       // 2026-11-29 从考勤域挪到排班域；旧 `/workbench/hr/overtime` 已删干净。
       '/workbench/hr/scheduling/overtime',

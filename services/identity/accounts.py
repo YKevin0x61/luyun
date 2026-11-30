@@ -44,6 +44,7 @@ from services.identity.profile import (
     seniority_next_adjust_month,
     seniority_should_be,
 )
+from services.identity.ranks import DEFAULT_RANK_LABEL
 from services import password_hash
 
 logger = logging.getLogger(__name__)
@@ -140,6 +141,24 @@ class EmployeeAccountsError(ValueError):
 
 def _as_bool(value: Any) -> bool:
     return bool(int(value or 0))
+
+
+def resignation_in_month(resigned_at: Any, month: str) -> Optional[str]:
+    """离职日期正好落在 YYYY-MM 这个月时，返回归一化的 YYYY-MM-DD；否则 None。
+
+    离职月结清（ADR 0169）要的就是这一条：只有「这个月走了」的人才整池折入出勤。
+    日期待补（空串）与坏值都不算——不知道哪天走，就不能替人结清。
+    """
+    if resigned_at is None:
+        return None
+    value = str(resigned_at)[:10]
+    if not value:
+        return None
+    try:
+        day = date.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return day.isoformat() if day.isoformat()[:7] == str(month)[:7] else None
 
 
 def resigned_today(resigned_at: Any, today: str) -> bool:
@@ -273,6 +292,10 @@ class EmployeeAccounts:
             "phone": mapping["phone"],
             "name": mapping.get("name") or "",
             "job_title": mapping.get("job_title") or "",
+            # 职级（2026-11-30，ADR 0166）：受控档位，值就是职级清单里的标签。
+            # 与 `job_title`（岗位，自由文本）分列；显示口径是「岗位空了显示职级」
+            # （`services/identity/ranks.py` 的 `display_title`）。
+            "job_rank": (mapping.get("job_rank") or "").strip() or DEFAULT_RANK_LABEL,
             # 档位标签**由开关派生**（2026-10-06 起，见 `docs/adr/0093`）：有任一项管理能力就是
             # 「管理员」，一项都没有就是「普通员工」。库里那一列保留（花名册的下拉照旧写它），
             # 但不再是真相来源 —— 两者不一致时一律以开关为准，界面上因此不可能出现
@@ -345,9 +368,9 @@ class EmployeeAccounts:
 
     async def _fetch_employee(self, employee_id: int):
         cur = await self._conn.execute(
-            """SELECT id, phone, name, job_title, permission, admin_caps, approved, resigned_at,
-                      created_at, id_card_no, base_salary, hire_date, health_cert_date,
-                      seniority_bonus
+            """SELECT id, phone, name, job_title, job_rank, permission, admin_caps, approved,
+                      resigned_at, created_at, id_card_no, base_salary, hire_date,
+                      health_cert_date, seniority_bonus
                FROM hygiene_employees WHERE id = ?""",
             (employee_id,),
         )
@@ -355,9 +378,9 @@ class EmployeeAccounts:
 
     async def _fetch_employee_by_phone(self, phone: str):
         cur = await self._conn.execute(
-            """SELECT id, phone, name, password_hash, job_title, permission, admin_caps,
-                      approved, resigned_at, created_at, id_card_no, base_salary, hire_date,
-                      health_cert_date, seniority_bonus
+            """SELECT id, phone, name, password_hash, job_title, job_rank, permission,
+                      admin_caps, approved, resigned_at, created_at, id_card_no, base_salary,
+                      hire_date, health_cert_date, seniority_bonus
                FROM hygiene_employees WHERE phone = ?""",
             (phone,),
         )
@@ -380,6 +403,7 @@ class EmployeeAccounts:
         id_card_no: Optional[str] = None,
         health_cert_date: Optional[str] = None,
         hire_date: Optional[str] = None,
+        job_rank: Optional[str] = None,
     ) -> dict:
         """员工自助注册。
 
@@ -391,6 +415,9 @@ class EmployeeAccounts:
 
         两个日期的**将来口径刻意相反**（判据都在 `profile.py` 的两个归一函数里）：
         健康证办理日期不得晚于今天（将来是笔误），入职日期允许将来（提前建档）。
+
+        职级（`job_rank`）：接口层传**当前清单里的默认档**（`ranks.default_rank_label`）；
+        没传就落列默认值「员工」。自助注册的人一张白纸，职级由店长之后在花名册里改。
         """
         normalized = self._normalize_phone(phone)
         employee_name = self._normalize_name(name)
@@ -410,13 +437,14 @@ class EmployeeAccounts:
         try:
             cur = await self._conn.execute(
                 """INSERT INTO hygiene_employees
-                   (phone, name, password_hash, job_title, permission, approved,
+                   (phone, name, password_hash, job_title, job_rank, permission, approved,
                     id_card_no, health_cert_date, hire_date, created_at, updated_at)
-                   VALUES (?, ?, ?, '', ?, 0, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, '', ?, ?, 0, ?, ?, ?, ?, ?)""",
                 (
                     normalized,
                     employee_name,
                     hashed,
+                    (job_rank or "").strip() or DEFAULT_RANK_LABEL,
                     PERMISSION_STAFF,
                     id_card,
                     cert_date,
@@ -591,9 +619,9 @@ class EmployeeAccounts:
         # 按原始列排会把他从在职那一档挪走（导出件的行序、卡片顺序都会跟着变）。
         today = self._today().isoformat()
         cur = await self._conn.execute(
-            """SELECT e.id, e.phone, e.name, e.job_title, e.permission, e.admin_caps,
-                      e.approved, e.resigned_at, e.created_at, e.id_card_no, e.base_salary,
-                      e.hire_date, e.health_cert_date, e.seniority_bonus
+            """SELECT e.id, e.phone, e.name, e.job_title, e.job_rank, e.permission,
+                      e.admin_caps, e.approved, e.resigned_at, e.created_at, e.id_card_no,
+                      e.base_salary, e.hire_date, e.health_cert_date, e.seniority_bonus
                FROM hygiene_employees e
                ORDER BY (e.resigned_at IS NOT NULL
                          AND (e.resigned_at = '' OR e.resigned_at < ?)) ASC,
@@ -1007,6 +1035,7 @@ class EmployeeAccounts:
         *,
         name: Optional[str] = None,
         job_title: Optional[str] = None,
+        job_rank: Optional[str] = None,
         permission: Optional[str] = None,
         admin_caps: Optional[list] = None,
         id_card_no: Optional[str] = None,
@@ -1045,6 +1074,15 @@ class EmployeeAccounts:
                 raise EmployeeAccountsError("invalid_job_title", "invalid_job_title")
             fields.append("job_title = ?")
             params.append(cleaned_title)
+        if job_rank is not None:
+            # 职级：受控档位，值必须在这份清单里（清单的持久化与它同在一层，
+            # 所以这里是**唯一**把「清单位置」与「员工值」对上号的地方以外的那半边 ——
+            # 校验只判形状与是否在清单里，档位清单本身由接口层先读好再传进来）。
+            cleaned_rank = (job_rank or "").strip()
+            if not cleaned_rank or len(cleaned_rank) > 20:
+                raise EmployeeAccountsError("invalid_job_rank", "invalid_job_rank")
+            fields.append("job_rank = ?")
+            params.append(cleaned_rank)
         if permission is not None:
             value = (permission or "").strip()
             if value == FORBIDDEN_SUPER_PERMISSION or value not in ALLOWED_PERMISSIONS:

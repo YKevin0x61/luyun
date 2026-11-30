@@ -3,6 +3,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { trainingAdminApi, errorMessage } from '../../../utils/trainingApi'
 import { formatMinutes, progressLevel } from '../../../utils/trainingFormat'
+import { employeeTitle } from '../../../utils/employeeTitle'
 import TrainingIcon from '../components/TrainingIcon.vue'
 import LuyunDatePicker from '../../../components/ui/LuyunDatePicker.vue'
 
@@ -171,7 +172,7 @@ onMounted(() => applyPreset('30d'))
             <tbody>
               <tr v-for="row in people" :key="row.id">
                 <td>{{ row.name }}</td>
-                <td>{{ row.job_title || '—' }}</td>
+                <td>{{ employeeTitle(row) || '—' }}</td>
                 <td>{{ row.assigned || 0 }}</td>
                 <td>{{ row.completed || 0 }}</td>
                 <td :class="{ 'trn-danger': row.overdue }">{{ row.overdue || 0 }}</td>

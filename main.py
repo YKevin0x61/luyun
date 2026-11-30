@@ -52,6 +52,7 @@ from api.wastage import router as wastage_router
 from api.attendance import router as attendance_router
 # 法定节假日日历（考勤表导出 票 02）：管理端专属，路由自己带 require_session。
 from api.attendance_holidays import router as attendance_holidays_router
+from api.employee_ranks import router as employee_ranks_router
 # 工作台「任务」（2026-11-11）：发布 / 验收 / 改派自己带能力门（管理端会话或花名册上
 # 勾了「任务管理」的员工会话），提交那几条自己带 require_staff_session，所以注册处
 # 不挂 verify_admin_token —— 员工手机端没有 API token（同排班 / 损耗的口径）。
@@ -460,7 +461,9 @@ async def lifespan(app: FastAPI):
         from services.wecom_outbox import wecom_outbox
         from services.wecom_daily_ops import DailyOpsReportRenderer
         from services.wecom_push_service import ScheduledReportRenderer, WeeklyScheduleRenderer
+        from services.wecom_push_images import render_custom_message
         from services.wecom_push_topics import (
+            TOPIC_CUSTOM_MESSAGE,
             TOPIC_DAILY_OPS_REPORT,
             TOPIC_HYGIENE_PHOTO,
             TOPIC_RECONCILE_DIFF,
@@ -494,6 +497,9 @@ async def lifespan(app: FastAPI):
             wecom_outbox.register_renderer(
                 TOPIC_DAILY_OPS_REPORT, DailyOpsReportRenderer(db_manager).render
             )
+            # 自定义消息：文字在参数里，图存的是上传后的引用 —— 发送时才读成字节，所以
+            # 也必须有渲染器（默认渲染只认 params["text"]，只有图的任务会被判「没有正文」）。
+            wecom_outbox.register_renderer(TOPIC_CUSTOM_MESSAGE, render_custom_message)
             hygiene_work = HygieneWork(
                 db_manager,
                 captures=hygiene_captures,
@@ -1367,6 +1373,8 @@ app.include_router(attendance_router)
 # 法定节假日日历（考勤表导出 票 02）：三条路由都只认管理端会话（`require_session`），
 # 匿名与员工 cookie 一律 401 —— 这张日历决定「法定节假日补休」怎么算，员工改不得。
 app.include_router(attendance_holidays_router)
+# 职级清单（ADR 0166）：设置页「人事 · 职级选项」的读写口，管理端会话。
+app.include_router(employee_ranks_router)
 # 工作台「任务」（票 01 起）：同排班 / 损耗，路由自带身份与能力门。
 app.include_router(tasks_router)
 
@@ -1526,9 +1534,11 @@ SPA_PAGE_ROUTES = (
     # 考勤：attendance（考勤表）/ attendance/holidays（节假日）。
     "/workbench/hr/attendance",
     "/workbench/hr/attendance/holidays",
-    # 员工：employees（花名册）/ employees/reminders（人事提醒）。花名册与提醒只给管理端。
+    # 员工：employees（花名册）/ employees/reminders（人事提醒）/ employees/ranks（职级清单，
+    # 2026-11-30 用户裁定从设置页搬来单开一页，员工域第三个页签）。都只给管理端。
     "/workbench/hr/employees",
     "/workbench/hr/employees/reminders",
+    "/workbench/hr/employees/ranks",
     # 培训（培训系统 2026-11-29）：人事组的第四个域，页内七栏（总览 / 课程 / 视频库 / 题库 /
     # 考试 / 档案 / 数据），课程编辑器与视频库都在页内，不新增路由。员工端六页在「我的」组。
     # 同一批：漏一条就是直连 uvicorn 硬导航 404。

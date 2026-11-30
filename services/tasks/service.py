@@ -150,7 +150,7 @@ class TaskService:
         去覆盖「下周一已离职」。
         """
         return await self._rows(
-            "SELECT id, name, job_title, admin_caps FROM hygiene_employees"
+            "SELECT id, name, job_title, job_rank, admin_caps FROM hygiene_employees"
             " WHERE approved = 1 AND disabled = 0"
             "   AND (resigned_at IS NULL OR resigned_at = ''"
             "        OR substr(resigned_at, 1, 10) >= ?)"
@@ -170,6 +170,7 @@ class TaskService:
                     "id": int(row["id"]),
                     "name": str(row["name"] or ""),
                     "job_title": str(row["job_title"] or ""),
+                    "job_rank": str(row["job_rank"] or ""),
                 }
                 for row in employees
             ],

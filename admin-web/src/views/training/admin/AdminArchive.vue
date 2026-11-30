@@ -3,6 +3,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { trainingAdminApi, errorMessage } from '../../../utils/trainingApi'
 import { ENROLLMENT_STATUS, formatDateTime, formatMinutes, progressLevel } from '../../../utils/trainingFormat'
+import { employeeTitle } from '../../../utils/employeeTitle'
 import TrainingIcon from '../components/TrainingIcon.vue'
 
 const loading = ref(true)
@@ -16,7 +17,7 @@ const detailLoading = ref(false)
 const filtered = computed(() => {
   const q = keyword.value.trim()
   if (!q) return items.value
-  return items.value.filter((row) => (row.name || '').includes(q) || (row.job_title || '').includes(q))
+  return items.value.filter((row) => (row.name || '').includes(q) || employeeTitle(row).includes(q))
 })
 
 async function load() {
@@ -79,7 +80,7 @@ onMounted(load)
         >
           <span class="trn-person">
             <span class="trn-avatar">{{ (row.name || '?').slice(0, 1) }}</span>
-            <span class="trn-person-text"><b>{{ row.name }}</b><small>{{ row.job_title || '未设岗位' }}</small></span>
+            <span class="trn-person-text"><b>{{ row.name }}</b><small>{{ employeeTitle(row) || '未设岗位' }}</small></span>
           </span>
           <span>{{ row.assigned || 0 }}</span>
           <span>{{ row.completed || 0 }}</span>
@@ -96,7 +97,7 @@ onMounted(load)
             <span class="trn-avatar is-lg">{{ (detail.employee?.name || '?').slice(0, 1) }}</span>
             <div>
               <h2 class="trn-h3">{{ detail.employee?.name }}</h2>
-              <p class="trn-faint">{{ detail.employee?.job_title || '未设岗位' }} · {{ detail.employee?.hire_date || '未填入职日期' }}</p>
+              <p class="trn-faint">{{ employeeTitle(detail.employee) || '未设岗位' }} · {{ detail.employee?.hire_date || '未填入职日期' }}</p>
             </div>
           </div>
           <div class="trn-grid-2">

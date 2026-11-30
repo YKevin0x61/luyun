@@ -14,6 +14,7 @@ import LuyunCheckbox from '../ui/LuyunCheckbox.vue'
 import LuyunDatePicker from '../ui/LuyunDatePicker.vue'
 import LuyunSelect from '../ui/LuyunSelect.vue'
 import LuyunTimePicker from '../ui/LuyunTimePicker.vue'
+import { employeeTitle } from '../../utils/employeeTitle'
 
 // 发布 / 编辑任务（票 02 即时，票 06 起也承担定期任务）。
 //
@@ -379,7 +380,7 @@ function finishAfterWarning() {
               @update:model-value="toggleMember(employee.id)"
             />
             <span class="task-person-name">{{ employee.name }}</span>
-            <span v-if="employee.job_title" class="task-person-job">{{ employee.job_title }}</span>
+            <span v-if="employeeTitle(employee)" class="task-person-job">{{ employeeTitle(employee) }}</span>
           </label>
           <p v-if="!filteredEmployees.length" class="task-hint">没有匹配的在职员工。</p>
         </div>

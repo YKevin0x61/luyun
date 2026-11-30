@@ -153,6 +153,14 @@
       "public": false
     },
     {
+      "path": "/workbench/hr/employees/ranks",
+      "title": "职级",
+      "group": "hr",
+      "audience": "admin",
+      "standalone": true,
+      "public": false
+    },
+    {
       "path": "/workbench/hr/scheduling/overtime",
       "title": "加班补钟审批",
       "group": "hr",

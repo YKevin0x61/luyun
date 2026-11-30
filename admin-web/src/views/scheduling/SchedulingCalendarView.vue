@@ -24,6 +24,7 @@ import { SHIFT_COLOR_NEUTRAL, shiftColorClass } from '../../utils/shiftTable'
 // 天数的写法只有一份（`12 天` / `19.5 天` / `0 天`，负数带全角减号 = 欠班）：
 // 周表成员列那行存假与考勤表卡片写同一个字面，别在这里另起一套格式。
 import { formatDays } from '../../utils/attendanceSheet'
+import { employeeTitle } from '../../utils/employeeTitle'
 // 「那一天要顶的档」的清单（票 02）：一行一条、`can_pen` / `blocked_reason` 全在那边算，
 // 这一页只渲染（票 03 的长按弹层与票 04 的名单面板那一节吃同一份输出）。
 import { BLOCKED_SHIFT_INACTIVE, BLOCKED_ZONE_DELETED, coverSlotsFor } from '../../utils/weekCoverSlots'
@@ -2713,7 +2714,7 @@ useNudgePull({
                 <div class="gR-row">
                   <div class="gR-main">
                     <b>{{ employee.name || employee.phone }}</b>
-                    <span>{{ employee.job_title || '—' }}</span>
+                    <span>{{ employeeTitle(employee) || '—' }}</span>
                     <span v-if="employee.resigned" class="gR-off">已离职</span>
                     <span v-else-if="!employee.approved" class="gR-off">待批准</span>
                   </div>

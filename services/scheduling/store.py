@@ -3163,6 +3163,8 @@ class SchedulingStore:
                 "id": employee["id"],
                 "name": employee["name"],
                 "job_title": employee["job_title"],
+                # 职级（ADR 0166）：岗位空了显示它（管理层的岗位是空的）。
+                "job_rank": employee["job_rank"],
                 # 配过规则就有这一行（`_rule_rows()` 只出配过的，`rule is None` 是没配过）。
                 "has_rule": employee["id"] in rules,
                 "zone_defaults": [
@@ -3442,6 +3444,8 @@ class SchedulingStore:
                 row["phone"] = employee["phone"]
             row.update({
                 "job_title": employee["job_title"],
+                # 职级（ADR 0166）：岗位空了显示它（管理层的岗位是空的）。
+                "job_rank": employee["job_rank"],
                 "approved": employee["approved"],
                 # 离职（2026-10-29 取代「停用」）：到今天为止算不算已离职 + 原始日期
                 # （`''` = 已离职、日期待补）。前端拿它决定要不要提醒、标不标「已离职」。
@@ -3932,6 +3936,8 @@ class SchedulingStore:
                     "name": employee["name"],
                     "phone": employee["phone"],
                     "job_title": employee["job_title"],
+                # 职级（ADR 0166）：岗位空了显示它（管理层的岗位是空的）。
+                "job_rank": employee["job_rank"],
                     "approved": employee["approved"],
                     "resigned": employee["resigned"],
                     "resigned_at": employee["resigned_at"],
@@ -4163,6 +4169,8 @@ class SchedulingStore:
                 "id": employee["id"],
                 "name": employee["name"] or employee["phone"],
                 "job_title": employee["job_title"],
+                # 职级（ADR 0166）：岗位空了显示它（管理层的岗位是空的）。
+                "job_rank": employee["job_rank"],
             }
             for employee in roster
             if employee["id"] != me and employee["approved"] and not employee["resigned"]
