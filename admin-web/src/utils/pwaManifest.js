@@ -29,6 +29,10 @@ const ROLE_MANIFESTS = [
     matches: (path) => isWorkbenchPath(path) || STAFF_PHONE_EXACT.includes(path),
     manifest: '/pwa/manifests/workbench.webmanifest',
     appleTouchIcon: '/pwa/icons/workbench-192.png',
+    // iOS 主屏幕图标下的名字（apple-mobile-web-app-title）。清单的 name 在 iOS
+    // 上加主屏幕时不一定被采用，这一项才是 iOS 认的；两个 App 同域，必须跟着
+    // 当前页面切换，否则工作台装出来叫「厨务管家」、管理端装出来也叫同一个名字。
+    appleTitle: '厨务管家工作台',
     themeColor: '#0a1719',
     // Service Worker 从工作台路径下提供。脚本在 `/workbench/sw.js` → 默认最大 scope 是
     // `/workbench/`，而 `/workbench`（无尾斜杠，start_url 与首页）**不在它的路径前缀里**
@@ -42,6 +46,7 @@ const ROLE_MANIFESTS = [
     matches: () => true,
     manifest: '/pwa/manifests/admin.webmanifest',
     appleTouchIcon: '/pwa/icons/admin-192.png',
+    appleTitle: '厨务管家',
     themeColor: '#0a0d16',
     serviceWorker: '/sw.js',
     serviceWorkerScope: '/',
@@ -63,6 +68,9 @@ export function applyPwaManifest(pathname, documentRef = globalThis.document) {
 
   const appleIcon = documentRef.getElementById('app-apple-touch-icon')
   if (appleIcon) appleIcon.setAttribute('href', selected.appleTouchIcon)
+
+  const appleTitleMeta = documentRef.getElementById('app-apple-title')
+  if (appleTitleMeta) appleTitleMeta.setAttribute('content', selected.appleTitle)
 
   const themeMeta = documentRef.querySelector('meta[name="theme-color"]')
   if (themeMeta) themeMeta.setAttribute('content', selected.themeColor)

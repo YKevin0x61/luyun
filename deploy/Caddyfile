@@ -103,6 +103,19 @@ your-domain.example.com {
 		reverse_proxy 127.0.0.1:8000
 	}
 
+	# ── 工作台首页：dist/workbench/ 里只有 sw.js，没有 index.html ──
+	# @spa 的 try_files {path} /index.html 会把 {path} 目录当成命中，然后
+	# file_server 去找 workbench/index.html 而 404 —— 主屏幕上工作台 PWA 的
+	# start_url 就是 /workbench，打开即失败。这条必须排在 @spa 前，直接 rewrite
+	# 到根 index.html；壳一律 no-cache，避免更新后拿旧 index.html。
+	@workbench_index path /workbench /workbench/
+	handle @workbench_index {
+		root * /opt/luyun/admin-web/dist
+		rewrite * /index.html
+		file_server
+		header Cache-Control "no-cache"
+	}
+
 	# ── SPA 页面壳：history 模式路由，找不到对应静态文件时回退到
 	#    index.html，交给 vue-router 在浏览器端接管路由。
 	#    前缀表与 nginx.conf 的 location 正则逐条对齐（改一处就得改另一处）──
@@ -112,6 +125,7 @@ your-domain.example.com {
 		root * /opt/luyun/admin-web/dist
 		try_files {path} /index.html
 		file_server
+		header Cache-Control "no-cache"
 	}
 
 	# ── 其余一切（/login、/register、/settings、/vendor/*、/kds/*、/docs 等）反代给后端 ──

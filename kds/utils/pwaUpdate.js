@@ -1,4 +1,7 @@
 const CONTROLLER_CHANGE_TIMEOUT_MS = 3000
+const INSTALL_TIMEOUT_MS = 12000
+const UPDATE_TIMEOUT_MS = 3000
+const ACTIVATION_POLL_MS = 250
 
 export function isSecurePwaContext(
   locationRef = globalThis.location,
@@ -9,6 +12,33 @@ export function isSecurePwaContext(
   return ['localhost', '127.0.0.1', '[::1]', '::1'].includes(locationRef.hostname)
 }
 
+/** 给一个 promise 加超时；超时或失败都 resolve(null)，调用方按「没等到」处理。 */
+function withTimeout(promise, timeoutMs, setTimer, clearTimer) {
+  return new Promise((resolve) => {
+    let settled = false
+    const timer = setTimer(() => {
+      if (settled) return
+      settled = true
+      resolve(null)
+    }, timeoutMs)
+
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) return
+        settled = true
+        clearTimer(timer)
+        resolve(value)
+      },
+      () => {
+        if (settled) return
+        settled = true
+        clearTimer(timer)
+        resolve(null)
+      },
+    )
+  })
+}
+
 export function createPwaUpdateController({
   serviceWorker = globalThis.navigator?.serviceWorker,
   locationRef = globalThis.location,
@@ -17,8 +47,13 @@ export function createPwaUpdateController({
   confirmApply = async () => true,
   reload = () => globalThis.location?.reload(),
   controllerChangeTimeoutMs = CONTROLLER_CHANGE_TIMEOUT_MS,
+  installTimeoutMs = INSTALL_TIMEOUT_MS,
+  updateTimeoutMs = UPDATE_TIMEOUT_MS,
+  activationPollMs = ACTIVATION_POLL_MS,
   setTimer = setTimeout,
   clearTimer = clearTimeout,
+  setIntervalFn = setInterval,
+  clearIntervalFn = clearInterval,
 } = {}) {
   const listeners = new Set()
   const state = {
@@ -63,7 +98,7 @@ export function createPwaUpdateController({
     registration.addEventListener?.('updatefound', () => {
       const installing = registration.installing
       if (!installing) return
-      installing.addEventListener('statechange', () => {
+      installing.addEventListener?.('statechange', () => {
         if (installing.state === 'installed' && serviceWorker?.controller) {
           markRefreshAvailable()
         }
@@ -82,9 +117,13 @@ export function createPwaUpdateController({
         updateViaCache: 'none',
       })
       observeRegistration(nextRegistration)
-      if (nextRegistration.update) {
-        await nextRegistration.update().catch(() => {})
-      }
+      // 启动时顺便问一次浏览器有没有新版本；3s 内不回来就不等它，别卡住首屏。
+      await withTimeout(
+        nextRegistration?.update?.(),
+        updateTimeoutMs,
+        setTimer,
+        clearTimer,
+      )
       return true
     } catch (error) {
       state.error = '检查更新失败'
@@ -94,29 +133,101 @@ export function createPwaUpdateController({
     }
   }
 
-  function waitForControllerChange(waitingWorker) {
+  /** 主动向浏览器要一次更新检查（KDS 常驻，靠 store 定时/回前台调它）。 */
+  async function checkForUpdate() {
+    if (!registration?.update) return false
+    try {
+      await registration.update()
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  function waitForWorkerInstalled(worker, timeoutMs) {
+    if (!worker) return Promise.resolve(null)
+    // 没有 state 的对象（测试替身、老浏览器）拿不到安装阶段，直接交给激活等待。
+    if (worker.state !== 'installing') return Promise.resolve(worker)
+
     return new Promise((resolve) => {
       let settled = false
-      let timer = null
 
-      function finish() {
+      function finish(value) {
         if (settled) return
         settled = true
-        if (timer) clearTimer(timer)
-        resolve()
+        clearTimer(timer)
+        worker.removeEventListener?.('statechange', onStateChange)
+        resolve(value)
       }
 
-      timer = setTimer(finish, controllerChangeTimeoutMs)
-      serviceWorker?.addEventListener?.('controllerchange', finish, { once: true })
-      if (waitingWorker?.postMessage) {
+      function onStateChange() {
+        if (worker.state === 'installed' || worker.state === 'activated') {
+          finish(worker)
+        } else if (worker.state === 'redundant') {
+          finish(null)
+        }
+      }
+
+      const timer = setTimer(() => finish(null), timeoutMs)
+      worker.addEventListener?.('statechange', onStateChange)
+    })
+  }
+
+  /**
+   * 等新 worker 接管页面。三个信号任一即可：controllerchange、worker 自己
+   * activated、或（兜底）轮询 registration.active 变成这个 worker。
+   * 返回 false 表示没等到 —— 调用方**不能** reload，否则可能白刷一次。
+   */
+  function waitForWorkerActivated(worker) {
+    if (!worker) return Promise.resolve(false)
+    if (worker.state === 'activated') return Promise.resolve(true)
+
+    return new Promise((resolve, reject) => {
+      let settled = false
+      let timer = null
+      let poller = null
+
+      function cleanup() {
+        if (timer) clearTimer(timer)
+        if (poller) clearIntervalFn(poller)
+        serviceWorker?.removeEventListener?.('controllerchange', onControllerChange)
+        worker.removeEventListener?.('statechange', onStateChange)
+      }
+
+      function finish(value) {
+        if (settled) return
+        settled = true
+        cleanup()
+        resolve(value)
+      }
+
+      function onControllerChange() {
+        finish(true)
+      }
+
+      function onStateChange() {
+        if (worker.state === 'activated') finish(true)
+        else if (worker.state === 'redundant') finish(false)
+      }
+
+      timer = setTimer(() => finish(false), controllerChangeTimeoutMs)
+      serviceWorker?.addEventListener?.('controllerchange', onControllerChange)
+      worker.addEventListener?.('statechange', onStateChange)
+      poller = setIntervalFn(() => {
+        if (registration?.active === worker) finish(true)
+      }, activationPollMs)
+
+      if (worker.postMessage) {
         try {
-          waitingWorker.postMessage({ type: 'SKIP_WAITING' })
+          worker.postMessage({ type: 'SKIP_WAITING' })
         } catch (error) {
-          if (timer) clearTimer(timer)
-          throw error
+          if (settled) return
+          settled = true
+          cleanup()
+          reject(error)
         }
       } else {
-        finish()
+        finish(false)
       }
     })
   }
@@ -130,7 +241,40 @@ export function createPwaUpdateController({
     publish()
 
     try {
-      await waitForControllerChange(registration?.waiting)
+      // 先催浏览器再查一次：等待中的 worker 可能已经是最新的，也可能还在下载。
+      await withTimeout(
+        registration?.update?.(),
+        updateTimeoutMs,
+        setTimer,
+        clearTimer,
+      )
+      let worker = registration?.installing || registration?.waiting || null
+      if (!worker) {
+        state.applying = false
+        state.error = '新版本还没下载好，请稍后再试'
+        publish()
+        return false
+      }
+
+      if (worker.state === 'installing') {
+        const installed = await waitForWorkerInstalled(worker, installTimeoutMs)
+        if (!installed) {
+          state.applying = false
+          state.error = '新版本正在下载，完成后会再提示你更新'
+          publish()
+          return false
+        }
+        worker = installed
+      }
+
+      const activated = await waitForWorkerActivated(worker)
+      if (!activated) {
+        state.applying = false
+        state.error = '新版本已下载，但页面还没切换，请再点一次'
+        publish()
+        return false
+      }
+
       reload()
       state.applying = false
       publish()
@@ -156,6 +300,7 @@ export function createPwaUpdateController({
 
   return {
     initialize,
+    checkForUpdate,
     applyUpdate,
     dismiss,
     subscribe,

@@ -2,7 +2,38 @@ import { defineStore } from 'pinia'
 import { PrintQueueManager } from '../utils/storage.js'
 import { createPwaUpdateController } from '../utils/pwaUpdate.js'
 
+const UPDATE_CHECK_INTERVAL_MS = 30 * 60 * 1000
+
 let sharedController = null
+let updateCheckTimer = null
+let visibilityHandler = null
+
+/** KDS 常驻后厨，不会像手机 App 那样天天冷启动：靠定时 + 回前台补一次检查。 */
+function startPeriodicUpdateChecks(controller) {
+  if (updateCheckTimer || typeof globalThis.setInterval !== 'function') return
+  updateCheckTimer = globalThis.setInterval(() => {
+    void controller.checkForUpdate()
+  }, UPDATE_CHECK_INTERVAL_MS)
+
+  if (typeof globalThis.document?.addEventListener !== 'function') return
+  visibilityHandler = () => {
+    if (globalThis.document.visibilityState === 'visible') {
+      void controller.checkForUpdate()
+    }
+  }
+  globalThis.document.addEventListener('visibilitychange', visibilityHandler)
+}
+
+function stopPeriodicUpdateChecks() {
+  if (updateCheckTimer) {
+    globalThis.clearInterval(updateCheckTimer)
+    updateCheckTimer = null
+  }
+  if (visibilityHandler) {
+    globalThis.document?.removeEventListener?.('visibilitychange', visibilityHandler)
+    visibilityHandler = null
+  }
+}
 
 export function confirmPendingPrintUpdate() {
   const queue = PrintQueueManager.getQueue()
@@ -47,6 +78,7 @@ function getController() {
 }
 
 export function resetPwaUpdateControllerForTests() {
+  stopPeriodicUpdateChecks()
   sharedController = null
 }
 
@@ -68,6 +100,7 @@ export const usePwaUpdateStore = defineStore('pwaUpdate', {
         this.error = state.error
       })
       void controller.initialize()
+      startPeriodicUpdateChecks(controller)
     },
     dismiss() {
       getController().dismiss()

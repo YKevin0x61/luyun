@@ -128,11 +128,12 @@ describe('两套一级导航表（2026-10-19 信息架构重排第二层）', ()
     expect(workbenchPagesOf('nope')).toEqual([])
   })
 
-  it('十八页正好落在人事 / 卫生两组里，平铺那批地址一条都不在清单里', () => {
+  it('十九页正好落在人事 / 卫生两组里，平铺那批地址一条都不在清单里', () => {
     const grouped = PAGE_ROUTES.filter((row) => row.group === 'hr' || row.group === 'floor')
-    // 人事九页（+培训 2026-11-29；+考勤表、+节假日日历，考勤表导出 票 01/02；「加班统计」
-    // 2026-11-03 并入「加班补钟审批」）+ 卫生九页（+日常清单，2026-10-19）。
-    expect(grouped).toHaveLength(18)
+    // 人事十页（+培训 2026-11-29；+考勤表、+节假日日历，考勤表导出 票 01/02；「加班统计」
+    // 2026-11-03 并入「加班补钟审批」；+职级 2026-11-30 从设置页搬来）+ 卫生九页
+    // （+日常清单，2026-10-19）。
+    expect(grouped).toHaveLength(19)
     // 留一半最坏：「点得进去、刷新 404」。
     for (const old of [
       '/workbench/inbox', '/workbench/shifts', '/workbench/roster', '/workbench/zones',

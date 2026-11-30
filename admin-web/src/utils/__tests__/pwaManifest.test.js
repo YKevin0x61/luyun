@@ -138,6 +138,7 @@ describe('pwaManifest：DOM 落点', () => {
     const elements = {
       manifest: { setAttribute: vi.fn() },
       appleIcon: { setAttribute: vi.fn() },
+      appleTitle: { setAttribute: vi.fn() },
       theme: { setAttribute: vi.fn() },
     }
     return {
@@ -146,6 +147,7 @@ describe('pwaManifest：DOM 落点', () => {
         getElementById: (id) => {
           if (id === 'app-manifest') return elements.manifest
           if (id === 'app-apple-touch-icon') return elements.appleIcon
+          if (id === 'app-apple-title') return elements.appleTitle
           return null
         },
         querySelector: () => elements.theme,
@@ -167,6 +169,10 @@ describe('pwaManifest：DOM 落点', () => {
       'href',
       '/pwa/icons/workbench-192.png',
     )
+    expect(elements.appleTitle.setAttribute).toHaveBeenCalledWith(
+      'content',
+      '厨务管家工作台',
+    )
     expect(elements.theme.setAttribute).toHaveBeenCalledWith('content', '#0a1719')
   })
 
@@ -184,6 +190,7 @@ describe('pwaManifest：DOM 落点', () => {
       'href',
       '/pwa/icons/admin-192.png',
     )
+    expect(elements.appleTitle.setAttribute).toHaveBeenCalledWith('content', '厨务管家')
     expect(elements.theme.setAttribute).toHaveBeenCalledWith('content', '#0a0d16')
   })
 
