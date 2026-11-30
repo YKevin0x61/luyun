@@ -32,7 +32,7 @@ import asyncpg
 from db_core.utils import CHINA_TZ
 from services.business_day import current_workbench_date
 from services.holiday_calendar import HolidayCalendar, HolidayError
-from services.identity import EmployeeAccounts
+from services.identity import EmployeeAccounts, resignation_in_month
 from services.identity.capabilities import is_manager
 from services.identity.profile import (
     birthday_in_year,
@@ -215,17 +215,33 @@ class LeaveLedger:
 
         ledger = await self._ledger_rows((previous_month, month))
         deductions = await self._leave_deductions(month)
+        sealed_at = _sealed_at(ledger, month)
 
         result: dict[int, dict] = {}
         for employee in people:
             employee_id = int(employee["id"])
             stored = ledger.get((employee_id, month))
+            resigned_day = _resigned_on(employee.get("resigned_at"))
+            # 离职月结清（ADR 0169）：只认「离职日落在目标月」且目标月**还没封账**。
+            # 封过账的历史月保持封账数，不回溯重算。
+            settled = (
+                resignation_in_month(employee.get("resigned_at"), month) is not None
+                and sealed_at is None
+            )
+            # 离职日之后的残留排班不算出勤（2026-11-30 用户裁定）；封账月冻结，不重算。
+            employee_cells = theirs.get(employee_id, {})
+            if resigned_day and sealed_at is None:
+                employee_cells = {
+                    day: shift_id
+                    for day, shift_id in employee_cells.items()
+                    if day <= resigned_day
+                }
             leave = _with_manual_balance(
                 _leave_terms(
                     # 历史月按月末算（与封账同口径），当月 / 未来月按今天 —— 生日与年资
                     # 都按目标月判，不能拿「今天所在月」去套历史月。
                     today=as_of,
-                    theirs=theirs.get(employee_id, {}),
+                    theirs=employee_cells,
                     half_rest_days=half_rests.get(employee_id, set()),
                     holidays=holidays,
                     employee=employee,
@@ -242,10 +258,10 @@ class LeaveLedger:
                         stored,
                     ),
                     deducted_days=deductions.get(employee_id, 0),
+                    settled_on_resignation=settled,
                 ),
                 closing_balance=_ledger_number(stored, "closing_balance"),
             )
-            sealed_at = _sealed_at(ledger, month)
             result[employee_id] = {
                 "employee_id": employee_id,
                 "month": month,
@@ -383,6 +399,22 @@ def _on_duty_days(
     return (last_day - first_day).days + 1
 
 
+def _resigned_on(resigned_at: Any) -> Optional[str]:
+    """离职日期归一化成 YYYY-MM-DD；待补（空串）与坏值一律 None。
+
+    离职月结清与「离职日之后的班不算」都用这一条判据，两处必须看的是同一个日期。
+    """
+    if not resigned_at:
+        return None
+    value = str(resigned_at)[:10]
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value).isoformat()
+    except (TypeError, ValueError):
+        return None
+
+
 def _leave_terms(
     *,
     today: str,
@@ -394,6 +426,7 @@ def _leave_terms(
     half_rest_days: Optional[set[str]] = None,
     month: Optional[str] = None,
     deducted_days: float = 0.0,
+    settled_on_resignation: bool = False,
 ) -> dict[str, Any]:
     """存假那一块算式（票 03，ADR 0113 的口径）。**全是派生值，不落库。**
 
@@ -405,6 +438,8 @@ def _leave_terms(
     * 年假只在**工龄奖调整发生的那一个月**计入（当前值 == 应为值），管理层 5 天、
       其他员工 3 天，判据是管理能力开关非空，与职位名无关；
     * 池 = 五项 + 上月存假；存假 = 池 − 本月在岗天数 − 已批抵扣（可为负、可带 .5）。
+    * **离职月结清（ADR 0169）**：离职日落在本月且本月未封账时，整池折入出勤 ——
+      出勤 = 池 − 已批抵扣，存假恒 0；欠班不结转，也不设当月自然天数上限。
     """
     month = month or today[:7]
     half_rest_days = half_rest_days or set()
@@ -460,9 +495,19 @@ def _leave_terms(
         "month_days": month_days,
         # 本月经补钟抵扣的天数（ADR 0124）：只从余额里减，池与明细保持原样。
         "deducted_days": float(deducted_days),
+        "settled_on_resignation": bool(settled_on_resignation),
         # 池比自然天数还小的时候按池填，所以这里不能 clamp 到 0。
-        "month_attendance_days": min(pool, float(month_days)),
-        "balance": pool - month_days - float(deducted_days),
+        # 离职月整池结清：池先扣已批抵扣，剩下的全折进出勤；存假固定 0。
+        "month_attendance_days": (
+            pool - float(deducted_days)
+            if settled_on_resignation
+            else min(pool, float(month_days))
+        ),
+        "balance": (
+            0.0
+            if settled_on_resignation
+            else pool - month_days - float(deducted_days)
+        ),
     }
 
 
@@ -474,11 +519,15 @@ def _with_manual_balance(
     台账那一行填过 `closing_balance` 就以它为准，没填过就照公式值。返回的 dict 在原有
     键之外多两位：``balance_computed``（公式值）与 ``balance_is_manual``（这一次用的是
     不是手填值）；``balance`` 的含义因此从「公式值」变成「**有效值**」。
+
+    离职月结清（ADR 0169）是**规则结算**，手填不再有覆盖权：存假恒 0、标记为非手填，
+    即使台账里留着旧手填值也只作历史记录（``closing_balance_stored``），不参与有效值。
     """
     computed = terms["balance"]
+    manual = closing_balance is not None and not terms.get("settled_on_resignation")
     terms["balance_computed"] = computed
-    terms["balance_is_manual"] = closing_balance is not None
-    if closing_balance is not None:
+    terms["balance_is_manual"] = manual
+    if manual:
         terms["balance"] = closing_balance
     return terms
 

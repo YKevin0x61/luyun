@@ -71,6 +71,15 @@ export function formatDays(days) {
  *  每一项都带单位：「哪一项算错了」要能一眼看出是哪一项。 */
 export function leaveFormulaText(leave) {
   if (!leave) return ''
+  // 离职月结清（ADR 0169）：六项整池折入出勤、存假固定 0。这时不再按「池 − 在岗」
+  // 讲那条普通算式，否则会写出「存假 2 天」这种与结清规则相反的数。
+  if (leave.settled_on_resignation) {
+    const deducted = Number(leave.deducted_days || 0)
+    if (deducted) {
+      return `离职月结清：可用 ${formatDays(leave.pool)}，扣补钟抵扣 ${formatDays(deducted)}，折入出勤 ${formatDays(leave.month_attendance_days)}，存假 0 天`
+    }
+    return `离职月结清：可用 ${formatDays(leave.pool)}全部折入出勤，存假 0 天`
+  }
   const terms = [
     ['出勤（含已排）', leave.actual_days],
     ['月例休', leave.monthly_rest],
@@ -193,4 +202,21 @@ export function sealedMonthText(previous) {
   if (!previous || !previous.sealed_at) return ''
   const when = sealedAtText(previous.sealed_at)
   return previous.month ? `${previous.month} 已封账（${when}）` : `已封账（${when}）`
+}
+
+/** 待补排行（ADR 0166）的人序：**管理层整体先**（与卡片同一个组序口径），组内仍按
+ *  `daysOf(person)` 降序，天数一样按列表位次（服务端已按职级 / 入职日期排好，别在浏览器
+ *  里再排一遍组内次序）。`people` 传进来时已经筛掉了没缺口的人。
+ *
+ *  判层用的是服务端下发的 `is_manager`（除厨房采购外任一管理能力），**不看职级文字** ——
+ *  与考勤卡片的分组同一条判据。 */
+export function orderTodoPeople(people, daysOf) {
+  return (people || [])
+    .map((person, index) => ({ person, index }))
+    .sort((a, b) => (
+      Number(Boolean(b.person.is_manager)) - Number(Boolean(a.person.is_manager))
+      || daysOf(b.person) - daysOf(a.person)
+      || a.index - b.index
+    ))
+    .map((entry) => entry.person)
 }

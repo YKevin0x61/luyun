@@ -78,7 +78,14 @@ import asyncpg
 from db_core.utils import CHINA_TZ
 from services.business_day import current_workbench_date, shift_business_date
 from services.holiday_calendar import HolidayError
-from services.identity import EmployeeAccounts, EmployeeAccountsError, serialized_write
+from services.identity import (
+    EmployeeAccounts,
+    EmployeeAccountsError,
+    resignation_in_month,
+    serialized_write,
+)
+from services.identity.capabilities import is_manager
+from services.identity.ranks import load_ranks, rank_index
 from services.leave_ledger import (
     ANNUAL_LEAVE_MANAGEMENT,
     ANNUAL_LEAVE_STAFF,
@@ -180,6 +187,28 @@ def _validated_month(month: Any) -> str:
 def _previous_month(month: str) -> str:
     """上一个自然月（`YYYY-MM`）—— 封账封的就是它。"""
     return (date.fromisoformat(f"{month}-01") - timedelta(days=1)).isoformat()[:7]
+
+
+def _sheet_order_key(employee: dict, ranks: list) -> tuple:
+    """卡片顺序（ADR 0166，2026-11-30 用户裁定）：**以管理层优先，再到员工**。
+
+    依次比四件事：
+
+    1. **是不是管理层**（`is_manager`，任一管理能力开关为真）—— 管理层整组在前。
+    2. **走没走**：同一组里在职的在前、离职的在后（离职管理层仍排在在职员工之前）。
+    3. **职级清单位置**：组内照 `app_settings.employee_ranks` 的先后排；清单外 / 空的职级
+       落到**本组组尾**（`rank_index` 对认不出的值返回清单长度）。
+    4. **入职日期早的在前**，没填入职日期的排同档最后；再按注册先后（`id`）兜底。
+
+    这条键只属于考勤表这一页 —— 花名册与排班周表的行序各有各的业务理由，不动。
+    """
+    return (
+        0 if is_manager(employee.get("admin_caps") or ()) else 1,
+        0 if not employee.get("resigned") else 1,
+        rank_index(employee.get("job_rank"), ranks),
+        str(employee.get("hire_date") or "9999-12-31"),
+        int(employee["id"]),
+    )
 
 
 class AttendanceStore:
@@ -445,7 +474,7 @@ class AttendanceStore:
         逐日那条写口（排班的单日覆盖）本来就是这么校验的，这一条对齐它。
         """
         # 先认人再谈写什么：「这个 id 上有没有人」比「你点名了哪几列」更根本。
-        await self._require_employee(employee_id)
+        profile = await self._require_employee(employee_id)
         fields = [field for field in LEDGER_WRITE_FIELDS if field in values]
         if not fields:
             raise AttendanceError("nothing_to_write")
@@ -459,6 +488,12 @@ class AttendanceStore:
             month
         ):
             raise AttendanceError("month_sealed", month)
+        # 离职月结清（ADR 0169）：本月离职的人整池折入出勤、存假固定 0，期末那一格
+        # 不再接受手填；已封账的月份走上一条 month_sealed，冻结不回溯。
+        if "closing_balance" in fields and resignation_in_month(
+            profile.get("resigned_at"), month
+        ):
+            raise AttendanceError("resignation_month_settled", month)
         now = self._now_iso()
         primary = ", ".join(f'"{field}"' for field in fields)
         placeholders = ", ".join(["?"] * len(fields))
@@ -539,6 +574,10 @@ class AttendanceStore:
             for employee in roster
             if _is_on_the_sheet(employee, int(employee["id"]) in on_record)
         ]
+        # 卡片顺序（ADR 0166）：管理层优先、再到员工，组内按职级清单 + 入职日期。
+        # 清单是一次配置读取，整页只读一遍。
+        ranks = await load_ranks(self._conn)
+        on_sheet.sort(key=lambda employee: _sheet_order_key(employee, ranks))
         leave_rows = await self._leave_rows(
             month, [int(employee["id"]) for employee in on_sheet]
         )
@@ -575,7 +614,11 @@ class AttendanceStore:
                 {
                     "id": employee_id,
                     "name": employee.get("name") or "",
+                    # 岗位（自由文本）与职级（受控档位）分列下发（ADR 0166）：卡片卡头用
+                    # 「岗位 || 职级」的回退，统计行那格专显示职级。
                     "job_title": employee.get("job_title") or "",
+                    "job_rank": employee.get("job_rank") or "",
+                    "is_manager": is_manager(employee.get("admin_caps") or ()),
                     "base_salary": employee.get("base_salary"),
                     "seniority_bonus": employee.get("seniority_bonus"),
                     # 入职日期落在当月 = 新入职；没填入职日期 = 留空（`None`），不是「不是新来的」。
@@ -886,8 +929,8 @@ class AttendanceStore:
         """
         return {int(row["employee_id"]) for row in await self._sealed_rows(month)}
 
-    async def _require_employee(self, employee_id: int) -> None:
-        """这个 id 上得真有一个员工，否则 `unknown_employee`（返工 ④）。
+    async def _require_employee(self, employee_id: int) -> dict:
+        """这个 id 上得真有一个员工，否则 `unknown_employee`（返工 ④）；返回花名册投影。
 
         走公共层的 `get_profile_row`：找不到人时它抛 `employee_not_found` —— 员工档案的
         真相只有一个出处（同排班那几处都从公共层念人）。这里翻成考勤这一层的
@@ -898,9 +941,9 @@ class AttendanceStore:
         现在能不能上考勤表」（那几个手填列本来就是给当月离职的人填的）。
         """
         try:
-            await EmployeeAccounts(self._write_lock_owner, now=self._now).get_profile_row(
-                int(employee_id)
-            )
+            return await EmployeeAccounts(
+                self._write_lock_owner, now=self._now
+            ).get_profile_row(int(employee_id))
         except EmployeeAccountsError as exc:
             raise AttendanceError("unknown_employee", str(employee_id)) from exc
 

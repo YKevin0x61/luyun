@@ -39,6 +39,8 @@ from openpyxl.styles.differential import DifferentialStyle
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.properties import PageSetupProperties
 
+from services.identity.ranks import display_title
+
 __all__ = ["EXPORT_CONTENT_TYPE", "attendance_export_filename", "build_attendance_workbook"]
 
 # 表名带**尾随空格**：六份样表逐字一致，改了它导出件就跟店长手里那份对不上。
@@ -250,7 +252,9 @@ def _write_employee(worksheet, row: int, employee: dict, day_count: int) -> None
         # 给的默认（当月众数）；当月一天排班都没有的人是空串/`None`，**留空**，不编一个名字。
         employee.get("shift_name"),
         employee.get("name") or "",
-        employee.get("job_title") or "",
+        # C 职位：**岗位空了显示职级**（ADR 0166）—— 管理层没有岗位名，这一格落回「主管」
+        # 「领班」才是他们要的那行字。只保留这一列，不另加职级列。
+        display_title(employee.get("job_title"), employee.get("job_rank")),
         employee.get("base_salary"),
         # E 是否住宿：票 05 手填的那一项，**照它的字面值写**（没填过 = 空格子）。
         # 它与表末的「是否离职」一样是手填列，只是位置在表头那一段里。

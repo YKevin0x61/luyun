@@ -102,6 +102,10 @@ _ERROR_DETAILS = {
     # 封过账的月既锁逐日改格（票 06 的闸）也锁**期末存假**那一格（票 09 的写口）：
     # 同一句话把两件事都说到，所以点的是「格子与存假」，不只是格子。
     "month_sealed": "{} 已经封账了：封过的月只读，它里面的格子与存假都不再改",
+    # 离职月结清（ADR 0169）：整池折入出勤、存假固定 0，期末那一格没有手填的余地。
+    "resignation_month_settled": (
+        "{} 是离职月：期末存假自动结清为 0，不能再填"
+    ),
     HALF_REST_NEEDS_SHIFT: HALF_REST_NEEDS_SHIFT_MESSAGE,
     # 员工端读自己那个月（ADR 0124）：月份格式写错直说该怎么写。
     "invalid_month": "月份格式应该是 YYYY-MM（例如 2026-10）",
@@ -116,6 +120,8 @@ _ERROR_STATUS = {
     # —— 404 比 400 诚实，也正是排班（`api/scheduling.py`）与加班（`api/overtime.py`）
     # 里同名 code 的状态码。
     "unknown_employee": 404,
+    # 离职月结清与封账同一类冲突：当月状态已经决定了这一格，不是参数格式问题。
+    "resignation_month_settled": 409,
 }
 
 # 逐日改格（票 06）的拒绝理由：单日覆盖那几条 + 这一页多出来的那一条。文案跟排班

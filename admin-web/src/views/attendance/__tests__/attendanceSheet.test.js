@@ -147,6 +147,8 @@ const SHEET = {
       id: 1,
       name: '张三',
       job_title: '炒锅',
+      job_rank: '副主管',
+      is_manager: true,
       base_salary: 6800,
       seniority_bonus: 300,
       new_hire: true,
@@ -173,6 +175,8 @@ const SHEET = {
       id: 2,
       name: '李四',
       job_title: '',
+      job_rank: '',
+      is_manager: false,
       base_salary: null,
       seniority_bonus: null,
       new_hire: null,
@@ -366,14 +370,18 @@ describe('考勤表页渲染（票 01 / 票 06）', () => {
     expect(card.find('.aTodo').text()).toBe('待补 1 天')
   })
 
-  it('卡片上的四项跟着花名册，入职日期为空就留空', async () => {
+  it('卡头写岗位、统计行的职级跟着花名册，入职日期为空就留空', async () => {
     const { wrapper } = await mountSheet()
     const stats = wrapper.findAll('.aCard')[0].findAll('.aStat')
     expect(stats.map((stat) => stat.find('i').text())).toEqual([
-      '职位', '底薪', '年限', '是否新入职', '当月净时长',
+      // 2026-11-30（ADR 0166）：卡头 meta 显示「岗位，空了显示职级」，统计行这一格
+      // 只认职级，所以标签由「职位」改成「职级」。
+      '职级', '底薪', '年限', '是否新入职', '当月净时长',
     ])
+    // 卡头 meta 是「岗位，空了显示职级」；统计行这一格只认职级（job_rank）。
+    expect(wrapper.findAll('.aCard')[0].find('.aCardMeta').text()).toBe('炒锅')
     expect(stats.map((stat) => stat.find('b').text())).toEqual([
-      '炒锅', '6800 元', '300 元', '是', '−1.5 小时',
+      '副主管', '6800 元', '300 元', '是', '−1.5 小时',
     ])
     const theirs = wrapper.findAll('.aCard')[1].findAll('.aStat')
     expect(theirs.map((stat) => stat.find('b').text())).toEqual([

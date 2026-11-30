@@ -34,6 +34,7 @@ LEAVE_KEYS = {
     "pool",
     "month_days",
     "deducted_days",
+    "settled_on_resignation",
     "month_attendance_days",
     "balance",
     "balance_computed",
@@ -239,17 +240,124 @@ class LeaveLedgerTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(leave["balance_is_manual"])
 
     async def test_hire_month_and_resigned_month_use_on_duty_days(self):
-        """入职当月从入职日算、离职月截到离职日；老员工仍是整月。"""
+        """入职当月从入职日算、离职月截到离职日；老员工仍是整月。
+
+        离职月（2026-09-15 走）整池结清：期初 30 天全折进本月出勤、存假 0 ——
+        所以它的 `month_days` 仍是 15（在岗天数），但 `month_attendance_days` 是 30。
+        """
         hired = await self._employee(hire_date="2026-09-16")
         left = await self._employee(hire_date="2024-03-01", resigned_at="2026-09-15")
         old = await self._employee(hire_date="2024-03-01")
         for employee in (hired, left, old):
             await self._ledger(employee, "2026-09", opening=30.0)
 
-        for employee, month_days in ((hired, 15), (left, 15), (old, 30)):
+        for employee, month_days, balance, attendance in (
+            (hired, 15, 15.0, 15.0),
+            (left, 15, 0.0, 30.0),
+            (old, 30, 0.0, 30.0),
+        ):
             row = await self.ledger.ledger_row(employee, "2026-09")
             self.assertEqual(row["leave"]["month_days"], month_days)
-            self.assertEqual(row["leave"]["balance"], 30.0 - month_days)
+            self.assertEqual(row["leave"]["balance"], balance)
+            self.assertEqual(row["leave"]["month_attendance_days"], attendance)
+
+        self.assertTrue((await self.ledger.ledger_row(left, "2026-09"))["leave"]["settled_on_resignation"])
+        self.assertFalse((await self.ledger.ledger_row(hired, "2026-09"))["leave"]["settled_on_resignation"])
+
+    async def test_resigned_month_folds_the_whole_pool_into_attendance(self):
+        """离职月整池结清（ADR 0169）：出勤 = 池 − 已批抵扣，存假 0。
+
+        10 天出勤 + 月例休 1 + 上月存假 2 = 池 13；已批补钟抵扣 1 天 → 本月出勤 12。
+        """
+        employee = await self._employee(
+            hire_date="2024-03-01", resigned_at="2026-09-15"
+        )
+        await self._work(employee, [f"2026-09-{day:02d}" for day in range(1, 11)])
+        await self._ledger(employee, "2026-09", opening=2.0)
+        await self._deduction(employee, "2026-09", 1, status="approved")
+
+        leave = (await self.ledger.ledger_row(employee, "2026-09"))["leave"]
+
+        self.assertEqual(leave["actual_days"], 10.0)
+        self.assertEqual(leave["monthly_rest"], 1)
+        self.assertEqual(leave["pool"], 13.0)
+        self.assertEqual(leave["month_days"], 15)
+        self.assertTrue(leave["settled_on_resignation"])
+        self.assertEqual(leave["month_attendance_days"], 12.0)
+        self.assertEqual(leave["balance"], 0.0)
+        self.assertEqual(leave["balance_computed"], 0.0)
+        self.assertFalse(leave["balance_is_manual"])
+
+    async def test_resigned_month_ignores_a_manual_closing_balance(self):
+        """离职月是规则结算：台账上留着旧手填值也不覆盖，存假仍是 0、不算手填。"""
+        employee = await self._employee(
+            hire_date="2024-03-01", resigned_at="2026-09-15"
+        )
+        await self._ledger(employee, "2026-09", opening=2.0, closing=12.5)
+
+        leave = (await self.ledger.ledger_row(employee, "2026-09"))["leave"]
+
+        self.assertTrue(leave["settled_on_resignation"])
+        self.assertEqual(leave["balance"], 0.0)
+        self.assertEqual(leave["balance_computed"], 0.0)
+        self.assertFalse(leave["balance_is_manual"])
+
+    async def test_a_sealed_resigned_month_keeps_its_frozen_balance(self):
+        """封过账的历史月不回溯：settled 为假，手填的 12.5 仍是有效值。"""
+        employee = await self._employee(
+            hire_date="2024-03-01", resigned_at="2026-09-15"
+        )
+        await self._ledger(
+            employee,
+            "2026-09",
+            closing=12.5,
+            sealed_at="2026-10-01T10:00:00+08:00",
+        )
+
+        leave = (await self.ledger.ledger_row(employee, "2026-09"))["leave"]
+
+        self.assertFalse(leave["settled_on_resignation"])
+        self.assertEqual(leave["balance"], 12.5)
+        self.assertTrue(leave["balance_is_manual"])
+
+    async def test_shifts_after_the_resignation_day_do_not_count(self):
+        """离职日之后的残留排班不算出勤（结清时也不会把它折进池里）。"""
+        employee = await self._employee(
+            hire_date="2024-03-01", resigned_at="2026-09-15"
+        )
+        await self._work(
+            employee,
+            [f"2026-09-{day:02d}" for day in range(1, 11)]
+            + ["2026-09-20", "2026-09-21", "2026-09-22"],
+        )
+
+        leave = (await self.ledger.ledger_row(employee, "2026-09"))["leave"]
+
+        self.assertEqual(leave["actual_days"], 10.0)
+        self.assertEqual(leave["monthly_rest"], 1)
+        self.assertEqual(leave["pool"], 11.0)
+        self.assertTrue(leave["settled_on_resignation"])
+        self.assertEqual(leave["month_attendance_days"], 11.0)
+        self.assertEqual(leave["balance"], 0.0)
+
+    async def test_a_future_resignation_in_the_month_settles_immediately(self):
+        """将来离职（9/30 走，今天 9/24）也立刻按结清显示；撤销离职就恢复普通算式。"""
+        employee = await self._employee(
+            hire_date="2024-03-01", resigned_at="2026-09-30"
+        )
+        await self._ledger(employee, "2026-09", opening=2.0)
+
+        leave = (await self.ledger.ledger_row(employee, "2026-09"))["leave"]
+
+        self.assertTrue(leave["settled_on_resignation"])
+        self.assertEqual(leave["month_attendance_days"], 2.0)
+        self.assertEqual(leave["balance"], 0.0)
+
+        await self.accounts.cancel_resignation(employee)
+        leave = (await self.ledger.ledger_row(employee, "2026-09"))["leave"]
+
+        self.assertFalse(leave["settled_on_resignation"])
+        self.assertEqual(leave["balance"], 2.0 - 30)
 
     async def test_half_rest_counts_half_a_day(self):
         """标了「休半天」的那天算出勤 0.5 天。"""

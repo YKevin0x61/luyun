@@ -73,11 +73,13 @@ import {
   manualStats,
   manualText,
   newHireText,
+  orderTodoPeople,
   pendingOvertimeText,
   sealedMonthText,
   shiftNameDefault,
 } from '../../utils/attendanceSheet'
 import { workbenchDocumentTitle } from '../../utils/workbenchCopy'
+import { employeeTitle } from '../../utils/employeeTitle'
 
 
 const { confirm } = useConfirm()
@@ -506,11 +508,14 @@ function focusEmployee(person) {
     }
   })
 }
-/** 待补排行：按待补天数降序（只列入有缺口的）。 */
+/** 待补排行：**管理层整体先**（跟卡片同一个组序口径），组内仍按待补天数降序，
+ *  天数一样再按 id（服务端已按职级/入职日期排过，卡片顺序保持不动，这里只挑出有缺口的）。
+ *  只列入有缺口的。 */
 const todoRank = computed(() =>
-  employees()
-    .filter((person) => todoDays(person) > 0)
-    .sort((a, b) => todoDays(b) - todoDays(a) || a.id - b.id),
+  orderTodoPeople(
+    employees().filter((person) => todoDays(person) > 0),
+    todoDays,
+  ),
 )
 
 /** 读数行要的两个聚合：待补天数合计、本月天数。**只读展示** —— 不改任何判定，
@@ -530,13 +535,22 @@ function openingValue(person) {
  *  **不能读 `leave.balance`**：那是有效值（人工优先），没填过时它等于公式值 —— 预填进
  *  输入框就等于替店长认了账，他改一下「是否住宿」点个按钮就把公式值固化成手工值了。
  *  公式算出来的那个数只出现在「系统建议」那句话里（`closeSuggestionText`）。 */
+/** 离职月结清（ADR 0169）：整池折入出勤、存假固定 0，期末那一格不再接受手填。
+ *  已封账的历史月不走这里（服务端冻结原值），所以只看服务端下发的这一位。 */
+function isResignationSettled(person) {
+  return Boolean(person?.leave?.settled_on_resignation)
+}
+
 function closingValue(person) {
+  if (isResignationSettled(person)) return ''
   const value = person.closing_balance_stored
   return value === null || value === undefined ? '' : String(value)
 }
 
-/** 期末旁边那句话：没填过只说系统建议，填过就说清「你填的是 X，系统建议 Y」。 */
+/** 期末旁边那句话：没填过只说系统建议，填过就说清「你填的是 X，系统建议 Y」。
+ *  离职月结清时没有「建议」可讲 —— 规则已经把存假定成 0，这句话也收起来。 */
 function closingNote(person) {
+  if (isResignationSettled(person)) return ''
   return closeSuggestionText(person.leave)
 }
 
@@ -562,7 +576,17 @@ async function saveOpening(person, event) {
   // 两条结余现在读出来的是什么（与页面上渲的那一份比「有没有被改过」）。
   const fields = [
     { key: 'opening_balance', read: read('opening_balance'), value: openingValue(person) },
-    { key: 'closing_balance', read: read('closing_balance_stored'), value: closingValue(person) },
+    // 离职月的期末是规则算出来的 0，不把这一格放进请求：哪怕有人手改了 DOM，
+    // 服务端也会用 resignation_month_settled 拒掉（这里只是少发一次注定的请求）。
+    ...(isResignationSettled(person)
+      ? []
+      : [
+          {
+            key: 'closing_balance',
+            read: read('closing_balance_stored'),
+            value: closingValue(person),
+          },
+        ]),
   ]
   for (const field of fields) {
     if (field.read === '' || field.read === field.value) continue
@@ -820,7 +844,7 @@ onMounted(() => {
         <header class="aCard-hd">
           <i class="aLed sig"></i>
           <b class="aName">{{ person.name || '（没有名字）' }}</b>
-          <span class="aCardMeta">{{ person.job_title || '—' }}</span>
+          <span class="aCardMeta">{{ employeeTitle(person) || '—' }}</span>
           <span v-if="todoDays(person)" class="aTodo">待补 {{ todoDays(person) }} 天</span>
           <span class="aCardNet" :class="netTone(person.net_hours)">{{ formatNetHours(person.net_hours) }}</span>
           <button
@@ -831,7 +855,7 @@ onMounted(() => {
           >{{ openEmployeeId === person.id ? '收起' : '展开' }}</button>
         </header>
         <p class="aStats">
-          <span class="aStat"><i>职位</i><b>{{ person.job_title || '—' }}</b></span>
+          <span class="aStat"><i>职级</i><b>{{ person.job_rank || '—' }}</b></span>
           <span class="aStat">
             <i>底薪</i><b>{{ person.base_salary === null || person.base_salary === undefined ? '—' : `${person.base_salary} 元` }}</b>
           </span>
@@ -1067,10 +1091,15 @@ onMounted(() => {
                 data-field="closing_balance_stored"
                 :aria-label="`${person.name || ''} 的期末存假`"
                 :value="closingValue(person)"
-                :disabled="sealedNow || readOnly"
+                :disabled="sealedNow || readOnly || isResignationSettled(person)"
               />
-              <small class="aClosingHint">不填就用系统建议；可为负、可带 .5</small>
-              <small v-if="closingNote(person)" class="aClosingNote">{{ closingNote(person) }}</small>
+              <small class="aClosingHint">
+                {{ isResignationSettled(person) ? '离职月自动结清，期末存假固定 0' : '不填就用系统建议；可为负、可带 .5' }}
+              </small>
+              <small
+                v-if="!isResignationSettled(person) && closingNote(person)"
+                class="aClosingNote"
+              >{{ closingNote(person) }}</small>
             </label>
             <button
               class="btn btn-sm aOpeningSave"

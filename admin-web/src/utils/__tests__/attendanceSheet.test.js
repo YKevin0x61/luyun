@@ -17,6 +17,7 @@ import {
   manualStats,
   manualText,
   newHireText,
+  orderTodoPeople,
   pendingOvertimeText,
   sealedAtText,
   sealedMonthText,
@@ -78,6 +79,23 @@ describe('假期台账那一块的写法（票 03）', () => {
     expect(leaveFormulaText(leave)).toBe(
       '出勤（含已排） 12 天 + 月例休 2 天 + 法定节假日补休 1 天 + 生日假 0 天 + ' +
         '年假 3 天 + 上月存假 5.5 天 = 可用 23.5 天；本月在岗 30 天，存假 −6.5 天',
+    )
+  })
+
+  it('离职月结清按整池折入出勤说，不再讲「池 − 在岗」', () => {
+    const base = {
+      settled_on_resignation: true,
+      pool: 17,
+      deducted_days: 0,
+      month_attendance_days: 17,
+    }
+    expect(leaveFormulaText(base)).toBe(
+      '离职月结清：可用 17 天全部折入出勤，存假 0 天',
+    )
+    expect(
+      leaveFormulaText({ ...base, deducted_days: 1, month_attendance_days: 16 }),
+    ).toBe(
+      '离职月结清：可用 17 天，扣补钟抵扣 1 天，折入出勤 16 天，存假 0 天',
     )
   })
 
@@ -252,5 +270,42 @@ describe('封账后那一格锁定（票 09）', () => {
     ).toBe(false)
     expect(isMonthSealed(null)).toBe(false)
     expect(isMonthSealed(undefined)).toBe(false)
+  })
+})
+
+// ── 待补排行（票 06 / ADR 0166） ─────────────────────────────────────────────
+//
+// 排行是「管理层整体先，组内仍按待补天数降序，天数一样按列表位次」。位次不是 id：
+// 服务端已经按「组 → 职级 → 入职日期」排好了，同天数时保持它给的先后就对了。
+
+describe('待补排行：管理层先，再按天数', () => {
+  const daysOf = (person) => person.pending_count
+
+  it('管理层整体排在员工前面，哪怕员工待补更多', () => {
+    const people = [
+      { id: 1, name: '员工甲', is_manager: false, pending_count: 9 },
+      { id: 2, name: '主管乙', is_manager: true, pending_count: 1 },
+    ]
+    expect(orderTodoPeople(people, daysOf).map((person) => person.name)).toEqual(['主管乙', '员工甲'])
+  })
+
+  it('同一层里按待补天数降序，天数一样保持服务端给的位次', () => {
+    const people = [
+      { id: 7, name: '甲', is_manager: false, pending_count: 1 },
+      { id: 3, name: '乙', is_manager: false, pending_count: 4 },
+      { id: 9, name: '丙', is_manager: false, pending_count: 4 },
+    ]
+    expect(orderTodoPeople(people, daysOf).map((person) => person.name)).toEqual(['乙', '丙', '甲'])
+  })
+
+  it('不改入参数组、空输入返回空数组', () => {
+    const people = [
+      { id: 1, name: '甲', is_manager: false, pending_count: 1 },
+      { id: 2, name: '乙', is_manager: true, pending_count: 2 },
+    ]
+    orderTodoPeople(people, daysOf)
+    expect(people.map((person) => person.name)).toEqual(['甲', '乙'])
+    expect(orderTodoPeople([], daysOf)).toEqual([])
+    expect(orderTodoPeople(null, daysOf)).toEqual([])
   })
 })

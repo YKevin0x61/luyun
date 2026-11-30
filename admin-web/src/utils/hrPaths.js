@@ -21,6 +21,8 @@ export const HR_ATTENDANCE_HOLIDAYS_PATH = '/workbench/hr/attendance/holidays'
 
 export const HR_EMPLOYEES_PATH = '/workbench/hr/employees'
 export const HR_EMPLOYEES_REMINDERS_PATH = '/workbench/hr/employees/reminders'
+// 职级（2026-11-30 用户裁定）：从设置页搬来单开一页，挂在员工域第三个页签。
+export const HR_EMPLOYEES_RANKS_PATH = '/workbench/hr/employees/ranks'
 
 export const HR_TRAINING_PATH = '/workbench/hr/training'
 
@@ -61,6 +63,7 @@ export const HR_SECTION_TABS = {
     tabs: [
       { to: HR_EMPLOYEES_PATH, label: '花名册' },
       { to: HR_EMPLOYEES_REMINDERS_PATH, label: '人事提醒' },
+      { to: HR_EMPLOYEES_RANKS_PATH, label: '职级' },
     ],
   },
   training: {

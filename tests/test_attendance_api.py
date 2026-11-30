@@ -2370,7 +2370,8 @@ def test_the_day_cells_write_only_rest_half_rest_and_todo(attendance_http):
     """验收 4：出勤**留空**、休写「休」、半天写「休半天」、没有排班行写「待补」并标色。
 
     汇总列（验收 6/7 的另一半）也在同一行上核一遍：本月出勤天数 / 加班小时 / 年限 /
-    存休天数（票 03 的 `balance`，可为负）/ 是否新入职 / 是否离职（2026-10-29 起由花名册派生）。
+    存休天数（票 03 的 `balance`，可为负；离职月结清为 0）/ 是否新入职 / 是否离职
+    （2026-10-29 起由花名册派生）。
     """
     client, db, accounts = attendance_http
     admin = _admin_cookie(client)
@@ -2395,9 +2396,9 @@ def test_the_day_cells_write_only_rest_half_rest_and_todo(attendance_http):
     assert worksheet.cell(row=row, column=8 + 21).fill.patternType is None
 
     # 汇总列：位置随天数平移，顺序是 存休天数 → 是否新入职 → 是否离职（验收 7）。
-    # 存休天数 = 票 03 的 `balance`（池 − 本月自然天数）：21 号整天 + 23 号半天 = 池 1.5，
-    # 减 30 天 = −28.5（**负值照写**，样表里存休本来就有负数）。
-    assert worksheet.cell(row=row, column=9 + 30).value == 1.5 - 30
+    # 9/30 登记离职 → 9 月是离职月：21 号整天 + 23 号半天 = 池 1.5，整池折入本月出勤，
+    # 存休结清为 0（ADR 0169）；不再是「池 − 本月自然天数」的 −28.5。
+    assert worksheet.cell(row=row, column=9 + 30).value == 0
     # 「是否新入职」只写「是」（2026-10-29 用户裁定）：不是新来的留空，不写「否」。
     assert worksheet.cell(row=row, column=10 + 30).value is None
     assert worksheet.cell(row=row, column=11 + 30).value == "是"  # 花名册：9/30 离职
@@ -2405,7 +2406,7 @@ def test_the_day_cells_write_only_rest_half_rest_and_todo(attendance_http):
     assert worksheet.cell(row=row, column=2).value == "整月都在"
     assert worksheet.cell(row=row, column=3).value == "炒锅"
     assert worksheet.cell(row=row, column=4).value == 6800
-    assert worksheet.cell(row=row, column=6).value == 1.5  # 本月出勤天数（半天休按 0.5 折）
+    assert worksheet.cell(row=row, column=6).value == 1.5  # 离职月整池折入；半天休按 0.5 折
     assert worksheet.cell(row=row, column=7).value == 0  # 这个月没有加班（净时长 0）
     assert worksheet.cell(row=row, column=8).value == 300
 
@@ -3283,6 +3284,33 @@ def test_writing_the_closing_balance_is_refused_on_a_sealed_month(attendance_htt
         # 退役列一个字节都不写（保持原样：这个人从没填过）。
         "resigned": None,
     }
+
+
+def test_writing_the_closing_balance_is_refused_in_the_resignation_month(
+    attendance_http,
+):
+    """离职月（未封账）期末存假由规则结清为 0：手填是 **409**，别的列照旧可写。
+
+    封过账的月份走 month_sealed（上一节）；这里验的是「这个月人走了、但账还没封」。
+    """
+    client, db, accounts = attendance_http
+    admin = _admin_cookie(client)
+    employee_id = _employee_id(accounts, "13800138306", "本月离职")
+    _run(accounts.resign(employee_id, "2026-09-15"))
+
+    refused = _put_manual(client, admin, employee_id, {"closing_balance": 10})
+
+    assert refused.status_code == 409, refused.text
+    detail = refused.json()["detail"]
+    assert "离职月" in detail
+    assert MONTH in detail
+    # 被拒的那一次一个字节都不写：这个人在台账里仍然没有行。
+    assert _ledger_row(db, employee_id, MONTH) is None
+
+    # 离职月只锁期末存假这一格；期初与另外几个手填列照旧可写。
+    allowed = _put_manual(client, admin, employee_id, {"lodging": "是"})
+    assert allowed.status_code == 200, allowed.text
+    assert _ledger_row(db, employee_id, MONTH)["lodging"] == "是"
 
 
 def test_sealing_writes_the_manual_closing_balance_when_there_is_one(attendance_http):
