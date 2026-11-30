@@ -2247,12 +2247,17 @@ def test_staff_proposes_a_swap_and_the_peer_answers(scheduling_http, monkeypatch
     client, _db, accounts = scheduling_http
     admin, me, peer, day_id, night_id = _swap_scene(client, accounts, monkeypatch)
 
-    # 能找谁换：名单里在上班的别人，只给 id / 姓名 / 职位。
+    # 能找谁换：名单里在上班的别人，只给 id / 姓名 / 职位（岗位 + 职级两列，供显示回退）。
     people = client.get("/api/scheduling/me/colleagues")
     assert people.status_code == 200, people.text
     assert people.json()["employee"] == {"id": me, "name": NAME}
     assert people.json()["colleagues"] == [
-        {"id": peer, "name": "李四", "job_title": people.json()["colleagues"][0]["job_title"]}
+        {
+            "id": peer,
+            "name": "李四",
+            "job_title": people.json()["colleagues"][0]["job_title"],
+            "job_rank": people.json()["colleagues"][0]["job_rank"],
+        }
     ]
     assert "13800138001" not in people.text
 

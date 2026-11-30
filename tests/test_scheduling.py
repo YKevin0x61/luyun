@@ -3523,7 +3523,9 @@ class SchedulingStoreTest(unittest.IsolatedAsyncioTestCase):
         people = await self.store.colleagues(first["id"])
 
         self.assertEqual([person["name"] for person in people], ["李四"])
-        self.assertEqual(set(people[0]), {"id", "name", "job_title"})
+        # 2026-11-30 起多带 job_rank：考勤表拆了「岗位 / 职级」两列，排班这些下游
+        # 载荷也一起带上，页面才能做「岗位空了显示职级」的回退（ADR 0166）。
+        self.assertEqual(set(people[0]), {"id", "name", "job_title", "job_rank"})
 
     async def test_swap_reads_fall_back_when_the_peer_column_is_missing(self):
         """0009 没应用：请假那几条照常读（「等我回应」当作空），再提换班明说去应用它。"""

@@ -1131,7 +1131,8 @@ async def admin_employee_stations(
     reader: StoreBase = Depends(_reader),
 ):
     employee = await reader._one(
-        "SELECT id, name, job_title FROM hygiene_employees WHERE id = ?", (int(employee_id),)
+        "SELECT id, name, job_title, job_rank FROM hygiene_employees WHERE id = ?",
+        (int(employee_id),),
     )
     if not employee:
         raise HTTPException(status_code=404, detail="员工不存在")
@@ -1172,7 +1173,7 @@ async def admin_meta(
     stations: StationStore = Depends(_stations),
 ):
     employees = await reader._all(
-        "SELECT id, name, job_title FROM hygiene_employees WHERE disabled = 0 ORDER BY name"
+        "SELECT id, name, job_title, job_rank FROM hygiene_employees WHERE disabled = 0 ORDER BY name"
     )
     current = await stations.all_current()
     for employee in employees:

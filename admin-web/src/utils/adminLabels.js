@@ -279,6 +279,9 @@ export const COLUMN_LABELS = {
   'wecom_push_jobs.slots_json': '触发点', 'wecom_push_jobs.last_sent_json': '各触发点发送记录',
   'wecom_push_jobs.notes': '备注', 'wecom_push_jobs.created_at': '创建时间',
   'wecom_push_jobs.updated_at': '更新时间', 'wecom_push_jobs.rowid': '序号',
+  // 0069：@所有人（任务级开关，同时记进出站行冻结）
+  'wecom_push_jobs.mention_all': '发送时@所有人',
+  'wecom_push_outbox.mention_all': '发送时@所有人',
   'wecom_push_logs.job_id': '任务ID', 'wecom_push_logs.webhook_id': 'Webhook ID',
   'wecom_push_logs.webhook_name': 'Webhook名称', 'wecom_push_logs.push_type': '推送类型',
   'wecom_push_logs.status': '状态', 'wecom_push_logs.message_bytes': '消息大小(字节)',
@@ -338,7 +341,7 @@ export const COLUMN_LABELS = {
   ingredients_json: '食材', steps_json: '步骤', tips_json: '提示',
   base_servings_qty: '基准份数', base_servings_unit: '基准单位', legacy_markdown: '旧版正文',
   needs_review: '待复核', station_slug: '岗位标识', changed_at: '变更时间',
-  phone: '手机号', job_title: '职务', permission: '权限', approved: '是否审批', disabled: '是否停用',
+  phone: '手机号', job_title: '岗位', job_rank: '职级', permission: '权限', approved: '是否审批', disabled: '是否停用',
   employee_id: '员工ID', business_date: '营业日', shift: '班次', zone_id: '区域ID',
   day_shift: '白班', night_shift: '夜班', current_standard_id: '当前标准ID',
   item_id: '项目ID', capture_id: '图片ID', content_type: '内容类型', byte_size: '文件大小(字节)',
