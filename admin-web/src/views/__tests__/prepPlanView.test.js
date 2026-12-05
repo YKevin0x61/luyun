@@ -647,7 +647,7 @@ describe('时间跨度切换', () => {
     return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${clock}:00+08:00`
   }
 
-  const ENDS = { 24: endIso(1), 48: endIso(2), 72: endIso(3), 168: endIso(7) }
+  const ENDS = { 2: endIso(0), 24: endIso(1), 48: endIso(2), 72: endIso(3), 168: endIso(7) }
 
   function horizonFetch() {
     const calls = []
@@ -670,7 +670,7 @@ describe('时间跨度切换', () => {
     return fetchMock
   }
 
-  it('四个跨度都在下拉里，默认选 24 小时', async () => {
+  it('五个跨度都在下拉里，默认选 24 小时', async () => {
     vi.stubGlobal('fetch', horizonFetch())
     const wrapper = await mountView()
 
@@ -679,6 +679,7 @@ describe('时间跨度切换', () => {
 
     await wrapper.get(`${scope} .luyun-select-trigger`).trigger('click')
     expect(wrapper.findAll(`${scope} .luyun-select-option`).map((node) => node.text())).toEqual([
+      '2 小时',
       '24 小时',
       '48 小时',
       '72 小时',
@@ -687,6 +688,29 @@ describe('时间跨度切换', () => {
     await wrapper.get(`${scope} .luyun-select-trigger`).trigger('click')
     expect(wrapper.text()).toContain('今天参考值')
     expect(wrapper.text()).toContain('明天 14:00')
+  })
+
+  it('切到 2 小时：按 hours=2 重拉，页头落在今天并记住选择', async () => {
+    const fetchMock = horizonFetch()
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = await mountView()
+
+    const scope = '.pp-field--horizon'
+    await wrapper.get(`${scope} .luyun-select-trigger`).trigger('click')
+    await wrapper.get(`${scope} .luyun-select-option[data-value="2"]`).trigger('click')
+    await flushPromises()
+    await flushPromises()
+
+    expect(
+      fetchMock.calls.some(
+        (call) => call.path.includes('/api/prep-plan/today') && call.path.includes('hours=2'),
+      ),
+    ).toBe(true)
+    expect(wrapper.text()).toContain('未来 2 小时参考值')
+    expect(wrapper.text()).toContain('今天 14:00')
+    expect(wrapper.text()).toContain('（未来 2 小时）')
+    expect(wrapper.get(`${scope} .luyun-select-value`).text()).toBe('2 小时')
+    expect(window.localStorage.getItem('prepPlanHorizon')).toBe('2')
   })
 
   it('切到 7 天：按 hours=168 重拉，标题与页头跟着变，并记住选择', async () => {

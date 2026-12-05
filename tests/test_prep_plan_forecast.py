@@ -202,6 +202,7 @@ class HorizonResolverTests(unittest.TestCase):
     def test_accepts_whitelist(self):
         self.assertEqual(resolve_horizon_hours(None), 24)
         self.assertEqual(resolve_horizon_hours(""), 24)
+        self.assertEqual(resolve_horizon_hours("2"), 2)
         self.assertEqual(resolve_horizon_hours("48"), 48)
         self.assertEqual(resolve_horizon_hours(168), 168)
 
@@ -347,6 +348,35 @@ class StoreFactorTests(unittest.TestCase):
 
 
 class HorizonSliceTests(unittest.TestCase):
+    def test_2_hours_is_one_short_slice(self):
+        """不足 24 小时的跨度只有一段，段长就是 2 小时——不能拿整 24 小时的量充数。"""
+        orders = []
+        for day in CANDIDATES:
+            orders.append(_order(_clock(day, 9), "虾饺皇", 10))  # 9:00–11:00 内
+            orders.append(
+                _order(_clock(day, 11, 30), "虾饺皇", 20)  # 2 小时外、当天 24 小时内
+            )
+        orders = _pad_volume(orders)
+        payload = _reference(
+            orders, [_item("虾饺馅")], {"虾饺皇": [_rule("虾饺馅")]}, horizon=2
+        )
+        entry = _entry(payload, "虾饺馅")
+
+        self.assertEqual(payload["window"]["horizon_hours"], 2)
+        self.assertEqual(
+            payload["window"]["end"], (NOW + timedelta(hours=2)).isoformat()
+        )
+        self.assertEqual(len(entry["basis"]["slices"]), 1)
+        self.assertEqual(entry["basis"]["slices"][0]["start"], NOW.isoformat())
+        self.assertEqual(
+            entry["basis"]["slices"][0]["end"],
+            (NOW + timedelta(hours=2)).isoformat(),
+        )
+        # 只算 9:00–11:00 的 10 份；11:30 的 20 份在 2 小时之外，不能算进来
+        self.assertEqual(entry["basis"]["quantile_qty"], 10.0)
+        self.assertEqual(entry["basis"]["demand_qty"], 10.0)
+        self.assertEqual([row["qty"] for row in entry["basis"]["weekdays"]], [10.0] * 8)
+
     def test_48_hours_is_two_slices(self):
         orders = []
         for day in CANDIDATES:

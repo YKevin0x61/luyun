@@ -16,7 +16,8 @@
 整店水位 = 近 7 天 / 前 21 天的点单量比（限幅，只用 now 之前的数据）。**不加安全
 缓冲、也不扣库存**：24 小时保质下多做出来的就是报废。近 7 天卖出过的品保底 1 个
 单位；候选日全是 0 但近 14 天有量时退回两周均值。跨度超过 24 小时按「每 24 小时
-一段」分别算再相加，24 小时那档与回测口径逐字一致。
+一段」分别算再相加，24 小时那档与回测口径逐字一致；不足 24 小时（2 小时）就是
+一段短窗口，段长跟着跨度走，不拿整 24 小时的量充数。
 
 调用方 `services/prep_plan_service.py` 负责读设置、查订单、装配配方，以及把结果落库。
 """
@@ -66,8 +67,9 @@ STORE_FACTOR_MAX = 1.30
 # 参考值的时间跨度：现在起的未来 24 小时（与保质期对齐，见 ADR 0122）
 FORECAST_HORIZON_HOURS = 24
 # 页面可选的时间跨度（小时）。24 是回测口径，其余是同一套算法的自然延伸：
-# 窗口拉长到整段，窗口里每个自然日都要算进去（周末备货会看 48 / 72 小时或整周）。
-FORECAST_HORIZONS = (24, 48, 72, 168)
+# 窗口拉长到整段，窗口里每个自然日都要算进去（周末备货会看 48 / 72 小时或整周）；
+# 2 小时是打烊前补做的短窗口，只有一段、段长就是 2 小时（不是 24 小时的一段）。
+FORECAST_HORIZONS = (2, 24, 48, 72, 168)
 # 偶发品下限：近 7 天卖出过的品，建议量至少 1 个单位，否则分位会让长尾品静默消失
 SPARSE_FLOOR_DAYS = 7
 SPARSE_FLOOR_QTY = 1.0
@@ -150,9 +152,9 @@ def resolve_horizon_hours(value) -> int:
     try:
         hours = int(value)
     except (TypeError, ValueError):
-        raise ValueError("时间跨度只支持 24 / 48 / 72 / 168 小时") from None
+        raise ValueError("时间跨度只支持 2 / 24 / 48 / 72 / 168 小时") from None
     if hours not in FORECAST_HORIZONS:
-        raise ValueError("时间跨度只支持 24 / 48 / 72 / 168 小时")
+        raise ValueError("时间跨度只支持 2 / 24 / 48 / 72 / 168 小时")
     return hours
 
 
@@ -283,14 +285,17 @@ def compute_reference(
     `_load_rules` 的返回；`items` 是 `_load_items` 的返回；`close_time` 只用来判
     「现在是否已过打烊」（`window.after_close`），窗口本身仍从 `now` 起算。
 
-    `horizon_hours` 是参考值覆盖的时间跨度（24 / 48 / 72 / 168，默认 24）：
+    `horizon_hours` 是参考值覆盖的时间跨度（2 / 24 / 48 / 72 / 168，默认 24）：
     窗口一律从 `now` 起算，不截到打烊、也不按营业日取整。
     """
     horizon = resolve_horizon_hours(horizon_hours)
     # 参考值按 24 小时切段：48 小时 = 2 段、7 天 = 7 段，各段自己算完再相加。
     # 24 小时就是 1 段——那是回测过的口径（ADR 0122），多段的每一段都用同一套算法，
     # 所以「7 天」是 7 个 24 小时预测之和，不是拿 7 天的总量再取一次分位。
+    # 不足 24 小时（2 小时）只有 1 段，段长等于跨度本身：拿整 24 小时的量当 2 小时
+    # 的参考值会多备一个数量级。
     slice_count = max(1, math.ceil(horizon / 24))
+    slice_hours = horizon if horizon < 24 else 24
     today = now.date()
     # ADR 0122：参考值覆盖「现在起的未来 N 小时」，与 24 小时保质对齐。
     # 这样下午打开页面不会因为「到打烊只剩 7 小时」而看着数字腰斩。
@@ -347,24 +352,28 @@ def compute_reference(
             cursor += timedelta(days=1)
         return days
 
-    def _day_span(day):
-        """day 那天同钟点起算的 24 小时：[start, end)。这就是「一段」。"""
+    def _span(day, hours):
+        """day 那天同钟点起算的 hours 小时：[start, end)。"""
         start = _at(day, clock_t)
-        return start, start + timedelta(hours=24)
+        return start, start + timedelta(hours=hours)
+
+    def _day_span(day):
+        """day 那天同钟点起算的 24 小时：[start, end)。整店水位按它比。"""
+        return _span(day, 24)
 
     def _window_span(day):
         """从 day 的同钟点起算、往后 horizon 小时：[start, end)。"""
         start = _at(day, clock_t)
         return start, start + timedelta(hours=horizon)
 
-    def bucket_qty(day, keys):
-        """day 那天那 24 小时里，这一品能做多少（id 桶 + 名字桶）。"""
-        start, end = _day_span(day)
+    def bucket_qty(day, keys, span_hours=24):
+        """day 那天同钟点起 span_hours 小时里，这一品能做多少（id 桶 + 名字桶）。"""
+        start, end = _span(day, span_hours)
         lo, hi = _epoch(start), _epoch(end)
         return sum(
             usage.window(d, key, lo, hi)
             for key in keys
-            for d in _span_days_from(start, 24)
+            for d in _span_days_from(start, span_hours)
         )
 
     def window_qty(day, keys):
@@ -438,7 +447,7 @@ def compute_reference(
 
     factor = day_factor(today)
 
-    def normalized_bucket_qty(day, keys):
+    def normalized_bucket_qty(day, keys, span_hours=24):
         """候选日用量折回「标准日」：除以候选日自己的整店水位（ADR 0147）。
 
         候选日的原始用量里混着那天的整店高低（旺季日天然多、淡季日天然少）。
@@ -446,7 +455,7 @@ def compute_reference(
         10 月回落期是双重打折（缺货偏高），旺季则是双重放大（多出偏高）。
         水位只用 day 之前的数据算，不泄漏；算不出来时按 1.0（不修正）。
         """
-        raw = bucket_qty(day, keys)
+        raw = bucket_qty(day, keys, span_hours)
         f = day_factor(day)
         return raw / f if f > 0 else raw
 
@@ -505,7 +514,9 @@ def compute_reference(
                     for day in active_candidates
                     if (day + shift) in days_with_orders
                 ]
-                values_k = [normalized_bucket_qty(day, item_keys) for day in active_k]
+                values_k = [
+                    normalized_bucket_qty(day, item_keys, slice_hours) for day in active_k
+                ]
                 base_k = _quantile(values_k, quantile_used) if values_k else 0.0
                 if base_k <= 0:
                     # 该段候选日全撞在淡日/采集断档上，但近两周这一段有量：退回均值，不给 0
@@ -513,7 +524,9 @@ def compute_reference(
                     usable = [
                         q
                         for q in (
-                            normalized_bucket_qty(day_k - timedelta(days=i), item_keys)
+                            normalized_bucket_qty(
+                                day_k - timedelta(days=i), item_keys, slice_hours
+                            )
                             for i in range(1, STALE_FALLBACK_DAYS + 1)
                         )
                         if q > 0
@@ -529,7 +542,7 @@ def compute_reference(
         floor_applied = False
         if status in ("ok", "no_history") and demand_qty < SPARSE_FLOOR_QTY:
             # 分位会把偶发品压成 0；近 7 天真的卖出过就保底 1 个单位
-            if any(bucket_qty(dd, item_keys) > 0 for dd in recent_days):
+            if any(bucket_qty(dd, item_keys, slice_hours) > 0 for dd in recent_days):
                 demand_qty = SPARSE_FLOOR_QTY
                 floor_applied = True
 
@@ -581,8 +594,8 @@ def compute_reference(
                     # 逐 24 小时的分段落点：48 小时两段、7 天七段，加起来就是 quantile_qty
                     "slices": [
                         {
-                            "start": (now + timedelta(hours=24 * k)).isoformat(),
-                            "end": (now + timedelta(hours=24 * (k + 1))).isoformat(),
+                            "start": (now + timedelta(hours=slice_hours * k)).isoformat(),
+                            "end": (now + timedelta(hours=slice_hours * (k + 1))).isoformat(),
                             "quantile_qty": round(base_k, 1),
                             "demand_qty": round(base_k * factor, 1),
                         }

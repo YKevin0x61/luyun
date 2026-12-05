@@ -61,7 +61,7 @@ manager_router = APIRouter(prefix="/api/prep-plan", tags=["备货计划"])
 async def get_today(
     station: Optional[str] = Query(None, description="档口 id；员工身份忽略（只看自己那档）"),
     hours: Optional[int] = Query(
-        None, description="参考值的时间跨度（小时）：24 / 48 / 72 / 168，默认 24"
+        None, description="参考值的时间跨度（小时）：2 / 24 / 48 / 72 / 168，默认 24"
     ),
     actor: WorkbenchActor = Depends(identity_actor),
     db=Depends(get_db),
@@ -359,7 +359,7 @@ async def record_plan_event(
 @router.post("/today/recompute", dependencies=_ADMIN_WRITE)
 async def recompute_today(
     hours: Optional[int] = Query(
-        None, description="参考值的时间跨度（小时）：24 / 48 / 72 / 168，默认 24"
+        None, description="参考值的时间跨度（小时）：2 / 24 / 48 / 72 / 168，默认 24"
     ),
     db=Depends(get_db),
 ):

@@ -6,7 +6,7 @@ import {
   HORIZON_STORAGE_KEY,
 } from '../utils/prepPlanCopy'
 
-/** 上次选的参考值跨度（24 / 48 / 72 / 168 小时）。存不下来就回落 24 小时。 */
+/** 上次选的参考值跨度（2 / 24 / 48 / 72 / 168 小时）。存不下来就回落 24 小时。 */
 function readStoredHorizon() {
   try {
     const value = Number(window.localStorage.getItem(HORIZON_STORAGE_KEY))

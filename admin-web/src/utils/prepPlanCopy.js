@@ -20,7 +20,9 @@ export const PICK_STATION_HINT = '选了只看得到这个岗位的备货项，�
 
 // 窗口一律从**现在**起算，所以 48 小时不是「今天 + 明天两个整天」，而是滚动的 48 小时；
 // 页头那句「现在 → 明天 13:59」也因此会变成「现在 → 后天 13:59」。
+// 2 小时是打烊前补做的短窗口：只有一段，段长就是 2 小时，不按 24 小时取量。
 export const HORIZON_OPTIONS = [
+  { hours: 2, label: '2 小时' },
   { hours: 24, label: '24 小时' },
   { hours: 48, label: '48 小时' },
   { hours: 72, label: '72 小时' },
@@ -35,7 +37,7 @@ export function horizonLabel(hours) {
   return found ? found.label : HORIZON_OPTIONS[0].label
 }
 
-/** 大标题的前半句：24 小时说「今天」，长跨度直说「未来 48 小时 / 未来 7 天」。 */
+/** 大标题的前半句：24 小时说「今天」，其余直说「未来 2 小时 / 未来 7 天」。 */
 export function horizonTitle(hours) {
   const value = Number(hours) || DEFAULT_HORIZON_HOURS
   return value === DEFAULT_HORIZON_HOURS ? '今天' : `未来 ${horizonLabel(value)}`
