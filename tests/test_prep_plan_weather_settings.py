@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 from api.prep_plan import manager_router, reader_router, router
 from api.security import require_any_identity_session, verify_admin_token
 from database import DatabaseManager, get_db
+from services.identity.session import SessionIdentity
 from services.prep_plan_context import (
     QWEATHER_DAILY_URL,
     QWEATHER_GEO_URL,
@@ -99,7 +100,7 @@ def fake(monkeypatch):
 def admin_client():
     db = DatabaseManager()
     _run(db.connect())
-    with TestClient(_build_app(db, {"kind": "admin"})) as client:
+    with TestClient(_build_app(db, SessionIdentity.admin())) as client:
         yield client, db
     _run(db.close())
 
@@ -108,7 +109,7 @@ def admin_client():
 def staff_client():
     db = DatabaseManager()
     _run(db.connect())
-    identity = {"kind": "staff", "employee": {"id": 7, "name": "阿明"}}
+    identity = SessionIdentity.staff({"id": 7, "name": "阿明"})
     with TestClient(_build_app(db, identity)) as client:
         yield client, db
     _run(db.close())

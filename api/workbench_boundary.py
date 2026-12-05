@@ -41,8 +41,8 @@ from services.identity.capabilities import (
     CAP_PREP_REVIEW,
     CAP_SCHEDULE,
     CAP_WASTAGE,
-    has_cap,
 )
+from services.identity.session import SessionIdentity
 
 logger = logging.getLogger(__name__)
 
@@ -64,42 +64,9 @@ _EXCEPTION_STATUS = {
 }
 
 
-@dataclass(frozen=True)
-class WorkbenchActor:
-    """一次请求里的工作台身份。
-
-    `caps` 是员工花名册上的能力键集合（管理端为空集）：管理端在本层直接放行，
-    不靠「管理员拥有全部能力」这种隐含假设 —— 那会让加一个新能力时管理端悄悄
-    多出一项。`session_id` 是**这套 cookie 的会话 id**（管理端与员工端各一套），
-    供需要记「谁做的」的模块使用。
-    """
-
-    kind: str  # "admin" | "staff"
-    employee_id: Optional[int] = None
-    name: str = ""
-    caps: frozenset[str] = frozenset()
-    session_id: Optional[str] = None
-
-    def has_cap(self, key: str) -> bool:
-        return has_cap(self.caps, key)
-
-
-def _actor(identity: dict) -> WorkbenchActor:
-    """把 `api.security` 的 `{"kind": ...}` 身份翻成 actor。"""
-    if identity.get("kind") == "admin":
-        return WorkbenchActor(
-            kind="admin",
-            name="管理端",
-            session_id=identity.get("session_id"),
-        )
-    employee = identity.get("employee") or {}
-    return WorkbenchActor(
-        kind="staff",
-        employee_id=int(employee["id"]) if employee.get("id") is not None else None,
-        name=str(employee.get("name") or ""),
-        caps=frozenset(employee.get("admin_caps") or ()),
-        session_id=identity.get("session_id"),
-    )
+#: 中性 Actor 的类型在公共层 `services/identity/session.py`（ADR 0170）；
+#: 这里的旧名是兼容别名，117 处工作台调用方不用改。
+WorkbenchActor = SessionIdentity
 
 
 @dataclass(frozen=True)
@@ -159,28 +126,27 @@ ACTION_IDENTITIES: Mapping[str, str] = {
 
 
 async def _identity_actor(
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> WorkbenchActor:
     """只解析身份、不判动作：给「登录了就能看」的读面用（损耗 / 备货读面）。"""
-    return _actor(identity)
+    return identity
 
 
 def _capability_gate(rule: _ActionRule):
     """any 档：管理端直接放行，员工要有能力键。"""
 
     async def _gate(
-        identity: dict = Depends(require_any_identity_session),
+        identity: SessionIdentity = Depends(require_any_identity_session),
     ) -> WorkbenchActor:
-        actor = _actor(identity)
-        if actor.kind == "admin":
-            return actor
-        if rule.capability is not None and not actor.has_cap(rule.capability):
+        if identity.kind == "admin":
+            return identity
+        if rule.capability is not None and not identity.has_cap(rule.capability):
             raise HTTPException(
                 status_code=403,
                 detail=rule.denial,
                 headers={"X-Error-Code": rule.code},
             )
-        return actor
+        return identity
 
     return _gate
 
@@ -194,16 +160,15 @@ def _staff_gate(rule: _ActionRule):
     """
 
     async def _gate(
-        identity: dict = Depends(require_staff_identity),
+        identity: SessionIdentity = Depends(require_staff_identity),
     ) -> WorkbenchActor:
-        actor = _actor(identity)
-        if rule.capability is not None and not actor.has_cap(rule.capability):
+        if rule.capability is not None and not identity.has_cap(rule.capability):
             raise HTTPException(
                 status_code=403,
                 detail=rule.denial,
                 headers={"X-Error-Code": rule.code},
             )
-        return actor
+        return identity
 
     return _gate
 
@@ -220,18 +185,15 @@ def _admin_gate(rule: _ActionRule, label: Optional[str]):
         async def _gate(
             session_id: str = Depends(require_session),
         ) -> WorkbenchActor:
-            return WorkbenchActor(
-                kind="admin", name="管理端", session_id=session_id
-            )
+            return WorkbenchActor.admin(session_id)
 
         return _gate
 
     async def _gate(
-        identity: dict = Depends(require_any_identity_session),
+        identity: SessionIdentity = Depends(require_any_identity_session),
     ) -> WorkbenchActor:
-        actor = _actor(identity)
-        if actor.kind == "admin":
-            return actor
+        if identity.kind == "admin":
+            return identity
         raise HTTPException(
             status_code=403,
             detail=f"员工不能{label}",

@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field
 
 from api.security import require_any_identity_session, verify_admin_token
 from database import get_db
+from services.identity.session import SessionIdentity
 from services.export_jobs import (
     KIND_TEACHING_VIDEOS,
     ExportJobBusy,
@@ -104,17 +105,12 @@ def _http_error(exc: TeachingError) -> HTTPException:
     )
 
 
-def _employee(identity: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    return identity.get("employee") if identity.get("kind") == "staff" else None
+def _employee_id(identity: SessionIdentity) -> int:
+    return int(identity.employee_id or 0)
 
 
-def _employee_id(identity: Dict[str, Any]) -> int:
-    employee = _employee(identity) or {}
-    return int(employee.get("id") or 0)
-
-
-def _is_admin(identity: Dict[str, Any]) -> bool:
-    return identity.get("kind") == "admin"
+def _is_admin(identity: SessionIdentity) -> bool:
+    return identity.is_admin
 
 
 def _split_list(raw: Any) -> List[str]:
@@ -214,7 +210,7 @@ async def list_videos(
     tag: str = "",
     unlearned: bool = False,
     include_archived: bool = False,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: TeachingStore = Depends(_store),
 ):
     employee_id = _employee_id(identity)
@@ -244,7 +240,7 @@ async def list_videos(
         ],
         "total": len(items),
         "viewer": {
-            "kind": identity.get("kind"),
+            "kind": identity.kind,
             "employee_id": employee_id or None,
         },
         "can_manage": _is_admin(identity),
@@ -253,7 +249,7 @@ async def list_videos(
 
 @reader_router.get("/options")
 async def filter_options(
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: TeachingStore = Depends(_store),
 ):
     meta = await store.meta_options()
@@ -267,7 +263,7 @@ async def filter_options(
 @reader_router.get("/videos/{video_id}")
 async def video_detail(
     video_id: int,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: TeachingStore = Depends(_store),
 ):
     try:
@@ -371,7 +367,7 @@ async def stream_video(
     video_id: int,
     request: Request,
     v: int = 0,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: TeachingStore = Depends(_store),
 ):
     version_id = int(v)
@@ -427,7 +423,7 @@ async def video_cover(
     video_id: int,
     request: Request,
     v: int = 0,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: TeachingStore = Depends(_store),
 ):
     version_id = int(v)
@@ -460,7 +456,7 @@ def _etag_matches(request: Request, etag: Optional[str]) -> bool:
 
 @reader_router.get("/me/overview")
 async def my_overview(
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: TeachingStore = Depends(_store),
 ):
     employee_id = _employee_id(identity)
@@ -479,7 +475,7 @@ async def my_overview(
 @reader_router.post("/watch/start")
 async def watch_start(
     payload: WatchStartIn,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: TeachingStore = Depends(_store),
 ):
     employee_id = _employee_id(identity)
@@ -515,7 +511,7 @@ def _clean_intervals(raw: List[List[int]]) -> List[List[int]]:
 @reader_router.post("/watch/progress")
 async def watch_progress(
     payload: WatchProgressIn,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: TeachingStore = Depends(_store),
 ):
     employee_id = _employee_id(identity)
@@ -536,7 +532,7 @@ async def watch_progress(
 @reader_router.post("/watch/end")
 async def watch_end(
     payload: WatchEndIn,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: TeachingStore = Depends(_store),
 ):
     employee_id = _employee_id(identity)

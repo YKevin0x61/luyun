@@ -91,6 +91,20 @@ class StaffMealActor:
     def display_name(self) -> str:
         return self.name or ("管理端" if self.is_admin else "")
 
+    @classmethod
+    def from_actor(cls, actor: Any) -> "StaffMealActor":
+        """会话身份 → 员工餐 actor（鸭子类型；本层不认识 `SessionIdentity`）。
+
+        这一域不设能力开关（2026-11-11 用户裁定），只搬 kind / 员工号 / 姓名。
+        """
+        if getattr(actor, "kind", None) == "admin":
+            return cls(kind="admin", name="管理端")
+        return cls(
+            kind="staff",
+            employee_id=actor.employee_id,
+            name=actor.name,
+        )
+
 
 class MenuConflictError(StaffMealError):
     """整月导入撞上已有菜单/单据：带上「哪些天已有单」的结构化清单。"""

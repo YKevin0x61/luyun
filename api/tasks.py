@@ -47,7 +47,8 @@ from config import settings
 from database import get_db
 from services.hygiene.captures import FileCaptureStore
 from services.hygiene.images import sniff_image_content_type
-from services.identity.capabilities import CAP_TASK, has_cap
+from services.identity.capabilities import CAP_TASK
+from services.identity.session import SessionIdentity
 from services.realtime.hub import realtime_hub
 from pydantic import BaseModel
 
@@ -100,28 +101,22 @@ def _store(db) -> TaskStore:
     return TaskStore(db, captures=_captures())
 
 
-def _actor(identity: dict) -> TaskActor:
+def _actor(identity: SessionIdentity) -> TaskActor:
     """两种会话 → 操作人。管理端共享账号没有员工号，名字写「管理端」。"""
-    if identity.get("kind") == "staff":
-        employee = identity.get("employee") or {}
-        return TaskActor(
-            kind="staff",
-            employee_id=int(employee["id"]),
-            name=str(employee.get("name") or ""),
-        )
-    return TaskActor(kind="admin", employee_id=None, name="管理端")
+    return TaskActor.from_actor(identity)
 
 
-def _require_task_manager(identity: dict = Depends(require_any_identity_session)) -> dict:
+def _require_task_manager(
+    identity: SessionIdentity = Depends(require_any_identity_session),
+) -> SessionIdentity:
     """发布 / 验收 / 改派 / 停用的门：管理端，或开了「任务管理」能力的员工。
 
     员工拿到 403「你没这个权限」，不是 404 —— 后者会把「权限不够」说成「任务没了」。
     能力每次请求现读，收回后下一次请求就 403。
     """
-    if identity.get("kind") == "admin":
+    if identity.is_admin:
         return identity
-    employee = identity.get("employee") or {}
-    if not has_cap(employee.get("admin_caps"), CAP_TASK):
+    if not identity.has_cap(CAP_TASK):
         raise HTTPException(
             status_code=403,
             detail="只有开了「任务管理」权限的人能发布或验收任务：请找超级管理员在花名册里开通",
@@ -245,7 +240,7 @@ async def upload_task_image(
     purpose: str = Form(PURPOSE_SUBMISSION),
     live: bool = Form(False),
     db=Depends(get_db),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     """传一张任务照片，返回 `capture_id`（提交 / 发布时再带上）。
 
@@ -290,7 +285,7 @@ async def upload_task_image(
 async def read_task_image(
     capture_id: str,
     db=Depends(get_db),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> Response:
     """读一张任务照片。
 
@@ -317,7 +312,7 @@ async def read_task_image(
 # ── 发布表单的数据源 ────────────────────────────────────────────────────────
 @router.get("/assignees")
 async def read_task_assignees(
-    identity: dict = Depends(_require_task_manager),
+    identity: SessionIdentity = Depends(_require_task_manager),
     db=Depends(get_db),
 ) -> dict:
     """发布表单用：在职员工 + 工作区名单 + 今天的日期（前端按它校验截止）。"""
@@ -330,7 +325,7 @@ async def read_task_assignees(
 # ── 任务定义 / 板 ──────────────────────────────────────────────────────────
 @router.get("/definitions")
 async def list_task_definitions(
-    identity: dict = Depends(_require_task_manager),
+    identity: SessionIdentity = Depends(_require_task_manager),
     db=Depends(get_db),
 ) -> dict:
     """定期任务列表（管理端「定期任务」页用，带近 7 期完成情况）。"""
@@ -343,7 +338,7 @@ async def list_task_definitions(
 @router.post("/definitions")
 async def publish_task_definition(
     payload: TaskDefinitionIn,
-    identity: dict = Depends(_require_task_manager),
+    identity: SessionIdentity = Depends(_require_task_manager),
     db=Depends(get_db),
 ) -> dict:
     """发布任务：即时任务写定义 + 当期实例快照；定期任务写定义并物化近期实例。"""
@@ -359,7 +354,7 @@ async def publish_task_definition(
 async def update_task_definition(
     definition_id: int,
     payload: TaskDefinitionIn,
-    identity: dict = Depends(_require_task_manager),
+    identity: SessionIdentity = Depends(_require_task_manager),
     db=Depends(get_db),
 ) -> dict:
     """改任务：即时任务同步当期实例快照（已有人提交 → 409）；定期任务只改定义，不动已生成实例。"""
@@ -376,7 +371,7 @@ async def update_task_definition(
 @router.post("/definitions/{definition_id}/stop")
 async def stop_task_definition(
     definition_id: int,
-    identity: dict = Depends(_require_task_manager),
+    identity: SessionIdentity = Depends(_require_task_manager),
     db=Depends(get_db),
 ) -> dict:
     """停用定期任务：以后不再生成新期，历史实例保留。"""
@@ -391,7 +386,7 @@ async def stop_task_definition(
 @router.get("/board")
 async def read_task_board(
     counts_only: bool = Query(False),
-    identity: dict = Depends(_require_task_manager),
+    identity: SessionIdentity = Depends(_require_task_manager),
     db=Depends(get_db),
 ) -> dict:
     """管理端「任务」板：进行中 / 待验收 / 已结束三段 + 计数。
@@ -406,13 +401,15 @@ async def read_task_board(
 
 @router.get("/mine")
 async def read_my_tasks(
-    employee: dict = Depends(require_staff_session),
+    employee: SessionIdentity = Depends(require_staff_session),
     db=Depends(get_db),
 ) -> dict:
     """员工端「我的任务」：待我做 / 我发布的（+ 有 `task` 能力时的待我验收）。"""
-    include_review = has_cap(employee.get("admin_caps"), CAP_TASK)
+    include_review = employee.has_cap(CAP_TASK)
     try:
-        return await _service(db).mine(employee, include_review=include_review)
+        return await _service(db).mine(
+            TaskActor.from_actor(employee), include_review=include_review
+        )
     except TaskStoreError as exc:
         raise _http_error(exc) from exc
 
@@ -420,12 +417,11 @@ async def read_my_tasks(
 @router.get("/instances/{instance_id}")
 async def read_task_instance(
     instance_id: int,
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     """任务详情 + 提交历史；无权看的人一律 404（不拿 403 探别人有什么）。"""
-    employee = identity.get("employee") or {}
-    can_manage = identity.get("kind") == "admin" or has_cap(employee.get("admin_caps"), CAP_TASK)
+    can_manage = identity.is_admin or identity.has_cap(CAP_TASK)
     try:
         return await _service(db).instance_detail(_actor(identity), instance_id, can_manage=can_manage)
     except (TaskValidationError, TaskConflictError, TaskPermissionError, TaskNotFoundError, TaskStoreError) as exc:
@@ -436,12 +432,14 @@ async def read_task_instance(
 async def submit_task_instance(
     instance_id: int,
     payload: TaskSubmitIn,
-    employee: dict = Depends(require_staff_session),
+    employee: SessionIdentity = Depends(require_staff_session),
     db=Depends(get_db),
 ) -> dict:
     """员工提交完成照（组 / 池任务先交为准，逾期仍可交并标 late）。"""
     try:
-        result = await _service(db).submit_instance(employee, instance_id, payload.capture_ids)
+        result = await _service(db).submit_instance(
+            TaskActor.from_actor(employee), instance_id, payload.capture_ids
+        )
     except (TaskValidationError, TaskConflictError, TaskPermissionError, TaskNotFoundError, TaskStoreError) as exc:
         raise _task_http_error(exc) from exc
     await _task_nudge("submitted")
@@ -451,7 +449,7 @@ async def submit_task_instance(
 @router.post("/instances/{instance_id}/accept")
 async def accept_task_instance(
     instance_id: int,
-    identity: dict = Depends(_require_task_manager),
+    identity: SessionIdentity = Depends(_require_task_manager),
     db=Depends(get_db),
 ) -> dict:
     """验收通过（不能验自己提交的）。"""
@@ -467,7 +465,7 @@ async def accept_task_instance(
 async def reject_task_instance(
     instance_id: int,
     payload: TaskRejectIn,
-    identity: dict = Depends(_require_task_manager),
+    identity: SessionIdentity = Depends(_require_task_manager),
     db=Depends(get_db),
 ) -> dict:
     """驳回（理由必填，回待交、保留本次提交历史）。"""
@@ -483,7 +481,7 @@ async def reject_task_instance(
 async def reassign_task_instance(
     instance_id: int,
     payload: TaskAssigneeIn,
-    identity: dict = Depends(_require_task_manager),
+    identity: SessionIdentity = Depends(_require_task_manager),
     db=Depends(get_db),
 ) -> dict:
     """改派一期待交的任务（票 08）：换小组或换池，提交/验收历史不动。"""
@@ -500,7 +498,7 @@ async def reassign_task_instance(
 @router.post("/instances/{instance_id}/cancel")
 async def cancel_task_instance(
     instance_id: int,
-    identity: dict = Depends(_require_task_manager),
+    identity: SessionIdentity = Depends(_require_task_manager),
     db=Depends(get_db),
 ) -> dict:
     """撤回即时任务：发布者、且还没人提交。撤回后移到「已结束」并标「已撤回」。"""

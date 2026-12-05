@@ -4,7 +4,7 @@
 
 import asyncio
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -15,6 +15,7 @@ from api.security import require_any_identity_session, verify_admin_token
 from database import CHINA_TZ, DatabaseManager, get_db
 from services import auth_service
 from services.app_runtime import AppRuntime, set_runtime
+from services.identity.session import SessionIdentity
 
 TODAY_MORNING = datetime(2026, 10, 22, 8, 0, tzinfo=CHINA_TZ)
 CANDIDATE_DAYS = ("2026-10-15", "2026-10-08", "2026-10-01", "2026-09-24")
@@ -49,7 +50,7 @@ def _build_app(db, identity, *, admin=True):
 def admin_client():
     db = DatabaseManager()
     _run(db.connect())
-    with TestClient(_build_app(db, {"kind": "admin"})) as client:
+    with TestClient(_build_app(db, SessionIdentity.admin())) as client:
         yield client, db
     _run(db.close())
 
@@ -58,7 +59,7 @@ def admin_client():
 def staff_client():
     db = DatabaseManager()
     _run(db.connect())
-    identity = {"kind": "staff", "employee": {"id": 7, "name": "阿明"}}
+    identity = SessionIdentity.staff({"id": 7, "name": "阿明"})
     with TestClient(_build_app(db, identity, admin=False)) as client:
         yield client, db
     _run(db.close())
@@ -230,6 +231,11 @@ def test_horizon_query_param_switches_the_window(admin_client):
     """页面上的时间跨度胶囊：`hours` 决定窗口长度，后端原样回传。"""
     client, db = admin_client
     _seed(db)
+    body = client.get("/api/prep-plan/today", params={"hours": 2}).json()
+    assert body["window"]["horizon_hours"] == 2
+    start = datetime.fromisoformat(body["window"]["start"])
+    end = datetime.fromisoformat(body["window"]["end"])
+    assert end - start == timedelta(hours=2)
     body = client.get("/api/prep-plan/today", params={"hours": 168}).json()
     assert body["window"]["horizon_hours"] == 168
     # 不传就是回测过的 24 小时
@@ -241,7 +247,7 @@ def test_unsupported_horizon_is_a_400(admin_client):
     _seed(db)
     resp = client.get("/api/prep-plan/today", params={"hours": 30})
     assert resp.status_code == 400
-    assert "24 / 48 / 72 / 168" in resp.json()["detail"]
+    assert "2 / 24 / 48 / 72 / 168" in resp.json()["detail"]
 
 
 # ── 手改原因 / 复制埋点（票 09）─────────────────────────────────────────────
@@ -366,11 +372,10 @@ def test_staff_cannot_post_plan_events(staff_client):
 # （`admin_only` 的 403 变体）；reader 6 条只解析身份，2 条 admin-token 路由不进边界。
 # 这里把两道门的四身份矩阵、5 条路由的逐字拒绝、以及 2 条 token 路由钉一次。
 
-_STAFF_WITH_REVIEW = {
-    "kind": "staff",
-    "employee": {"id": 7, "name": "阿明", "admin_caps": ["prep_review"]},
-}
-_STAFF_PLAIN = {"kind": "staff", "employee": {"id": 7, "name": "阿明", "admin_caps": []}}
+_STAFF_WITH_REVIEW = SessionIdentity.staff(
+    {"id": 7, "name": "阿明", "admin_caps": ["prep_review"]}
+)
+_STAFF_PLAIN = SessionIdentity.staff({"id": 7, "name": "阿明", "admin_caps": []})
 
 
 def _boundary_client(db, identity):
@@ -397,7 +402,7 @@ def boundary_db():
 def test_prep_review_gate_admits_the_right_identity(boundary_db):
     """`prep_review` 四身份矩阵：管理端 / 有能员工 200，无能员工 403，匿名 401。"""
     cases = (
-        ("管理员会话", {"kind": "admin"}, 200),
+        ("管理员会话", SessionIdentity.admin(), 200),
         ("有「备货复盘」的员工", _STAFF_WITH_REVIEW, 200),
         ("没有能力的员工", _STAFF_PLAIN, 403),
         ("匿名", None, 401),
@@ -450,7 +455,7 @@ def test_admin_only_routes_forbid_staff_with_the_per_route_label(boundary_db):
 
 def test_admin_only_gate_admits_admin_and_rejects_anonymous(boundary_db):
     """同一道门的管理端与匿名两侧：管理端放行，匿名 401 且不带边界错误码。"""
-    with _boundary_client(boundary_db, {"kind": "admin"}) as client:
+    with _boundary_client(boundary_db, SessionIdentity.admin()) as client:
         assert client.get("/api/prep-plan/context/weather").status_code == 200
 
     with _boundary_client(boundary_db, None) as client:
@@ -505,7 +510,7 @@ def test_entry_done_by_keeps_the_old_actor_mapping(boundary_db):
         assert resp.status_code == 200, resp.text
         assert _done_by(boundary_db, entry_id) == "阿明"
 
-    with _boundary_client(boundary_db, {"kind": "admin"}) as client:
+    with _boundary_client(boundary_db, SessionIdentity.admin()) as client:
         entry_id = _entry_id(client)
         resp = client.patch(
             f"/api/prep-plan/today/entries/{entry_id}", json={"done": True}

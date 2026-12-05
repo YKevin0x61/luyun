@@ -26,6 +26,7 @@ from fastapi.testclient import TestClient
 from api.prep_plan import manager_router, router
 from api.security import require_any_identity_session, verify_admin_token
 from database import CHINA_TZ, DatabaseManager, get_db
+from services.identity.session import SessionIdentity
 from services.prep_review.summary import review_summary
 from services.prep_plan_service import PrepPlanService
 from services.wastage.store import WastageActor, WastageStore
@@ -600,7 +601,7 @@ def _build_app(db, *, admin=True, session_identity=None):
         app.dependency_overrides[require_any_identity_session] = lambda: session_identity
     else:
         app.dependency_overrides[require_any_identity_session] = (
-            (lambda: {"kind": "admin"}) if admin else _deny_admin
+            (lambda: SessionIdentity.admin()) if admin else _deny_admin
         )
     return app
 
@@ -711,8 +712,10 @@ def test_review_summary_is_admin_only(denied_client):
     resp = client.get("/api/prep-plan/review/summary")
     assert resp.status_code == 401
 
-_STAFF_WITH_CAP = {"kind": "staff", "employee": {"id": 2, "name": "彭灼洪", "admin_caps": ["prep_review"]}}
-_STAFF_PLAIN = {"kind": "staff", "employee": {"id": 3, "name": "张织纷", "admin_caps": []}}
+_STAFF_WITH_CAP = SessionIdentity.staff(
+    {"id": 2, "name": "彭灼洪", "admin_caps": ["prep_review"]}
+)
+_STAFF_PLAIN = SessionIdentity.staff({"id": 3, "name": "张织纷", "admin_caps": []})
 
 
 def _staff_app(db, identity):

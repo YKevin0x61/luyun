@@ -49,6 +49,20 @@ class TaskActor:
         """照片台账的归属键：管理端是 `admin`，员工是 `staff:<员工号>`。"""
         return "admin" if self.kind == "admin" else f"staff:{self.employee_id}"
 
+    @classmethod
+    def from_actor(cls, actor: Any) -> "TaskActor":
+        """会话身份 → 任务 actor（鸭子类型；本层不认识 `SessionIdentity`）。
+
+        域策略（`owner_key`、验收人不能是自己）仍在本类；这里只搬 kind / 员工号 / 姓名。
+        """
+        if getattr(actor, "kind", None) == "admin":
+            return cls(kind="admin", employee_id=None, name="管理端")
+        return cls(
+            kind="staff",
+            employee_id=actor.employee_id,
+            name=actor.name,
+        )
+
 
 class TaskStoreError(Exception):
     """稳定错误码（`not_migrated` / `images_unavailable`），由 API 翻成中文与状态码。"""

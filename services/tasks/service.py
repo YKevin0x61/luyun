@@ -1348,8 +1348,8 @@ class TaskService:
             "counts": counts,
         }
 
-    async def mine(self, employee: dict, *, include_review: bool = False) -> dict:
-        employee_id = int(employee.get("id") or 0)
+    async def mine(self, actor: TaskActor, *, include_review: bool = False) -> dict:
+        employee_id = int(actor.employee_id or 0)
         published_rows = await self._list_rows(
             "d.created_by_kind = 'staff' AND d.created_by_employee_id = ?",
             (employee_id,),
@@ -1448,15 +1448,15 @@ class TaskService:
             for row in rows
         ]
 
-    async def submit_instance(self, employee: dict, instance_id: int, capture_ids: list) -> dict:
+    async def submit_instance(self, actor: TaskActor, instance_id: int, capture_ids: list) -> dict:
         """员工提交完成照：先交为准，其他人只能看到「已被 XX 完成」。
 
         校验顺序有讲究：先判「这个任务是不是派给我的」，不是就当不存在（404，别泄露
         别人的任务）；再看状态与照片，最后用条件 UPDATE 抢下 todo→pending，两个人同时
         点提交时只有一个成功。
         """
-        employee_id = int(employee.get("id") or 0)
-        employee_name = str(employee.get("name") or "")
+        employee_id = int(actor.employee_id or 0)
+        employee_name = str(actor.name or "")
         row = await self._instance_row(instance_id)
         if row is None:
             raise TaskNotFoundError("任务不存在")

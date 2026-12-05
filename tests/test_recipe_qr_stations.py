@@ -9,6 +9,7 @@ import pytest
 
 import api.recipes as recipes_module
 from api.security import require_any_identity_session
+from services.identity.session import SessionIdentity
 
 
 class _FakeStore:
@@ -25,19 +26,19 @@ def _client(identity):
 
 
 def test_admin_reads_qr_stations():
-    resp = _client({"kind": "admin"}).get("/api/recipes/qr-stations")
+    resp = _client(SessionIdentity.admin()).get("/api/recipes/qr-stations")
     assert resp.status_code == 200, resp.text
     assert resp.json()["stations"][0]["slug"] == "changfen"
 
 
 def test_staff_with_recipe_qr_cap_reads_qr_stations():
-    identity = {"kind": "staff", "employee": {"id": 2, "admin_caps": ["recipe_qr"]}}
+    identity = SessionIdentity.staff({"id": 2, "admin_caps": ["recipe_qr"]})
     resp = _client(identity).get("/api/recipes/qr-stations")
     assert resp.status_code == 200, resp.text
 
 
 def test_staff_without_cap_is_403():
-    identity = {"kind": "staff", "employee": {"id": 3, "admin_caps": []}}
+    identity = SessionIdentity.staff({"id": 3, "admin_caps": []})
     resp = _client(identity).get("/api/recipes/qr-stations")
     assert resp.status_code == 403
     assert "岗位二维码" in resp.json()["detail"]

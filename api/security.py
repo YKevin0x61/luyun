@@ -11,6 +11,7 @@ from fastapi import Header, HTTPException, Request
 
 from config import settings
 from services import auth_service
+from services.identity.session import SessionIdentity
 
 logger = logging.getLogger(__name__)
 _warned_open_admin = False
@@ -241,40 +242,39 @@ def _staff_accounts():
     return employee_accounts
 
 
-async def require_staff_identity(request: Request) -> dict:
-    """员工会话的完整身份：`{"kind": "staff", "employee": ..., "session_id": ...}`。
+async def require_staff_identity(request: Request) -> SessionIdentity:
+    """员工会话的身份值（ADR 0170）：只投影 id / 姓名 / 管理能力开关。
 
-    边界层（`api/workbench_boundary.py`）的 `WorkbenchActor` 要记「这套 cookie 的
-    会话 id」，所以在这里把员工会话 id 一并交出来；`require_staff_session` 仍是它
-    的 employee 那一半，既有调用方一个字都不用改。拒绝语义也保持不变：服务未装配
-    先 503，cookie 无效 401「需要员工登录」。
+    边界层（`api/workbench_boundary.py`）要记「这套 cookie 的会话 id」，员工整行
+    不再随依赖返回值扩散（身份证号、工资、健康证日期）。拒绝语义保持不变：服务
+    未装配先 503，cookie 无效 401「需要员工登录」。
     """
     accounts = _staff_accounts()
     staff_session = request.cookies.get(settings.STAFF_SESSION_COOKIE_NAME)
     employee = await accounts.get_staff_session(staff_session)
     if employee is None:
         raise HTTPException(status_code=401, detail="需要员工登录")
-    return {"kind": "staff", "employee": employee, "session_id": staff_session}
+    return SessionIdentity.staff(employee, staff_session)
 
 
-async def require_staff_session(request: Request) -> dict:
-    """员工会话（手机端那个 cookie），卫生与排班两个 HTTP 面共用。
+async def require_staff_session(request: Request) -> SessionIdentity:
+    """员工会话（手机端那个 cookie）：历史名字，现在返回身份值。
 
     身份本身在公共层（`services.identity.accounts`）：排班不该 import 卫生的路由模块
     去蹭它那个同名依赖 —— `tests/test_scheduling.py` 的分层测试盯的就是这条边界。
     """
-    return (await require_staff_identity(request))["employee"]
+    return await require_staff_identity(request)
 
 
-async def _admin_session_identity(request: Request) -> Optional[dict]:
+async def _admin_session_identity(request: Request) -> Optional[SessionIdentity]:
     """管理端会话（Session Cookie）。认不出返回 None。"""
     admin_session = request.cookies.get(settings.SESSION_COOKIE_NAME)
     if await auth_service.validate_session_id(admin_session):
-        return {"kind": "admin", "session_id": admin_session}
+        return SessionIdentity.admin(admin_session)
     return None
 
 
-async def _staff_session_identity(request: Request) -> Optional[dict]:
+async def _staff_session_identity(request: Request) -> Optional[SessionIdentity]:
     """员工会话（手机端那个 cookie）。认不出返回 None。
 
     没有员工 cookie 时**不碰**员工账号服务：未登录访客拿到的是 401，而不是服务刚起、
@@ -287,16 +287,16 @@ async def _staff_session_identity(request: Request) -> Optional[dict]:
     employee = await accounts.get_staff_session(staff_session)
     if employee is None:
         return None
-    return {"kind": "staff", "employee": employee, "session_id": staff_session}
+    return SessionIdentity.staff(employee, staff_session)
 
 
-async def require_any_identity_session(request: Request) -> dict:
-    """「任一身份」门：管理端会话或员工会话，任一有效即放行。
+async def require_any_identity_session(request: Request) -> SessionIdentity:
+    """「任一身份」门：管理端会话或员工会话，任一有效即放行（产出 `SessionIdentity`）。
 
-    形状照 `api/hygiene.py` 的 `require_standard_cache_session`（先管理端、再员工，
-    返回同一个 `{"kind": ...}` 形状），但账号源走公共层 —— 配方（票 07）与备货计划
+    账号源走公共层 —— 配方（票 07）与备货计划
     （票 08）的读接口要用它，不该为了一个依赖 import 卫生的路由模块。判定顺序与
-    CSRF 拦截、WS 身份那几处一致：两套 cookie 都在时**管理端优先**。
+    CSRF 拦截、WS 身份那几处一致：两套 cookie 都在时**管理端优先**。返回值是
+    `SessionIdentity`（ADR 0170），不再是包着员工整行的 dict。
 
     **显式声明（`?identity=staff|admin`）是「这台浏览器同时持两套 cookie 时按谁看」的
     答案**（形状照 WS 的 `identify_ws`）：店里那台共用电脑上两套 cookie 都在，员工页按

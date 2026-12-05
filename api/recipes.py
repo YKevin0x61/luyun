@@ -32,7 +32,8 @@ from services.recipes.sections import RecipeSectionError, require_recipe_section
 from services.recipes.rendering import render_station_to_docx
 from services.recipes.structured_render import render_structured_recipe_body
 from api.security import require_any_identity_session, verify_admin_token
-from services.identity.capabilities import CAP_RECIPE_QR, has_cap
+from services.identity.capabilities import CAP_RECIPE_QR
+from services.identity.session import SessionIdentity
 
 router = APIRouter(prefix="/api/recipes", tags=["recipes"])
 
@@ -62,7 +63,7 @@ def _get_recipe_store() -> RecipeStore:
     return recipe_store
 
 
-def _may_include_inactive(identity: dict, requested: bool) -> bool:
+def _may_include_inactive(identity: SessionIdentity, requested: bool) -> bool:
     """「含停用」这个开关只对管理端生效（票 07）。
 
     停用是**管理动作**（下架一道不做的菜），免登录时代它对谁都生效，等于在公开面上
@@ -70,7 +71,7 @@ def _may_include_inactive(identity: dict, requested: bool) -> bool:
     身份由 `require_any_identity_session` 给出（`kind` 是 `admin` / `staff`），
     不另造依赖、也不猜 cookie。
     """
-    return bool(requested) and identity.get("kind") == "admin"
+    return bool(requested) and identity.is_admin
 
 
 # ---- 校验 ----
@@ -248,7 +249,7 @@ async def preview_recipe_body(payload: RecipePreviewBody):
 
 @reader_router.get("/search")
 async def search_recipes(q: str = "", include_inactive: bool = False,
-                         identity: dict = Depends(require_any_identity_session),
+                         identity: SessionIdentity = Depends(require_any_identity_session),
                          store: RecipeStore = Depends(_get_recipe_store)):
     return {"groups": await store.search_recipes(
         q, include_inactive=_may_include_inactive(identity, include_inactive),
@@ -256,29 +257,27 @@ async def search_recipes(q: str = "", include_inactive: bool = False,
 
 
 @reader_router.get("/stations")
-async def list_stations(identity: dict = Depends(require_any_identity_session),
+async def list_stations(identity: SessionIdentity = Depends(require_any_identity_session),
                         store: RecipeStore = Depends(_get_recipe_store)):
     return {"stations": await store.list_stations()}
 
 
 @reader_router.get("/qr-stations")
-async def list_qr_stations(identity: dict = Depends(require_any_identity_session),
+async def list_qr_stations(identity: SessionIdentity = Depends(require_any_identity_session),
                            store: RecipeStore = Depends(_get_recipe_store)):
     """岗位二维码页的只读清单：管理端直接放行，员工会话要「岗位二维码」这一项。
 
     2026-11-10 用户裁定：二维码页开只读给勾了该项能力的管理员；普通员工 403。
     页面只拿岗位标题与 slug 画码，不读配方正文，所以单独一条最小读面。
     """
-    if identity.get("kind") == "staff":
-        employee = identity.get("employee") or {}
-        if not has_cap(employee.get("admin_caps"), CAP_RECIPE_QR):
-            raise HTTPException(status_code=403, detail="没有「岗位二维码」权限")
+    if identity.is_staff and not identity.has_cap(CAP_RECIPE_QR):
+        raise HTTPException(status_code=403, detail="没有「岗位二维码」权限")
     return {"stations": await store.list_stations()}
 
 
 @reader_router.get("/stations/{slug}")
 async def station_detail(slug: str, include_inactive: bool = False,
-                         identity: dict = Depends(require_any_identity_session),
+                         identity: SessionIdentity = Depends(require_any_identity_session),
                          store: RecipeStore = Depends(_get_recipe_store)):
     station = await store.get_station(slug)
     if station is None:

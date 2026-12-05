@@ -31,7 +31,8 @@ from services.export_jobs import (
     JobResult,
     export_jobs,
 )
-from services.identity.capabilities import CAP_TRAINING, has_cap
+from services.identity.capabilities import CAP_TRAINING
+from services.identity.session import SessionIdentity
 from services.training import media as training_media
 from services.training import paths as training_paths
 from services.training.common import StoreBase, TrainingError, decode_json, today
@@ -97,34 +98,30 @@ def _http_error(exc: TrainingError) -> HTTPException:
     return HTTPException(status_code=_STATUS_BY_CODE.get(exc.code, 400), detail=exc.message)
 
 
-def _employee(identity: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    return identity.get("employee") if identity.get("kind") == "staff" else None
+def _employee_id(identity: SessionIdentity) -> int:
+    return int(identity.employee_id or 0)
 
 
-def _employee_id(identity: Dict[str, Any]) -> int:
-    employee = _employee(identity) or {}
-    return int(employee.get("id") or 0)
-
-
-def _require_employee(identity: Dict[str, Any]) -> int:
+def _require_employee(identity: SessionIdentity) -> int:
     employee_id = _employee_id(identity)
     if not employee_id:
         raise HTTPException(status_code=403, detail="这个页面要用员工身份打开")
     return employee_id
 
 
-def _is_admin(identity: Dict[str, Any]) -> bool:
-    return identity.get("kind") == "admin"
+def _is_admin(identity: SessionIdentity) -> bool:
+    return identity.is_admin
 
 
-def _can_manage(identity: Dict[str, Any]) -> bool:
+def _can_manage(identity: SessionIdentity) -> bool:
     if _is_admin(identity):
         return True
-    employee = identity.get("employee") or {}
-    return has_cap(employee.get("admin_caps"), CAP_TRAINING)
+    return identity.has_cap(CAP_TRAINING)
 
 
-def _require_training_manager(identity: Dict[str, Any] = Depends(require_any_identity_session)) -> Dict[str, Any]:
+def _require_training_manager(
+    identity: SessionIdentity = Depends(require_any_identity_session),
+) -> SessionIdentity:
     if not _can_manage(identity):
         raise HTTPException(
             status_code=403,
@@ -133,17 +130,19 @@ def _require_training_manager(identity: Dict[str, Any] = Depends(require_any_ide
     return identity
 
 
-def _require_super_admin(identity: Dict[str, Any] = Depends(require_any_identity_session)) -> Dict[str, Any]:
+def _require_super_admin(
+    identity: SessionIdentity = Depends(require_any_identity_session),
+) -> SessionIdentity:
     if not _is_admin(identity):
         raise HTTPException(status_code=403, detail="只有超级管理员能改培训设置")
     return identity
 
 
-def _actor_id(identity: Dict[str, Any]) -> int:
+def _actor_id(identity: SessionIdentity) -> int:
     return _employee_id(identity) or 0
 
 
-def _actor_text(identity: Dict[str, Any]) -> str:
+def _actor_text(identity: SessionIdentity) -> str:
     return str(_actor_id(identity)) if _actor_id(identity) else "admin"
 
 
@@ -251,7 +250,7 @@ def _export_state(job_id: str) -> Dict[str, Any]:
 
 @router.get("/home")
 async def training_home(
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: CourseStore = Depends(_courses),
 ):
     return await store.home(_require_employee(identity))
@@ -262,7 +261,7 @@ async def training_courses(
     q: str = "",
     station: str = "",
     scope: str = "",
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: CourseStore = Depends(_courses),
 ):
     _require_employee(identity)
@@ -275,7 +274,7 @@ async def training_course_cover(
     course_id: int,
     request: Request,
     v: Optional[int] = None,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     reader: StoreBase = Depends(_reader),
 ):
     if v:
@@ -301,7 +300,7 @@ async def training_course_cover(
 @router.get("/courses/{course_id}")
 async def training_course_detail(
     course_id: int,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: CourseStore = Depends(_courses),
 ):
     employee_id = _require_employee(identity)
@@ -314,7 +313,7 @@ async def training_course_detail(
 @router.post("/courses/{course_id}/enroll")
 async def training_course_enroll(
     course_id: int,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: CourseStore = Depends(_courses),
 ):
     employee_id = _require_employee(identity)
@@ -329,7 +328,7 @@ async def training_richtext_image(
     version_id: int,
     name: str,
     request: Request,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     reader: StoreBase = Depends(_reader),
 ):
     safe_name = Path(name).name
@@ -351,7 +350,7 @@ async def training_richtext_image(
 @router.get("/chapters/{chapter_id}")
 async def training_chapter_detail(
     chapter_id: int,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: CourseStore = Depends(_courses),
 ):
     employee_id = _require_employee(identity)
@@ -364,7 +363,7 @@ async def training_chapter_detail(
 @router.post("/chapters/{chapter_id}/read")
 async def training_chapter_read(
     chapter_id: int,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: CourseStore = Depends(_courses),
 ):
     employee_id = _require_employee(identity)
@@ -378,7 +377,7 @@ async def training_chapter_read(
 async def training_chapter_quiz(
     chapter_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: CourseStore = Depends(_courses),
 ):
     employee_id = _require_employee(identity)
@@ -394,7 +393,7 @@ async def training_practical_submit(
     photos: List[UploadFile] = File(default=[]),
     video: Optional[UploadFile] = File(default=None),
     note: str = Form(""),
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: PracticalStore = Depends(_practical),
 ):
     employee_id = _require_employee(identity)
@@ -407,7 +406,7 @@ async def training_practical_submit(
 @router.get("/practical/{submission_id}")
 async def training_practical_detail(
     submission_id: int,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: PracticalStore = Depends(_practical),
 ):
     row = await store.detail(submission_id)
@@ -421,7 +420,7 @@ async def training_practical_photo(
     submission_id: int,
     index: int,
     request: Request,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: PracticalStore = Depends(_practical),
 ):
     row = await store.detail(submission_id)
@@ -437,7 +436,7 @@ async def training_practical_photo(
 async def training_practical_video(
     submission_id: int,
     request: Request,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: PracticalStore = Depends(_practical),
 ):
     row = await store.detail(submission_id)
@@ -452,7 +451,7 @@ async def training_practical_video(
 async def training_practical_poster(
     submission_id: int,
     request: Request,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: PracticalStore = Depends(_practical),
 ):
     row = await store.detail(submission_id)
@@ -467,7 +466,7 @@ async def training_practical_poster(
 
 @router.get("/exams/tasks")
 async def training_exam_tasks(
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: ExamStore = Depends(_exams),
 ):
     return {"items": await store.list_tasks(_require_employee(identity))}
@@ -476,7 +475,7 @@ async def training_exam_tasks(
 @router.get("/exams/tasks/{task_id}")
 async def training_exam_task_detail(
     task_id: int,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -488,7 +487,7 @@ async def training_exam_task_detail(
 @router.post("/exams/tasks/{task_id}/start")
 async def training_exam_start(
     task_id: int,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -500,7 +499,7 @@ async def training_exam_start(
 @router.get("/exams/attempts/{attempt_id}")
 async def training_exam_attempt(
     attempt_id: int,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -513,7 +512,7 @@ async def training_exam_attempt(
 async def training_exam_save(
     attempt_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -529,7 +528,7 @@ async def training_exam_save(
 async def training_exam_submit(
     attempt_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -543,7 +542,7 @@ async def training_exam_submit(
 @router.get("/exams/attempts/{attempt_id}/result")
 async def training_exam_result(
     attempt_id: int,
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -554,7 +553,7 @@ async def training_exam_result(
 
 @router.get("/me/archive")
 async def training_my_archive(
-    identity: Dict[str, Any] = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     store: CourseStore = Depends(_courses),
 ):
     return await store.my_archive(_require_employee(identity))
@@ -564,7 +563,7 @@ async def training_my_archive(
 
 @admin_router.get("/overview")
 async def admin_overview(
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ReportStore = Depends(_reports),
 ):
     return await store.overview()
@@ -575,7 +574,7 @@ async def admin_courses(
     q: str = "",
     station: str = "",
     scope: str = "",
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: CourseStore = Depends(_courses),
 ):
     rows = await store.list_courses(q=q, station=station, scope=scope, admin=True)
@@ -585,7 +584,7 @@ async def admin_courses(
 @admin_router.post("/courses")
 async def admin_course_create(
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: CourseStore = Depends(_courses),
 ):
     try:
@@ -597,7 +596,7 @@ async def admin_course_create(
 @admin_router.get("/courses/{course_id}")
 async def admin_course_detail(
     course_id: int,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: CourseStore = Depends(_courses),
 ):
     try:
@@ -615,7 +614,7 @@ async def admin_course_detail(
 async def admin_course_update(
     course_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: CourseStore = Depends(_courses),
 ):
     try:
@@ -634,7 +633,7 @@ async def admin_course_update(
 async def admin_course_new_version(
     course_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: CourseStore = Depends(_courses),
 ):
     try:
@@ -647,7 +646,7 @@ async def admin_course_new_version(
 async def admin_course_cover_upload(
     course_id: int,
     file: UploadFile = File(...),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: CourseStore = Depends(_courses),
 ):
     try:
@@ -668,7 +667,7 @@ async def admin_course_cover_upload(
 @admin_router.post("/courses/{course_id}/archive")
 async def admin_course_archive(
     course_id: int,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: CourseStore = Depends(_courses),
 ):
     try:
@@ -680,7 +679,7 @@ async def admin_course_archive(
 @admin_router.post("/courses/{course_id}/restore")
 async def admin_course_restore(
     course_id: int,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: CourseStore = Depends(_courses),
 ):
     try:
@@ -692,7 +691,7 @@ async def admin_course_restore(
 @admin_router.get("/versions/{version_id}")
 async def admin_version_detail(
     version_id: int,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: CourseStore = Depends(_courses),
 ):
     try:
@@ -705,7 +704,7 @@ async def admin_version_detail(
 async def admin_version_chapters(
     version_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: CourseStore = Depends(_courses),
 ):
     try:
@@ -719,7 +718,7 @@ async def admin_version_chapters(
 async def admin_version_publish(
     version_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: CourseStore = Depends(_courses),
 ):
     try:
@@ -734,7 +733,7 @@ async def admin_version_publish(
 async def admin_richtext_upload(
     version_id: int,
     file: UploadFile = File(...),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
 ):
     try:
         return await training_media.save_richtext_image(file, version_id)
@@ -745,7 +744,7 @@ async def admin_richtext_upload(
 @admin_router.get("/courses/{course_id}/stations")
 async def admin_course_stations(
     course_id: int,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     reader: StoreBase = Depends(_reader),
 ):
     rows = await reader._all(
@@ -760,7 +759,7 @@ async def admin_course_stations(
 async def admin_course_stations_set(
     course_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: CourseStore = Depends(_courses),
 ):
     try:
@@ -775,7 +774,7 @@ async def admin_course_stations_set(
 async def admin_course_assign(
     course_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: CourseStore = Depends(_courses),
 ):
     ids = payload.get("employee_ids") or []
@@ -798,7 +797,7 @@ async def admin_questions(
     tag: str = "",
     q: str = "",
     include_inactive: bool = False,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ExamStore = Depends(_exams),
 ):
     return {"items": await store.list_questions(kind=kind, tag=tag, q=q, include_inactive=include_inactive)}
@@ -807,7 +806,7 @@ async def admin_questions(
 @admin_router.post("/questions")
 async def admin_question_create(
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -820,7 +819,7 @@ async def admin_question_create(
 async def admin_question_update(
     question_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -832,7 +831,7 @@ async def admin_question_update(
 @admin_router.delete("/questions/{question_id}")
 async def admin_question_delete(
     question_id: int,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -844,7 +843,7 @@ async def admin_question_delete(
 
 @admin_router.get("/exams")
 async def admin_exams(
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ExamStore = Depends(_exams),
 ):
     return {"items": await store.list_exams()}
@@ -853,7 +852,7 @@ async def admin_exams(
 @admin_router.post("/exams")
 async def admin_exam_create(
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -865,7 +864,7 @@ async def admin_exam_create(
 @admin_router.get("/exams/{exam_id}")
 async def admin_exam_detail(
     exam_id: int,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -878,7 +877,7 @@ async def admin_exam_detail(
 async def admin_exam_update(
     exam_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -890,7 +889,7 @@ async def admin_exam_update(
 @admin_router.post("/exams/{exam_id}/preview")
 async def admin_exam_preview(
     exam_id: int,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -903,7 +902,7 @@ async def admin_exam_preview(
 async def admin_exam_assignment_create(
     exam_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -916,7 +915,7 @@ async def admin_exam_assignment_create(
 async def admin_exam_assignment_delete(
     exam_id: int,
     assignment_id: int,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -930,7 +929,7 @@ async def admin_exam_assignment_delete(
 async def admin_task_extra_attempts(
     task_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ExamStore = Depends(_exams),
 ):
     try:
@@ -944,7 +943,7 @@ async def admin_task_extra_attempts(
 @admin_router.get("/practical")
 async def admin_practical_list(
     status_value: str = "pending",
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: PracticalStore = Depends(_practical),
 ):
     return {"items": await store.list_pending(status=status_value)}
@@ -953,7 +952,7 @@ async def admin_practical_list(
 @admin_router.post("/practical/{submission_id}/approve")
 async def admin_practical_approve(
     submission_id: int,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: PracticalStore = Depends(_practical),
 ):
     try:
@@ -968,7 +967,7 @@ async def admin_practical_approve(
 async def admin_practical_reject(
     submission_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: PracticalStore = Depends(_practical),
 ):
     try:
@@ -983,7 +982,7 @@ async def admin_practical_reject(
 @admin_router.post("/practical/{submission_id}/retry")
 async def admin_practical_retry(
     submission_id: int,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: PracticalStore = Depends(_practical),
 ):
     try:
@@ -996,7 +995,7 @@ async def admin_practical_retry(
 
 @admin_router.get("/archive")
 async def admin_archive(
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ReportStore = Depends(_reports),
 ):
     return {"items": await store.archive_people()}
@@ -1005,7 +1004,7 @@ async def admin_archive(
 @admin_router.get("/archive/{employee_id}")
 async def admin_archive_detail(
     employee_id: int,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ReportStore = Depends(_reports),
 ):
     try:
@@ -1018,7 +1017,7 @@ async def admin_archive_detail(
 async def admin_stats_summary(
     start: str = "",
     end: str = "",
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ReportStore = Depends(_reports),
 ):
     start_date, end_date = _parse_range(start, end)
@@ -1029,7 +1028,7 @@ async def admin_stats_summary(
 async def admin_stats_courses(
     start: str = "",
     end: str = "",
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ReportStore = Depends(_reports),
 ):
     start_date, end_date = _parse_range(start, end)
@@ -1040,7 +1039,7 @@ async def admin_stats_courses(
 async def admin_stats_people(
     start: str = "",
     end: str = "",
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ReportStore = Depends(_reports),
 ):
     start_date, end_date = _parse_range(start, end)
@@ -1049,7 +1048,7 @@ async def admin_stats_people(
 
 @admin_router.get("/stats/overdue")
 async def admin_stats_overdue(
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ReportStore = Depends(_reports),
 ):
     return {"items": await store.overdue()}
@@ -1058,7 +1057,7 @@ async def admin_stats_overdue(
 @admin_router.post("/export")
 async def admin_export(
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: ReportStore = Depends(_reports),
 ):
     start_date, end_date = _parse_range(payload.get("start"), payload.get("end"))
@@ -1082,7 +1081,7 @@ async def admin_export(
 @admin_router.get("/export/{job_id}")
 async def admin_export_state(
     job_id: str,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
 ):
     return _export_state(job_id)
 
@@ -1090,7 +1089,7 @@ async def admin_export_state(
 @admin_router.get("/export/{job_id}/download")
 async def admin_export_download(
     job_id: str,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
 ):
     state = _export_state(job_id)
     if state.get("state") != "done":
@@ -1105,7 +1104,7 @@ async def admin_export_download(
 
 @admin_router.get("/settings")
 async def admin_settings(
-    identity: Dict[str, Any] = Depends(_require_super_admin),
+    identity: SessionIdentity = Depends(_require_super_admin),
     store: ReportStore = Depends(_reports),
 ):
     return await store.settings()
@@ -1114,7 +1113,7 @@ async def admin_settings(
 @admin_router.patch("/settings")
 async def admin_settings_update(
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_super_admin),
+    identity: SessionIdentity = Depends(_require_super_admin),
     store: ReportStore = Depends(_reports),
 ):
     try:
@@ -1126,7 +1125,7 @@ async def admin_settings_update(
 @admin_router.get("/employees/{employee_id}/stations")
 async def admin_employee_stations(
     employee_id: int,
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: StationStore = Depends(_stations),
     reader: StoreBase = Depends(_reader),
 ):
@@ -1147,7 +1146,7 @@ async def admin_employee_stations(
 async def admin_employee_stations_set(
     employee_id: int,
     payload: Dict[str, Any] = Body(default_factory=dict),
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     store: StationStore = Depends(_stations),
 ):
     items = payload.get("station_slugs") or []
@@ -1168,7 +1167,7 @@ async def admin_employee_stations_set(
 
 @admin_router.get("/meta")
 async def admin_meta(
-    identity: Dict[str, Any] = Depends(_require_training_manager),
+    identity: SessionIdentity = Depends(_require_training_manager),
     reader: StoreBase = Depends(_reader),
     stations: StationStore = Depends(_stations),
 ):

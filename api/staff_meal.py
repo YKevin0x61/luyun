@@ -40,6 +40,7 @@ from pydantic import BaseModel
 
 from api.security import require_any_identity_session
 from database import get_db
+from services.identity.session import SessionIdentity
 from services.staff_meal.service import (
     MAX_ITEM_NAME,
     MAX_ITEMS,
@@ -252,17 +253,9 @@ class OrderSaveRequest(BaseModel):
     expected_updated_at: Optional[str] = None
 
 
-def _actor(identity: dict) -> StaffMealActor:
+def _actor(identity: SessionIdentity) -> StaffMealActor:
     """两种会话 → 服务层 actor（这一域不设能力开关，员工身份即可写）。"""
-    if identity.get("kind") == "staff":
-        employee = identity.get("employee") or {}
-        employee_id = employee.get("id")
-        return StaffMealActor(
-            kind="staff",
-            employee_id=int(employee_id) if employee_id is not None else None,
-            name=str(employee.get("name") or ""),
-        )
-    return StaffMealActor(kind="admin", name="管理端")
+    return StaffMealActor.from_actor(identity)
 
 
 def _admin_actor() -> StaffMealActor:
@@ -456,7 +449,7 @@ async def delete_draft_order(order_id: int, db=Depends(get_db)) -> dict:
 async def list_month(
     year_month: str,
     db=Depends(get_db),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     """月历：每天一行菜单 + 那天的单据状态（未导入的月份返回空 days）。"""
     _check_month(year_month)
@@ -470,7 +463,7 @@ async def list_month(
 async def get_day(
     order_date: str,
     db=Depends(get_db),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     """单日：菜单 + 采购单（含菜品、条目、汇总）。"""
     _check_date(order_date)
@@ -484,7 +477,7 @@ async def get_day(
 async def dish_item_suggestions(
     dish: str = Query(..., min_length=1, description="菜名"),
     db=Depends(get_db),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     """同名菜历史上买过的食材名（只带名字与常用单位，不带数量 —— Q9）。"""
     try:
@@ -495,7 +488,7 @@ async def dish_item_suggestions(
 
 @reader_router.get("/meta")
 async def get_meta(
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     """页面用的常量（单位快捷项与几个上限），避免前后端各写一份。"""
     return {
@@ -516,7 +509,7 @@ async def save_order(
     order_date: str,
     payload: OrderSaveRequest,
     db=Depends(get_db),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     """保存整张单（草稿；改已提交单只有提交者本人与管理员能做）。"""
     _check_date(order_date)
@@ -539,7 +532,7 @@ async def save_order(
 async def submit_order(
     order_date: str,
     db=Depends(get_db),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     """提交（或改后重推）一张单：至少一项有数量，推完整清单到核心群。"""
     _check_date(order_date)
@@ -555,7 +548,7 @@ async def submit_order(
 async def retry_push(
     order_id: int,
     db=Depends(get_db),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     """推送失败后重试（同一份清单再发一版，标题带「（更新）」）。"""
     try:

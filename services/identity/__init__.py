@@ -26,6 +26,7 @@ from services.identity.accounts import (
 )
 
 from services.identity.duty import DutyRoster
+from services.identity.session import KIND_ADMIN, KIND_STAFF, SessionIdentity
 from services.identity.zones import ZoneDirectory
 
 __all__ = [
@@ -40,6 +41,9 @@ __all__ = [
     "DutyRoster",
     "EmployeeAccounts",
     "EmployeeAccountsError",
+    "KIND_ADMIN",
+    "KIND_STAFF",
+    "SessionIdentity",
     "ZoneDirectory",
     "hash_session_id",
     "is_forever_expiry",

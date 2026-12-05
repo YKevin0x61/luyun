@@ -694,23 +694,69 @@ def _staff_session_cookie(client) -> str:
 
 @pytest.fixture
 def any_identity_gate(tmp_path):
-    """一条只挂「任一身份」门的探针 app + 真 app 的装配（runtime / 员工账号服务）。"""
+    """一条只挂「任一身份」门的探针 app + 真 app 的装配（runtime / 员工账号服务）。
+
+    ADR 0170 起身份依赖返回 `SessionIdentity` 值类型：三个生产者各挂一条探针，
+    断言的是同一个五字段契约（kind / employee_id / name / caps / session_id）。
+    """
     old = settings.DATABASE_DIR
     settings.DATABASE_DIR = str(tmp_path)
     import main as main_module
-    from api.security import require_any_identity_session
+    from api.security import (
+        require_any_identity_session,
+        require_staff_identity,
+        require_staff_session,
+    )
 
     probe = FastAPI()
 
+    def _projection(identity):
+        return {
+            "kind": identity.kind,
+            "employee_id": identity.employee_id,
+            "name": identity.name,
+            "caps": sorted(identity.caps),
+            "session_bound": identity.session_id is not None,
+        }
+
     @probe.get(PROBE_PATH)
     async def _probe(identity=Depends(require_any_identity_session)):
-        return {"kind": identity["kind"]}
+        return _projection(identity)
+
+    @probe.get(PROBE_PATH + "/staff")
+    async def _staff_probe(identity=Depends(require_staff_identity)):
+        return _projection(identity)
+
+    @probe.get(PROBE_PATH + "/staff-session")
+    async def _staff_session_probe(identity=Depends(require_staff_session)):
+        return _projection(identity)
 
     try:
         with TestClient(main_module.app) as client:
             yield client, TestClient(probe)
     finally:
         settings.DATABASE_DIR = old
+
+
+def _admin_session_cookie(client) -> str:
+    """在真 app 上建超管并登录，返回管理端会话 cookie 原文。"""
+    init = client.post(
+        "/api/auth/init",
+        json={
+            "username": ADMIN_USERNAME,
+            "password": ADMIN_PASSWORD,
+            "confirm_password": ADMIN_PASSWORD,
+        },
+    )
+    assert init.status_code == 200, init.text
+    login = client.post(
+        "/api/auth/login",
+        json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD},
+    )
+    assert login.status_code == 200, login.text
+    session = client.cookies.get(settings.SESSION_COOKIE_NAME)
+    assert session, "管理端登录必须下发会话 cookie"
+    return session
 
 
 def test_any_identity_gate_is_registered_as_a_known_guard():
@@ -750,13 +796,24 @@ def test_any_identity_gate_accepts_either_session(any_identity_gate):
     probe.cookies.set(settings.SESSION_COOKIE_NAME, admin_session)
     as_admin = probe.get(PROBE_PATH)
     assert as_admin.status_code == 200, as_admin.text
-    assert as_admin.json() == {"kind": "admin"}
+    assert as_admin.json() == {
+        "kind": "admin",
+        "employee_id": None,
+        "name": "管理端",
+        "caps": [],
+        "session_bound": True,
+    }
 
     probe.cookies.clear()
     probe.cookies.set(settings.STAFF_SESSION_COOKIE_NAME, staff_session)
     as_staff = probe.get(PROBE_PATH)
     assert as_staff.status_code == 200, as_staff.text
-    assert as_staff.json() == {"kind": "staff"}
+    staff_identity = as_staff.json()
+    assert staff_identity["kind"] == "staff"
+    assert staff_identity["employee_id"], "员工身份必须带花名册 id"
+    assert staff_identity["name"] == "张三"
+    assert staff_identity["caps"] == []
+    assert staff_identity["session_bound"] is True
 
 
 def test_any_identity_gate_prefers_the_admin_session(any_identity_gate):
@@ -787,7 +844,8 @@ def test_any_identity_gate_prefers_the_admin_session(any_identity_gate):
     resp = probe.get(PROBE_PATH)
 
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"kind": "admin"}
+    assert resp.json()["kind"] == "admin"
+    assert resp.json()["employee_id"] is None
 
 
 def test_any_identity_gate_rejects_bogus_cookies(any_identity_gate):
@@ -801,3 +859,124 @@ def test_any_identity_gate_rejects_bogus_cookies(any_identity_gate):
 
     assert resp.status_code == 401, resp.text
     assert resp.json() == AUTH_GATE_BODY
+
+
+def test_any_identity_gate_honours_the_declared_credential(any_identity_gate):
+    """`?identity=` 只选凭据、不给身份（fail-closed）：声明的那一支验不过就 401，不回落。"""
+    client, probe = any_identity_gate
+    admin_session = _admin_session_cookie(client)
+    staff_session = _staff_session_cookie(client)
+
+    probe.cookies.set(settings.SESSION_COOKIE_NAME, admin_session)
+    probe.cookies.set(settings.STAFF_SESSION_COOKIE_NAME, staff_session)
+
+    # 两套 cookie 都在：不带声明按管理端优先（既有语义），声明后各走各的。
+    assert probe.get(PROBE_PATH).json()["kind"] == "admin"
+    declared_staff = probe.get(PROBE_PATH + "?identity=staff")
+    assert declared_staff.status_code == 200, declared_staff.text
+    assert declared_staff.json()["kind"] == "staff"
+    assert declared_staff.json()["name"] == "张三"
+    declared_admin = probe.get(PROBE_PATH + "?identity=admin")
+    assert declared_admin.status_code == 200, declared_admin.text
+    assert declared_admin.json()["kind"] == "admin"
+
+    # 声明值先 strip/lower，大小写与空白不影响。
+    normalized = probe.get(PROBE_PATH + "?identity=%20STAFF%20")
+    assert normalized.status_code == 200, normalized.text
+    assert normalized.json()["kind"] == "staff"
+
+    # 空串 / 未知值一律拒绝，且不回落（fail-closed）。
+    for declared in ("", "bogus"):
+        rejected = probe.get(PROBE_PATH + "?identity=" + declared)
+        assert rejected.status_code == 401, (declared, rejected.text)
+        assert rejected.json() == AUTH_GATE_BODY
+
+    # fail-closed 的另一面：只剩管理端 cookie 时声明 staff 不给管理端身份。
+    probe.cookies.clear()
+    probe.cookies.set(settings.SESSION_COOKIE_NAME, admin_session)
+    mismatched = probe.get(PROBE_PATH + "?identity=staff")
+    assert mismatched.status_code == 401, mismatched.text
+    assert mismatched.json() == AUTH_GATE_BODY
+
+    # 只剩员工 cookie 时声明 admin 同样拒绝。
+    probe.cookies.clear()
+    probe.cookies.set(settings.STAFF_SESSION_COOKIE_NAME, staff_session)
+    mismatched = probe.get(PROBE_PATH + "?identity=admin")
+    assert mismatched.status_code == 401, mismatched.text
+    assert mismatched.json() == AUTH_GATE_BODY
+
+
+def test_staff_identity_producers_return_the_value_type(any_identity_gate):
+    """`require_staff_identity` / `require_staff_session` 产出同一个五字段值，且忽略声明。"""
+    client, probe = any_identity_gate
+    _admin_session_cookie(client)
+    staff_session = _staff_session_cookie(client)
+
+    probe.cookies.set(settings.STAFF_SESSION_COOKIE_NAME, staff_session)
+    for path in (PROBE_PATH + "/staff", PROBE_PATH + "/staff-session"):
+        resp = probe.get(path)
+        assert resp.status_code == 200, (path, resp.text)
+        identity = resp.json()
+        assert identity["kind"] == "staff"
+        assert identity["employee_id"], path
+        assert identity["name"] == "张三"
+        assert identity["caps"] == []
+        assert identity["session_bound"] is True
+
+    # 员工面没有「声明」概念：带管理端 cookie 仍 401，不会因为声明被抬高。
+    probe.cookies.clear()
+    probe.cookies.set(
+        settings.SESSION_COOKIE_NAME, client.cookies.get(settings.SESSION_COOKIE_NAME)
+    )
+    for path in (PROBE_PATH + "/staff", PROBE_PATH + "/staff-session"):
+        resp = probe.get(path + "?identity=admin")
+        assert resp.status_code == 401, (path, resp.text)
+        assert resp.json() == {"detail": "需要员工登录"}
+
+
+def test_staff_identity_producers_report_unavailable_accounts(any_identity_gate, monkeypatch):
+    """花名册未装配：员工面 503；「任一身份」无员工 cookie 时仍是 401（惰性判未装配）。"""
+    import main as main_module
+
+    client, probe = any_identity_gate
+    monkeypatch.setattr(main_module, "employee_accounts", None)
+
+    for path in (PROBE_PATH + "/staff", PROBE_PATH + "/staff-session"):
+        resp = probe.get(path)
+        assert resp.status_code == 503, (path, resp.text)
+        assert resp.json()["detail"] == "员工账号服务未就绪（服务正在启动）"
+
+    # 没有员工 cookie 时不碰账号服务：未登录访客是 401 而不是 503。
+    assert probe.get(PROBE_PATH).status_code == 401
+
+    # 带了员工 cookie 才需要账号服务，此时未装配就是 503。
+    probe.cookies.set(settings.STAFF_SESSION_COOKIE_NAME, "bogus-staff-session")
+    assert probe.get(PROBE_PATH).status_code == 503
+
+
+def test_session_identity_is_an_immutable_fail_closed_value():
+    """值类型契约：frozen、caps 不可变、has_cap 对未知能力 fail-closed。"""
+    from dataclasses import FrozenInstanceError
+
+    from services.identity.capabilities import CAP_PREP_REVIEW
+    from services.identity.session import SessionIdentity
+
+    staff = SessionIdentity.staff(
+        {"id": 7, "name": "阿明", "admin_caps": [CAP_PREP_REVIEW]}
+    )
+    assert staff.is_staff and not staff.is_admin
+    assert staff.employee_id == 7
+    assert staff.name == "阿明"
+    assert staff.has_cap(CAP_PREP_REVIEW) is True
+    assert staff.has_cap("not_a_capability") is False
+    assert isinstance(staff.caps, frozenset)
+    with pytest.raises(FrozenInstanceError):
+        staff.name = "改名"
+
+    admin = SessionIdentity.admin("admin-session")
+    assert admin.is_admin and not admin.is_staff
+    assert admin.employee_id is None
+    assert admin.name == "管理端"
+    assert admin.caps == frozenset()
+    assert admin.has_cap(CAP_PREP_REVIEW) is False
+    assert admin.session_id == "admin-session"

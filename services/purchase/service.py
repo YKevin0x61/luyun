@@ -98,6 +98,22 @@ class PurchaseActor:
     def display_name(self) -> str:
         return self.name or ("管理端" if self.is_admin else "")
 
+    @classmethod
+    def from_actor(cls, actor: Any) -> "PurchaseActor":
+        """会话身份 → 采购 actor（鸭子类型；本层不认识 `SessionIdentity`）。
+
+        域策略（`can_order` 看 `CAP_PURCHASE`、管理端不因能力键放行）仍在本类；
+        这里只做字段搬运。ADR 0158：采购不算管理员。
+        """
+        if getattr(actor, "kind", None) == "admin":
+            return cls(kind="admin", name="管理端")
+        return cls(
+            kind="staff",
+            employee_id=actor.employee_id,
+            name=actor.name,
+            caps=frozenset(getattr(actor, "caps", ()) or ()),
+        )
+
 
 def _forbidden(message: str) -> PurchaseError:
     return PurchaseError("forbidden", message)

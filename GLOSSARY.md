@@ -718,8 +718,12 @@ _Avoid_: 把工作台身份当成第三种账号或第三种会话；把切换�
 _Avoid_: 把动作当权限（能力仍是 `services/identity/capabilities.py` 的 `CAP_*`）；把动作当路由前缀或前端组件名；为一条路由单独加一个动作；在 handler 里另写一次能力判断。
 
 ### 工作台 HTTP 边界 (Workbench HTTP Boundary)
-排班、考勤、加班、损耗、备货计划五个 HTTP 模块共用的一层薄 seam：会话身份 → 中性 `WorkbenchActor`（`kind` / `employee_id` / `name` / `caps` / `session_id` + `has_cap()`）；工作台动作 → 401/403；领域错误码 → 状态码 + 中文 detail + `X-Error-Code` 响应头。接口只有两个——声明动作的 FastAPI 依赖、翻译错误的 domain 对象；实现里没有 DB，也不 import 五个领域的 store。各域自己的 actor（`EntryActor` / `WastageActor`）由服务的 `from_actor` 转换。nudge 的 scope 组装不在这层（在 `services/realtime/workbench.py`）；`api/hygiene.py` 与 `api/recipes.py` 不进这层。
+排班、考勤、加班、损耗、备货计划五个 HTTP 模块共用的一层薄 seam：会话身份 → 中性 `WorkbenchActor`（即公共层的 `SessionIdentity`，边界以别名 re-export，见 [ADR 0170](docs/adr/0170-session-identity.md)；`kind` / `employee_id` / `name` / `caps` / `session_id` + `has_cap()`）；工作台动作 → 401/403；领域错误码 → 状态码 + 中文 detail + `X-Error-Code` 响应头。接口只有两个——声明动作的 FastAPI 依赖、翻译错误的 domain 对象；实现里没有 DB，也不 import 五个领域的 store。各域自己的 actor（`EntryActor` / `WastageActor`）由服务的 `from_actor` 转换。nudge 的 scope 组装不在这层（在 `services/realtime/workbench.py`）；`api/hygiene.py` 与 `api/recipes.py` 不进这层。
 _Avoid_: 把边界当业务服务或第二套权限系统；让边界 import 领域 store；把 nudge / 实时推送塞进这层；把它当成卫生模块的同义词；以为能力键在这里定义（不是，在这里被引用）。
+
+### 会话身份 (Session Identity)
+一次请求验证成功后，系统对「谁在说话」的定型结果：`kind`（管理端 / 员工）、`employee_id`、`name`、`caps`、`session_id` 五个字段，带 `has_cap()`。由 `api/security.py` 的三个身份依赖产出（唯一生产者）；员工面只投影花名册的 id / 姓名 / 管理能力开关，**不带员工整行**。工作台边界以 `WorkbenchActor` 别名沿用旧名；各域把它的转换交给自己的 `from_actor`，能力判定与 403 文案仍属各域。凭据怎么解析（cookie 优先级、显式声明）不在这里，归 HTTP adapter。见 [ADR 0170](docs/adr/0170-session-identity.md)。
+_Avoid_: 把它当权限或花名册行（只有五字段，敏感列不在里面）；把凭据解析塞进公共层；在各域重新从 dict 读身份；把它叫成工作台 Actor（工作台只是它的一个消费者）。
 
 ## 任务
 

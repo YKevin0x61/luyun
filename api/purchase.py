@@ -33,6 +33,7 @@ from openpyxl.utils import get_column_letter
 
 from api.security import require_any_identity_session
 from database import get_db
+from services.identity.session import SessionIdentity
 from services.export_jobs import (
     KIND_PURCHASE_ANALYSIS,
     ExportJobBusy,
@@ -156,20 +157,11 @@ def _xlsx_download(content: bytes, filename: str) -> Response:
     )
 
 
-def _actor(identity: dict) -> PurchaseActor:
-    if identity.get("kind") == "staff":
-        employee = identity.get("employee") or {}
-        employee_id = employee.get("id")
-        return PurchaseActor(
-            kind="staff",
-            employee_id=int(employee_id) if employee_id is not None else None,
-            name=str(employee.get("name") or ""),
-            caps=frozenset(employee.get("admin_caps") or ()),
-        )
-    return PurchaseActor(kind="admin", name="管理端")
+def _actor(identity: SessionIdentity) -> PurchaseActor:
+    return PurchaseActor.from_actor(identity)
 
 
-def _ensure_admin(identity: dict) -> None:
+def _ensure_admin(identity: SessionIdentity) -> None:
     try:
         purchase_service.ensure_admin(_actor(identity))
     except PurchaseError as exc:
@@ -258,7 +250,7 @@ def _migration_http_error(exc: MigrationError) -> HTTPException:
 
 @reader_router.get("/meta")
 async def purchase_meta(
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(purchase_service.meta, db, _actor(identity))
@@ -269,7 +261,7 @@ async def purchase_products(
     position_id: Optional[int] = Query(None),
     q: str = Query(""),
     include_inactive: bool = Query(False),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -287,7 +279,7 @@ async def purchase_reference(
     position_id: Optional[int] = Query(None),
     day: Optional[str] = Query(None),
     days: Optional[int] = Query(None),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -302,7 +294,7 @@ async def purchase_reference(
 
 @reader_router.get("/weather")
 async def purchase_weather(
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(purchase_service.weather, db, _actor(identity))
@@ -312,7 +304,7 @@ async def purchase_weather(
 async def purchase_stock(
     day: Optional[str] = Query(None),
     position_id: Optional[int] = Query(None),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -332,7 +324,7 @@ async def purchase_orders(
     position_id: Optional[int] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -351,7 +343,7 @@ async def purchase_orders(
 @reader_router.get("/orders/{order_id}")
 async def purchase_order_detail(
     order_id: int,
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -363,7 +355,7 @@ async def purchase_order_detail(
 async def purchase_summary(
     day: Optional[str] = Query(None),
     position_ids: Optional[str] = Query(None),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -379,7 +371,7 @@ async def purchase_summary(
 async def purchase_summary_export(
     day: Optional[str] = Query(None),
     position_ids: Optional[str] = Query(None),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> Response:
     data = await _run(
@@ -431,7 +423,7 @@ async def _run_printer(call, *args, **kwargs):
         raise _printer_http_error(exc) from exc
 
 
-async def _summary_for_print(db, identity: dict, day, position_ids) -> dict:
+async def _summary_for_print(db, identity: SessionIdentity, day, position_ids) -> dict:
     return await _run(
         purchase_service.summary,
         db,
@@ -443,7 +435,7 @@ async def _summary_for_print(db, identity: dict, day, position_ids) -> dict:
 
 @reader_router.get("/printer")
 async def purchase_printer_config(
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     """当前打印配置（密钥脱敏）。前端用 enabled/configured 决定按钮状态。"""
@@ -454,7 +446,7 @@ async def purchase_printer_config(
 @manager_router.put("/printer")
 async def purchase_printer_save(
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     """保存配置。密钥字段留空=保留原值；clear_secret=true 才清空。"""
@@ -466,7 +458,7 @@ async def purchase_printer_save(
 
 @manager_router.get("/printer/info")
 async def purchase_printer_info(
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     """设备在线状态 / 待打张数 / 型号。设置页点「检查设备」时调。"""
@@ -476,7 +468,7 @@ async def purchase_printer_info(
 
 @manager_router.post("/printer/test")
 async def purchase_printer_test(
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     """打一张固定内容的测试票，用来先撞出签名/绑定/在线问题。"""
@@ -488,7 +480,7 @@ async def purchase_printer_test(
 async def purchase_summary_ticket_preview(
     day: Optional[str] = Query(None),
     position_ids: Optional[str] = Query(None),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     """只排版不发送：返回会打出去的原文与统计，设置页的预览用。"""
@@ -506,7 +498,7 @@ async def purchase_summary_ticket_preview(
 async def purchase_summary_ticket(
     day: Optional[str] = Query(None),
     position_ids: Optional[str] = Query(None),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     """把今日汇总推到打印机。**每次调用都会真出纸**，前端按钮需防连点。"""
@@ -539,7 +531,7 @@ async def purchase_public_summary(
 @manager_router.put("/stock")
 async def purchase_set_stock(
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -553,7 +545,7 @@ async def purchase_set_stock(
 @manager_router.post("/orders")
 async def purchase_submit_order(
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -565,7 +557,7 @@ async def purchase_submit_order(
 async def purchase_update_items(
     order_id: int,
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -576,7 +568,7 @@ async def purchase_update_items(
 @manager_router.post("/orders/{order_id}/complete")
 async def purchase_complete_order(
     order_id: int,
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -588,7 +580,7 @@ async def purchase_complete_order(
 async def purchase_cancel_order(
     order_id: int,
     payload: Optional[dict[str, Any]] = Body(None),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -599,7 +591,7 @@ async def purchase_cancel_order(
 @manager_router.delete("/orders/{order_id}")
 async def purchase_delete_order(
     order_id: int,
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -613,7 +605,7 @@ async def purchase_delete_order(
 @manager_router.get("/analysis/overview")
 async def purchase_analysis_overview(
     day: Optional[str] = Query(None),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -628,7 +620,7 @@ async def purchase_analysis_anomalies(
     over_ratio: float = Query(1.5, gt=0),
     under_ratio: float = Query(0.5, gt=0),
     history_days: int = Query(21, ge=7, le=120),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -650,7 +642,7 @@ async def start_purchase_analysis_export(
     over_ratio: float = Query(1.5, gt=0),
     under_ratio: float = Query(0.5, gt=0),
     history_days: int = Query(21, ge=7, le=120),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     """起一个分析导出任务：概览先算好，近 7 日与异常在后台算并落 xlsx。"""
@@ -688,7 +680,7 @@ async def start_purchase_analysis_export(
 @manager_router.get("/analysis/export/{job_id}")
 async def read_purchase_analysis_export(
     job_id: str,
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     _ensure_admin(identity)
     try:
@@ -708,7 +700,7 @@ async def read_purchase_analysis_export(
 @manager_router.get("/analysis/export/{job_id}/download")
 async def download_purchase_analysis_export(
     job_id: str,
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> FileResponse:
     _ensure_admin(identity)
     try:
@@ -728,7 +720,7 @@ async def purchase_product_history(
     product_id: int,
     days: int = Query(21, ge=7, le=180),
     day: Optional[str] = Query(None),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -748,7 +740,7 @@ async def purchase_product_history(
 async def purchase_admin_products(
     position_id: Optional[int] = Query(None),
     q: str = Query(""),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -763,7 +755,7 @@ async def purchase_admin_products(
 
 @manager_router.get("/admin/products/export")
 async def purchase_export_products(
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> Response:
     """导出整份目录（含停用商品）。重新导入时按商品编码更新。"""
@@ -779,7 +771,7 @@ async def purchase_export_products(
 
 @manager_router.get("/admin/products/template")
 async def purchase_products_template(
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> Response:
     """空白模板：表头 + 填写说明，不带示例行，避免手滑把示例导进目录。"""
     return _xlsx_download(build_catalog_workbook(template=True), TEMPLATE_FILENAME)
@@ -790,7 +782,7 @@ async def purchase_import_products(
     file: UploadFile = File(..., description="采购商品目录 .xlsx"),
     mode: str = Form("upsert", description="add=只新增；upsert=按商品编码新增或更新"),
     dry_run: bool = Form(True, description="只预览不写库"),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     """导入目录：先 dry_run 预览，确认后再写。逐行处理，失败行带原因返回。"""
@@ -813,7 +805,7 @@ async def purchase_import_products(
 async def purchase_admin_date_tags(
     start: Optional[str] = Query(None),
     end: Optional[str] = Query(None),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -824,7 +816,7 @@ async def purchase_admin_date_tags(
 @manager_router.post("/admin/suppliers")
 async def purchase_create_supplier(
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -836,7 +828,7 @@ async def purchase_create_supplier(
 async def purchase_update_supplier(
     supplier_id: int,
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -851,7 +843,7 @@ async def purchase_update_supplier(
 @manager_router.post("/admin/categories")
 async def purchase_create_category(
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -863,7 +855,7 @@ async def purchase_create_category(
 async def purchase_update_category(
     category_id: int,
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -878,7 +870,7 @@ async def purchase_update_category(
 @manager_router.post("/admin/positions")
 async def purchase_create_position(
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -890,7 +882,7 @@ async def purchase_create_position(
 async def purchase_update_position(
     position_id: int,
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -905,7 +897,7 @@ async def purchase_update_position(
 @manager_router.post("/admin/products")
 async def purchase_create_product(
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -917,7 +909,7 @@ async def purchase_create_product(
 async def purchase_update_product(
     product_id: int,
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -932,7 +924,7 @@ async def purchase_update_product(
 @manager_router.put("/admin/date-tags")
 async def purchase_set_date_tag(
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -943,7 +935,7 @@ async def purchase_set_date_tag(
 @manager_router.put("/admin/date-tags/bulk")
 async def purchase_set_date_tags(
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -955,7 +947,7 @@ async def purchase_set_date_tags(
 async def purchase_clear_date_tags(
     start: str = Query(...),
     end: str = Query(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -966,7 +958,7 @@ async def purchase_clear_date_tags(
 @manager_router.delete("/admin/date-tags/{tag_date}")
 async def purchase_delete_date_tag(
     tag_date: str,
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -977,7 +969,7 @@ async def purchase_delete_date_tag(
 @manager_router.put("/admin/weekday-defaults")
 async def purchase_set_weekday_default(
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
     db=Depends(get_db),
 ) -> dict:
     return await _run(
@@ -995,7 +987,7 @@ async def purchase_start_migration(
     skip_orders: bool = Form(False),
     skip_stock: bool = Form(False),
     limit: int = Form(0),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     """上传 8 个集合或一个 zip，暂存后自动跑 dry-run 预览。"""
     _ensure_admin(identity)
@@ -1035,7 +1027,7 @@ async def purchase_start_migration(
 @manager_router.get("/admin/migrations/{migration_id}")
 async def purchase_get_migration(
     migration_id: str,
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     _ensure_admin(identity)
     try:
@@ -1047,7 +1039,7 @@ async def purchase_get_migration(
 @manager_router.post("/admin/migrations/{migration_id}/preview")
 async def purchase_preview_migration(
     migration_id: str,
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     _ensure_admin(identity)
     try:
@@ -1061,7 +1053,7 @@ async def purchase_preview_migration(
 async def purchase_apply_migration(
     migration_id: str,
     payload: dict[str, Any] = Body(...),
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     _ensure_admin(identity)
     if payload.get("confirm") is not True:
@@ -1076,7 +1068,7 @@ async def purchase_apply_migration(
 @manager_router.delete("/admin/migrations/{migration_id}")
 async def purchase_discard_migration(
     migration_id: str,
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> dict:
     _ensure_admin(identity)
     try:
@@ -1090,7 +1082,7 @@ async def purchase_discard_migration(
 async def purchase_migration_report(
     migration_id: str,
     job_id: str,
-    identity: dict = Depends(require_any_identity_session),
+    identity: SessionIdentity = Depends(require_any_identity_session),
 ) -> Response:
     _ensure_admin(identity)
     try:

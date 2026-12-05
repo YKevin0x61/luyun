@@ -22,6 +22,7 @@ import services.prep_review.events as prep_review_events
 from api.prep_plan import reader_router, router
 from api.security import require_any_identity_session, verify_admin_token
 from database import CHINA_TZ, DatabaseManager, get_db
+from services.identity.session import SessionIdentity
 from services.prep_plan_service import PrepPlanService
 
 ITEM_NAME = "虾饺馅"
@@ -64,7 +65,7 @@ def _today() -> str:
 def staff_client():
     db = DatabaseManager()
     _run(db.connect())
-    identity = {"kind": "staff", "employee": {"id": 7, "name": "阿明"}}
+    identity = SessionIdentity.staff({"id": 7, "name": "阿明"})
     with TestClient(_build_app(db, identity, admin=False)) as client:
         yield client, db
     _run(db.close())
