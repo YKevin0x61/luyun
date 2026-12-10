@@ -41,22 +41,23 @@ export default {
 
 <style>
 	/* Light ops console tokens — shared Hub / Settings visual language */
+	/* B 方向「温暖亲和」：与 Flutter App 同一套奶油橙 / 暖白 / 圆角语言。 */
 	page {
-		--ops-bg: #eef1f4;
+		--ops-bg: #FBE6DE;
 		--ops-surface: #ffffff;
-		--ops-ink: #1a2332;
-		--ops-muted: #5b6573;
-		--ops-line: #d5dbe3;
-		--ops-accent: #0b6bcb;
-		--ops-accent-soft: #e7f1fb;
-		--ops-ok: #1f8a4c;
-		--ops-ok-soft: #e6f6ec;
-		--ops-warn: #c47a00;
-		--ops-danger: #c62828;
-		--ops-danger-soft: #fdecea;
-		--ops-shadow: 0 1px 2px rgba(26, 35, 50, 0.06), 0 8px 24px rgba(26, 35, 50, 0.06);
-		--ops-radius: 14px;
-		--ops-font: "IBM Plex Sans", "Noto Sans SC", "PingFang SC", "Helvetica Neue", sans-serif;
+		--ops-ink: #111820;
+		--ops-muted: #475463;
+		--ops-line: #e3eaf2;
+		--ops-accent: #cc3e16;
+		--ops-accent-soft: #fbe6de;
+		--ops-ok: #137167;
+		--ops-ok-soft: #dff3ee;
+		--ops-warn: #a86600;
+		--ops-danger: #b83a2a;
+		--ops-danger-soft: #fbe3de;
+		--ops-shadow: 0 1px 2px rgba(17, 24, 32, 0.05), 0 10px 28px rgba(17, 24, 32, 0.07);
+		--ops-radius: 18px;
+		--ops-font: "Noto Sans SC", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
 		font-family: var(--ops-font);
 		color: var(--ops-ink);
 		background-color: var(--ops-bg);

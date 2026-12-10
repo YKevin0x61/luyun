@@ -9,7 +9,7 @@
           <text class="page-subtitle">按日期 / 状态 / 档口查询</text>
         </view>
         <view class="refresh-btn" @click="refreshData">
-          <SvgIcon name="refresh-cw" :size="16" color="#1890ff" />
+          <SvgIcon name="refresh-cw" :size="16" color="#CC3E16" />
         </view>
       </view>
     </view>
@@ -174,7 +174,7 @@
 
     <!-- 加载状态 -->
     <view class="loading-state" v-if="loading">
-      <SvgIcon class="loading-icon" name="refresh-cw" :size="24" color="#1890ff" />
+      <SvgIcon class="loading-icon" name="refresh-cw" :size="24" color="#CC3E16" />
       <text class="loading-text">正在加载订单数据...</text>
     </view>
     </view>
@@ -705,7 +705,7 @@ export default {
 .orders-container {
   width: 100%;
   min-height: 100vh;
-  background: #f5f5f5;
+  background: #F4F7FA;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -725,7 +725,7 @@ export default {
 .back-link {
   flex-shrink: 0;
   font-size: 26upx;
-  color: #1890ff;
+  color: #CC3E16;
   font-weight: 500;
   padding: 8upx 0;
 }
@@ -739,14 +739,14 @@ export default {
   display: block;
   font-size: 40upx;
   font-weight: 700;
-  color: #1a1a1a;
+  color: #111820;
   margin-bottom: 4upx;
 }
 
 .page-subtitle {
   display: block;
   font-size: 22upx;
-  color: #666666;
+  color: #475463;
 }
 
 .refresh-btn {
@@ -797,15 +797,15 @@ export default {
 
 .filter-label {
   font-size: 22upx;
-  color: #666666;
+  color: #475463;
   margin-bottom: 8upx;
 }
 
 .picker-field {
-  background: #f7f8fa;
+  background: #F4F7FA;
   padding: 18upx 20upx;
   border-radius: 10upx;
-  border: 2upx solid #e9ecef;
+  border: 2upx solid #E3EAF2;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -816,7 +816,7 @@ export default {
 
 .picker-text {
   font-size: 26upx;
-  color: #1a1a1a;
+  color: #111820;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -845,17 +845,17 @@ export default {
 }
 
 .search-btn {
-  background: #1890ff;
+  background: #CC3E16;
   color: #ffffff;
 }
 
 .reset-btn {
-  background: #f0f0f0;
-  color: #666666;
+  background: #E3EAF2;
+  color: #475463;
 }
 
 .export-btn {
-  background: #52c41a;
+  background: #137167;
   color: #ffffff;
 }
 
@@ -873,7 +873,7 @@ export default {
   gap: 8upx;
   font-size: 26upx;
   font-weight: 600;
-  color: #1a1a1a;
+  color: #111820;
   margin-bottom: 16upx;
 }
 
@@ -888,25 +888,25 @@ export default {
   flex-direction: column;
   align-items: center;
   padding: 12upx 8upx;
-  background: #f7f8fa;
+  background: #F4F7FA;
   border-radius: 10upx;
 }
 
 .stat-label {
   font-size: 20upx;
-  color: #666666;
+  color: #475463;
   margin-bottom: 6upx;
 }
 
 .stat-value {
   font-size: 30upx;
   font-weight: 700;
-  color: #1a1a1a;
+  color: #111820;
 }
 
-.stat-value.pending { color: #fa8c16; }
-.stat-value.cooking { color: #1890ff; }
-.stat-value.served { color: #52c41a; }
+.stat-value.pending { color: #A86600; }
+.stat-value.cooking { color: #CC3E16; }
+.stat-value.served { color: #137167; }
 
 .orders-list {
   flex: 1;
@@ -918,8 +918,8 @@ export default {
 
 .list-header {
   padding: 18upx 24upx;
-  background: #f7f8fa;
-  border-bottom: 1upx solid #f0f0f0;
+  background: #F4F7FA;
+  border-bottom: 1upx solid #E3EAF2;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -929,7 +929,7 @@ export default {
 
 .result-count {
   font-size: 24upx;
-  color: #1a1a1a;
+  color: #111820;
   font-weight: 600;
 }
 
@@ -941,19 +941,19 @@ export default {
 
 .sort-label {
   font-size: 22upx;
-  color: #666666;
+  color: #475463;
 }
 
 .sort-picker {
   background: #ffffff;
   padding: 10upx 16upx;
   border-radius: 8upx;
-  border: 2upx solid #e9ecef;
+  border: 2upx solid #E3EAF2;
   display: flex;
   align-items: center;
   gap: 8upx;
   font-size: 22upx;
-  color: #1a1a1a;
+  color: #111820;
 }
 
 .orders-scroll {
@@ -969,7 +969,7 @@ export default {
 
 .order-item {
   padding: 24upx;
-  border-bottom: 1upx solid #f0f0f0;
+  border-bottom: 1upx solid #E3EAF2;
 }
 
 .order-item:active {
@@ -998,12 +998,12 @@ export default {
 
 .id-label {
   font-size: 20upx;
-  color: #999999;
+  color: #6B7887;
 }
 
 .id-value {
   font-size: 24upx;
-  color: #1a1a1a;
+  color: #111820;
   font-weight: 600;
   word-break: break-all;
 }
@@ -1017,23 +1017,23 @@ export default {
 }
 
 .status-pending {
-  background: #fff7e6;
-  color: #d46b08;
+  background: #FFEBD9;
+  color: #A86600;
 }
 
 .status-ready {
-  background: #e6f7ff;
-  color: #096dd9;
+  background: #FBE6DE;
+  color: #CC3E16;
 }
 
 .status-served {
-  background: #f6ffed;
-  color: #389e0d;
+  background: #DFF3EE;
+  color: #137167;
 }
 
 .status-refunded {
-  background: #fff1f0;
-  color: #cf1322;
+  background: #FBE3DE;
+  color: #B83A2A;
 }
 
 .order-content {
@@ -1050,13 +1050,13 @@ export default {
   gap: 8upx;
   font-size: 30upx;
   font-weight: 600;
-  color: #1a1a1a;
+  color: #111820;
 }
 
 .dish-notes {
   font-size: 24upx;
   font-weight: 600;
-  color: #64748b;
+  color: #475463;
   margin-top: 4upx;
 }
 
@@ -1072,24 +1072,24 @@ export default {
   align-items: center;
   gap: 6upx;
   font-size: 22upx;
-  color: #666666;
+  color: #475463;
 }
 
 .time-info {
-  background: #f7f8fa;
+  background: #F4F7FA;
   padding: 16upx;
   border-radius: 10upx;
 }
 
 .time-label {
   font-size: 22upx;
-  color: #666666;
+  color: #475463;
   margin-right: 8upx;
 }
 
 .time-value {
   font-size: 22upx;
-  color: #1a1a1a;
+  color: #111820;
   font-weight: 600;
 }
 
@@ -1105,7 +1105,7 @@ export default {
   align-items: center;
   gap: 6upx;
   font-size: 20upx;
-  color: #666666;
+  color: #475463;
 }
 
 .order-footer {
@@ -1123,25 +1123,25 @@ export default {
 }
 
 .category-tag {
-  background: #f0f0f0;
-  color: #595959;
+  background: #E3EAF2;
+  color: #475463;
 }
 
 .priority-urgent {
-  background: #fff1f0;
-  color: #cf1322;
+  background: #FBE3DE;
+  color: #B83A2A;
   font-weight: 600;
 }
 
 .priority-high {
-  background: #fff7e6;
-  color: #d46b08;
+  background: #FFEBD9;
+  color: #A86600;
   font-weight: 600;
 }
 
 .priority-normal {
-  background: #f6ffed;
-  color: #389e0d;
+  background: #DFF3EE;
+  color: #137167;
 }
 
 .empty-state,
@@ -1158,7 +1158,7 @@ export default {
 .empty-text {
   display: block;
   font-size: 30upx;
-  color: #1a1a1a;
+  color: #111820;
   margin-bottom: 8upx;
 }
 
@@ -1166,7 +1166,7 @@ export default {
 .loading-text {
   display: block;
   font-size: 24upx;
-  color: #666666;
+  color: #475463;
 }
 
 .modal-overlay {
@@ -1193,8 +1193,8 @@ export default {
 
 .modal-header {
   padding: 24upx;
-  background: #f7f8fa;
-  border-bottom: 1upx solid #f0f0f0;
+  background: #F4F7FA;
+  border-bottom: 1upx solid #E3EAF2;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1206,14 +1206,14 @@ export default {
   gap: 8upx;
   font-size: 30upx;
   font-weight: 600;
-  color: #1a1a1a;
+  color: #111820;
 }
 
 .modal-close {
   width: 56upx;
   height: 56upx;
   border-radius: 50%;
-  background: #e9ecef;
+  background: #E3EAF2;
   display: flex;
   justify-content: center;
   align-items: center;
@@ -1232,10 +1232,10 @@ export default {
 .section-title {
   font-size: 26upx;
   font-weight: 600;
-  color: #1a1a1a;
+  color: #111820;
   margin-bottom: 12upx;
   padding-bottom: 8upx;
-  border-bottom: 1upx solid #f0f0f0;
+  border-bottom: 1upx solid #E3EAF2;
 }
 
 .detail-row {
@@ -1253,13 +1253,13 @@ export default {
 
 .detail-label {
   font-size: 24upx;
-  color: #666666;
+  color: #475463;
   flex-shrink: 0;
 }
 
 .detail-value {
   font-size: 24upx;
-  color: #1a1a1a;
+  color: #111820;
   font-weight: 600;
   text-align: right;
   word-break: break-all;
@@ -1324,8 +1324,8 @@ export default {
   }
 
   .order-item {
-    border-bottom: 1upx solid #f0f0f0;
-    border-right: 1upx solid #f0f0f0;
+    border-bottom: 1upx solid #E3EAF2;
+    border-right: 1upx solid #E3EAF2;
   }
 
   .order-item:nth-child(2n) {

@@ -39,7 +39,7 @@
                 :class="{ rotating: loading }"
                 name="refresh-cw"
                 :size="20"
-                color="#0b6bcb"
+                color="#CC3E16"
               />
               <text class="refresh-label">刷新</text>
             </view>
@@ -76,7 +76,7 @@
               <view class="station-card-head">
                 <view
                   class="station-dot"
-                  :style="{ background: station.active ? (station.color || '#52c41a') : '#d9d9d9' }"
+                  :style="{ background: station.active ? (station.color || '#137167') : '#E3EAF2' }"
                 ></view>
                 <text class="station-name">{{ station.name }}</text>
                 <text v-if="station.locked" class="station-lock-mark">本屏</text>
@@ -347,7 +347,7 @@ export default {
   gap: 16px;
   padding: 14px 22px;
   border-bottom: 1px solid var(--ops-line);
-  background: #fbfcfe;
+  background: #FFFFFF;
 }
 
 .brand {
@@ -413,7 +413,7 @@ export default {
 }
 
 .overview-pane--alert {
-  background: #fff4f4;
+  background: #FBE3DE;
 }
 
 .status-pill {
@@ -597,7 +597,7 @@ export default {
 }
 
 .station-card {
-  background: linear-gradient(180deg, #fff, #f7fafc);
+  background: linear-gradient(180deg, #fff, #F4F7FA);
   border: 1px solid var(--ops-line);
   border-radius: var(--ops-radius);
   padding: 16px;

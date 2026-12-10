@@ -193,7 +193,7 @@ export class StationWindowMapper {
     const colors = {
       1: '#FF6B6B', // 西饼档 - 红色
       2: '#4ECDC4', // 肠粉蒸笼 - 青色
-      3: '#45B7D1', // 明档2 - 蓝色
+      3: '#CC3E16', // 明档2 - 蓝色
       4: '#96CEB4', // 明档1煎炸 - 绿色
       5: '#FFEAA7'  // 其他档口 - 黄色
     }

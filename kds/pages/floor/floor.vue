@@ -469,13 +469,13 @@ export default {
 <style scoped>
 .floor-page {
   min-height: 100vh;
-  background: #eef1f4;
+  background: #F4F7FA;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
 }
 .disconnect-banner {
-  background: #8c8c8c;
+  background: #475463;
   padding: 8px 16px;
 }
 .disconnect-banner-text {
@@ -488,11 +488,11 @@ export default {
   gap: 8px;
   padding: 12px 16px;
   background: #fff;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid #E3EAF2;
 }
 .back-link,
 .refresh-btn {
-  color: #1890ff;
+  color: #CC3E16;
   font-size: 14px;
   flex-shrink: 0;
 }
@@ -516,7 +516,7 @@ export default {
   min-width: 0;
   height: 36px;
   padding: 0 10px;
-  border: 1px solid #d9d9d9;
+  border: 1px solid #E3EAF2;
   border-radius: 8px;
   background: #fff;
   font-size: 14px;
@@ -526,7 +526,7 @@ export default {
   height: 36px;
   padding: 0 12px;
   border-radius: 8px;
-  background: #1890ff;
+  background: #CC3E16;
   color: #fff;
   display: flex;
   align-items: center;
@@ -551,8 +551,8 @@ export default {
 .floor-page--split .table-list {
   flex: 0 0 280px;
   width: 280px;
-  border-right: 1px solid #e5e7eb;
-  background: #f7f8fa;
+  border-right: 1px solid #E3EAF2;
+  background: #F4F7FA;
 }
 .floor-page--split .table-grid {
   grid-template-columns: 1fr;
@@ -565,11 +565,11 @@ export default {
   box-sizing: border-box;
 }
 .table-card--ready {
-  border-color: #52c41a;
-  background: #f6ffed;
+  border-color: #137167;
+  background: #DFF3EE;
 }
 .table-card--active {
-  box-shadow: 0 0 0 2px #1890ff;
+  box-shadow: 0 0 0 2px #CC3E16;
 }
 .table-card-head {
   display: flex;
@@ -584,7 +584,7 @@ export default {
 }
 .rush-flag {
   color: #fff;
-  background: #cf1322;
+  background: #B83A2A;
   border-radius: 4px;
   padding: 1px 6px;
   font-size: 12px;
@@ -598,10 +598,10 @@ export default {
 }
 .count-item {
   font-size: 12px;
-  color: #595959;
+  color: #475463;
 }
 .count-item--ready {
-  color: #237804;
+  color: #137167;
   font-weight: 600;
 }
 .empty {
@@ -634,7 +634,7 @@ export default {
 .dish-group {
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid #f0f0f0;
+  border-top: 1px solid #E3EAF2;
 }
 .dish-head {
   display: flex;
@@ -681,13 +681,13 @@ export default {
   border-radius: 8px;
   box-sizing: border-box;
 }
-.line-row--hold { background: #fff1b8; }
+.line-row--hold { background: #FFEBD9; }
 .line-row--steam { background: #bae7ff; }
 .line-row--ready { background: #d9f7be; }
-.line-row--cancel { background: #ffccc7; }
-.line-row--pending { background: #f5f5f5; }
+.line-row--cancel { background: #FBE3DE; }
+.line-row--pending { background: #F4F7FA; }
 .line-row--locked { opacity: 0.55; }
-.line-row--selected { outline: 2px solid #1890ff; outline-offset: -2px; }
+.line-row--selected { outline: 2px solid #CC3E16; outline-offset: -2px; }
 .line-copy {
   display: flex;
   flex-direction: column;
@@ -699,7 +699,7 @@ export default {
 .line-notes {
   font-size: 12px;
   font-weight: 600;
-  color: #64748b;
+  color: #475463;
 }
 .line-mark { font-weight: 700; font-size: 16px; }
 .actions {
@@ -718,7 +718,7 @@ export default {
   display: flex;
   align-items: center;
 }
-.action-btn.hold { background: #d48806; }
-.action-btn.fire { background: #389e0d; }
-.action-btn.rush { background: #cf1322; }
+.action-btn.hold { background: #A86600; }
+.action-btn.fire { background: #137167; }
+.action-btn.rush { background: #B83A2A; }
 </style>

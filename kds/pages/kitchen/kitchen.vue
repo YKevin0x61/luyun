@@ -1271,7 +1271,7 @@ export default {
   min-height: 100vh;
   width: 100%;
   max-width: 100%;
-  background: linear-gradient(135deg, #F5F7FA 0%, #E8EBF0 100%);
+  background: linear-gradient(135deg, #FBE6DE 0%, #F4F5F9 100%);
   display: flex;
   flex-direction: column;
   overflow-x: hidden;
@@ -1303,7 +1303,7 @@ export default {
 .screen-border {
   --kds-border-bar: 16upx;
   --kds-border-glow: 16upx;
-  --c: #52c41a;
+  --c: #137167;
   --g: rgba(82, 196, 26, 0.55);
   position: fixed;
   inset: 0;
@@ -1313,12 +1313,12 @@ export default {
 }
 
 .screen-border--red {
-  --c: #ff4d4f;
+  --c: #B83A2A;
   --g: rgba(255, 77, 79, 0.55);
 }
 
 .screen-border--yellow {
-  --c: #faad14;
+  --c: #A86600;
   --g: rgba(250, 173, 20, 0.55);
 }
 
@@ -1411,11 +1411,11 @@ export default {
   inset: -50%;
   background: conic-gradient(
     from 0deg,
-    #d48806 0 48%,
-    #ffc53d 62%,
-    #ffe58f 76%,
+    #A86600 0 48%,
+    #A86600 62%,
+    #FFEBD9 76%,
     #fff 86%,
-    #d48806 100%
+    #A86600 100%
   );
   animation: screen-border-sweep-spin 0.85s linear infinite;
 }
@@ -1474,7 +1474,7 @@ export default {
 
 .sound-unlock-hint {
   font-size: 26upx;
-  color: #64748b;
+  color: #475463;
   text-align: center;
   line-height: 1.5;
 }
@@ -1482,7 +1482,7 @@ export default {
 .sound-unlock-btn {
   margin-top: 12upx;
   padding: 16upx 40upx;
-  background: linear-gradient(135deg, #1890ff, #40a9ff);
+  background: linear-gradient(135deg, #CC3E16, #E5714F);
   color: #fff;
   border: none;
   border-radius: 16upx;
@@ -1501,7 +1501,7 @@ export default {
   gap: 12upx;
   padding: 8upx 16upx;
   min-height: 72upx;
-  background: linear-gradient(90deg, #d48806, #faad14);
+  background: linear-gradient(90deg, #A86600, #A86600);
   flex-shrink: 0;
   z-index: 20;
 }
@@ -1551,7 +1551,7 @@ export default {
 .integrated-header {
   flex-shrink: 0;
   width: 100%;
-  background: linear-gradient(135deg, #4A90E2 0%, #357ABD 100%);
+  background: linear-gradient(135deg, #CC3E16 0%, #E5714F 100%);
   box-shadow: 0 4upx 16upx rgba(0,0,0,0.15);
   padding-top: env(safe-area-inset-top);
   color: white;
@@ -1609,11 +1609,11 @@ export default {
   height: 20upx;
   border-radius: 50%;
   flex-shrink: 0;
-  background: #52c41a;
+  background: #137167;
 }
 
 .connection-dot.disconnected {
-  background: #ff4d4f;
+  background: #B83A2A;
 }
 
 .current-time {
@@ -1665,7 +1665,7 @@ export default {
   gap: 12upx;
   padding: 8upx 16upx;
   min-height: 72upx;
-  background: linear-gradient(135deg, #CF1322, #FF4D4F);
+  background: linear-gradient(135deg, #B83A2A, #B83A2A);
   animation: disconnect-banner-pulse 1.5s ease-in-out infinite;
 }
 
@@ -1696,7 +1696,7 @@ export default {
   gap: 16upx;
   padding: 8upx 16upx;
   min-height: 72upx;
-  background: linear-gradient(135deg, #FF4D4F, #FF7875);
+  background: linear-gradient(135deg, #B83A2A, #FF7875);
 }
 
 .print-fail-info {
@@ -1743,7 +1743,7 @@ export default {
   gap: 12upx;
   padding: 8upx 16upx;
   min-height: 72upx;
-  background: linear-gradient(135deg, #D46B08, #FA8C16);
+  background: linear-gradient(135deg, #A86600, #A86600);
 }
 
 /* 含已出餐/已打票时更醒目：深红 + 脉冲动画 */
@@ -1805,7 +1805,7 @@ export default {
   overflow: hidden;
   box-shadow: 0 2upx 8upx rgba(0,0,0,0.1);
   flex-shrink: 0;
-  border-bottom: 1upx solid #E8E8E8;
+  border-bottom: 1upx solid #E3EAF2;
 }
 
 /* 档口标签区域 */
@@ -1856,7 +1856,7 @@ export default {
   min-width: clamp(80upx, 12vw, 120upx); /* 更灵活的响应式宽度 */
   max-width: clamp(120upx, 20vw, 160upx); /* 最大宽度限制，防止过宽 */
   padding: clamp(12upx, 3vw, 18upx) clamp(16upx, 4vw, 20upx);
-  background: #F5F5F5;
+  background: #F4F7FA;
   border: 3upx solid transparent;
   border-radius: 12upx;
   position: relative;
@@ -1897,7 +1897,7 @@ export default {
 .tab-name {
   font-size: clamp(20upx, 4vw, 28upx); /* 响应式字体大小 */
   font-weight: bold;
-  color: #2C3E50;
+  color: #111820;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1919,7 +1919,7 @@ export default {
 .tab-count {
   font-size: clamp(24upx, 5vw, 32upx); /* 响应式字体大小 */
   font-weight: bold;
-  color: #1890FF;
+  color: #CC3E16;
   text-align: center;
   line-height: 1;
   overflow: hidden;
@@ -1942,7 +1942,7 @@ export default {
   position: absolute;
   top: -6upx;
   right: -6upx;
-  background: linear-gradient(135deg, #FF4D4F, #FF7875);
+  background: linear-gradient(135deg, #B83A2A, #FF7875);
   color: white;
   padding: 6upx 10upx;
   border-radius: 14upx;
@@ -1976,14 +1976,14 @@ export default {
   justify-content: space-between;
   align-items: center;
   padding: 24upx 32upx;
-  background: #F8F9FA;
-  border-bottom: 2upx solid #E8E8E8;
+  background: #FFFFFF;
+  border-bottom: 2upx solid #E3EAF2;
 }
 
 .section-title {
   font-size: 36upx;
   font-weight: bold;
-  color: #2C3E50;
+  color: #111820;
 }
 
 .orders-count {
@@ -2017,18 +2017,18 @@ export default {
 .load-error-title {
   font-size: 48upx;
   font-weight: 700;
-  color: #CF1322;
+  color: #B83A2A;
 }
 
 .load-error-detail {
   font-size: 28upx;
-  color: #CF1322;
+  color: #B83A2A;
   word-break: break-all;
 }
 
 .load-error-hint {
   font-size: 26upx;
-  color: #8C8C8C;
+  color: #475463;
 }
 
 .load-error-banner {
@@ -2038,7 +2038,7 @@ export default {
   gap: 16upx;
   padding: 8upx 16upx;
   min-height: 72upx;
-  background: linear-gradient(135deg, #CF1322, #FF4D4F);
+  background: linear-gradient(135deg, #B83A2A, #B83A2A);
 }
 
 .load-error-banner-text {
@@ -2054,7 +2054,7 @@ export default {
   padding: 4upx 24upx;
   background: rgba(255, 255, 255, 0.92);
   border-radius: 12upx;
-  color: #CF1322;
+  color: #B83A2A;
   font-size: 24upx;
   font-weight: 700;
   min-height: 64upx;
@@ -2062,7 +2062,7 @@ export default {
 }
 
 .load-error-retry-btn text {
-  color: #CF1322;
+  color: #B83A2A;
 }
 
 .load-error-retry-btn:active {
@@ -2120,7 +2120,7 @@ export default {
   justify-content: center;
   gap: 16upx;
   padding: 24upx 48upx;
-  background: linear-gradient(135deg, #1890FF, #40A9FF);
+  background: linear-gradient(135deg, #CC3E16, #E5714F);
   color: white;
   border: 3upx solid rgba(255, 255, 255, 0.2);
   border-radius: 24upx;
@@ -2137,7 +2137,7 @@ export default {
 
 .batch-submit-btn:active:not(:disabled) {
   transform: scale(0.95);
-  background: linear-gradient(135deg, #096dd9, #1890FF);
+  background: linear-gradient(135deg, #B13612, #CC3E16);
   box-shadow: 0 9upx 30upx rgba(24, 144, 255, 0.5);
 }
 
@@ -2202,17 +2202,17 @@ export default {
   gap: 16upx;
   align-items: center;
   padding: 20upx 8upx;
-  border-bottom: 1upx solid #F0F0F0;
+  border-bottom: 1upx solid #E3EAF2;
   min-height: 88upx;
 }
 
 .pick-line.selected {
-  background: #F6FFED;
+  background: #DFF3EE;
 }
 
 .pick-line.conflict {
-  background: #FFF2F0;
-  box-shadow: inset 6upx 0 0 #FF4D4F;
+  background: #FBE3DE;
+  box-shadow: inset 6upx 0 0 #B83A2A;
 }
 
 .pick-check {
@@ -2225,12 +2225,12 @@ export default {
   justify-content: center;
   font-size: 24upx;
   font-weight: 700;
-  color: #52C41A;
+  color: #137167;
 }
 
 .pick-line.selected .pick-check {
-  border-color: #52C41A;
-  background: #F6FFED;
+  border-color: #137167;
+  background: #DFF3EE;
 }
 
 .pick-dish {
@@ -2243,7 +2243,7 @@ export default {
 .pick-dish-name {
   font-size: 28upx;
   font-weight: 800;
-  color: #2C3E50;
+  color: #111820;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2252,7 +2252,7 @@ export default {
 .pick-dish-notes {
   font-size: 22upx;
   font-weight: 600;
-  color: #64748b;
+  color: #475463;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2261,13 +2261,13 @@ export default {
 .pick-table {
   font-size: 30upx;
   font-weight: 700;
-  color: #1890FF;
+  color: #CC3E16;
 }
 
 .pick-time,
 .pick-wait {
   font-size: 26upx;
-  color: #595959;
+  color: #475463;
   white-space: nowrap;
 }
 
@@ -2310,7 +2310,7 @@ export default {
   justify-content: space-between;
   align-items: center;
   padding: 24upx 32upx;
-  background: linear-gradient(135deg, #1890FF, #40A9FF);
+  background: linear-gradient(135deg, #CC3E16, #E5714F);
   color: white;
 }
 
@@ -2350,7 +2350,7 @@ export default {
   justify-content: space-between;
   align-items: center;
   padding: 16upx 0;
-  border-bottom: 1upx solid #F0F0F0;
+  border-bottom: 1upx solid #E3EAF2;
 }
 
 .detail-section:last-child {
@@ -2370,20 +2370,20 @@ export default {
 }
 
 .detail-value.urgent {
-  color: #FF4D4F;
+  color: #B83A2A;
 }
 
 .detail-value.high {
-  color: #FA8C16;
+  color: #A86600;
 }
 
 .detail-value.normal {
-  color: #52C41A;
+  color: #137167;
 }
 
 .orders-detail-section {
   margin-top: 24upx;
-  border-top: 2upx solid #F0F0F0;
+  border-top: 2upx solid #E3EAF2;
   padding-top: 24upx;
 }
 
@@ -2402,10 +2402,10 @@ export default {
 }
 
 .order-item {
-  background: #F8F9FA;
+  background: #FFFFFF;
   border-radius: 12upx;
   padding: 16upx;
-  border: 1upx solid #E8E8E8;
+  border: 1upx solid #E3EAF2;
 }
 
 .order-header {
@@ -2417,7 +2417,7 @@ export default {
 
 .order-table {
   font-size: 26upx;
-  color: #1890FF;
+  color: #CC3E16;
   font-weight: bold;
 }
 
@@ -2460,24 +2460,24 @@ export default {
 
 .station-status.urgent {
   background: #FFE8E8;
-  color: #FF4D4F;
+  color: #B83A2A;
   box-shadow: 0 4upx 12upx rgba(255, 77, 79, 0.2);
 }
 
 .station-status.busy {
-  background: #FFF7E6;
-  color: #FA8C16;
+  background: #FFEBD9;
+  color: #A86600;
   box-shadow: 0 4upx 12upx rgba(250, 140, 22, 0.2);
 }
 
 .station-status.normal {
   background: #E8F5E8;
-  color: #52C41A;
+  color: #137167;
   box-shadow: 0 4upx 12upx rgba(82, 196, 26, 0.2);
 }
 
 .station-status.idle {
-  background: #F0F0F0;
+  background: #E3EAF2;
   color: #999;
 }
 

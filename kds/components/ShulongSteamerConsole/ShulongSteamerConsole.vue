@@ -603,7 +603,7 @@ export default {
   flex-shrink: 0;
   align-self: stretch;
   background: #fff;
-  border: 2px solid #45B7D1;
+  border: 2px solid #CC3E16;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -614,7 +614,7 @@ export default {
 .pane-title {
   font-size: 13px;
   font-weight: 800;
-  color: #2c3e50;
+  color: #111820;
   padding: 6px 10px;
   flex-shrink: 0;
 }
@@ -662,7 +662,7 @@ export default {
   min-height: 52px;
   padding: 6px 6px 6px 10px;
   border-radius: 8px;
-  border: 2px solid #45B7D1;
+  border: 2px solid #CC3E16;
   background: #e6fffb;
   display: flex;
   align-items: center;
@@ -672,8 +672,8 @@ export default {
 }
 
 .awaiting-qty.selected {
-  border-color: #52c41a;
-  background: #f6ffed;
+  border-color: #137167;
+  background: #DFF3EE;
 }
 
 .awaiting-qty.is-new {
@@ -681,7 +681,7 @@ export default {
 }
 
 .awaiting-qty.conflict {
-  border-color: #ff4d4f;
+  border-color: #B83A2A;
   box-shadow: 0 0 0 2px rgba(255, 77, 79, 0.55);
 }
 
@@ -697,7 +697,7 @@ export default {
   min-width: 0;
   font-size: 15px;
   font-weight: 800;
-  color: #2c3e50;
+  color: #111820;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -707,7 +707,7 @@ export default {
   min-width: 0;
   font-size: 12px;
   font-weight: 600;
-  color: #64748b;
+  color: #475463;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -721,7 +721,7 @@ export default {
 }
 
 .awaiting-qty.selected .group-qty {
-  color: #389e0d;
+  color: #137167;
 }
 
 .group-detail-btn {
@@ -730,7 +730,7 @@ export default {
   min-height: 40px;
   padding: 0 10px;
   border-radius: 6px;
-  background: #1890ff;
+  background: #CC3E16;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -745,14 +745,14 @@ export default {
 }
 
 .group-detail-btn.open {
-  background: #096dd9;
+  background: #CC3E16;
 }
 
 .awaiting-detail {
   padding: 6px 8px;
   border-radius: 8px;
   border: 1px solid #c5d6de;
-  background: #f7fafc;
+  background: #F4F7FA;
   box-sizing: border-box;
 }
 
@@ -765,20 +765,20 @@ export default {
 }
 
 .awaiting-detail-row.conflict {
-  background: #fff2f0;
-  box-shadow: inset 3px 0 0 #ff4d4f;
+  background: #FBE3DE;
+  box-shadow: inset 3px 0 0 #B83A2A;
 }
 
 .detail-table,
 .detail-time {
   font-size: 13px;
   font-weight: 700;
-  color: #2c3e50;
+  color: #111820;
 }
 
 .detail-time {
   flex-shrink: 0;
-  color: #64748b;
+  color: #475463;
 }
 
 .empty-hint {
@@ -801,7 +801,7 @@ export default {
   padding: 0 10px;
   border-radius: 8px;
   border: 2px solid #bfbfbf;
-  background: #f5f5f5;
+  background: #F4F7FA;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -809,7 +809,7 @@ export default {
 }
 
 .awaiting-chip.notice .notice-mark {
-  color: #8c8c8c;
+  color: #475463;
 }
 
 .notice-title {
@@ -823,7 +823,7 @@ export default {
 .notice-notes {
   font-size: 12px;
   font-weight: 700;
-  color: #2c3e50;
+  color: #111820;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -832,7 +832,7 @@ export default {
 .notice-notes {
   font-size: 11px;
   font-weight: 600;
-  color: #64748b;
+  color: #475463;
 }
 
 .notice-mark,
@@ -843,11 +843,11 @@ export default {
 }
 
 .rush-mark {
-  color: #ff4d4f;
+  color: #B83A2A;
 }
 
 .hold-mark {
-  color: #8c8c8c;
+  color: #475463;
 }
 
 .hole-map {
@@ -912,7 +912,7 @@ export default {
   align-items: center;
   justify-content: center;
   min-height: 44px;
-  background: #3d5a66;
+  background: #475463;
   color: #fff;
   font-weight: 800;
   font-size: 13px;
@@ -920,7 +920,7 @@ export default {
 }
 
 .hole-index.armed {
-  background: #135200;
+  background: #137167;
   animation: steamer-arm-pulse 1s ease-in-out infinite;
 }
 
@@ -930,7 +930,7 @@ export default {
   justify-content: center;
   min-height: 36px;
   flex-shrink: 0;
-  background: #3d5a66;
+  background: #475463;
   box-sizing: border-box;
 }
 
@@ -942,12 +942,12 @@ export default {
 }
 
 .hole-select-all.on {
-  background: #52c41a;
+  background: #137167;
 }
 
 @keyframes steamer-arm-pulse {
-  0%, 100% { background: #135200; }
-  50% { background: #237804; }
+  0%, 100% { background: #137167; }
+  50% { background: #137167; }
 }
 
 .hole-slots {
@@ -980,37 +980,37 @@ export default {
   flex-direction: column;
   justify-content: center;
   background: #fff;
-  border: 2px solid #45B7D1;
+  border: 2px solid #CC3E16;
   border-radius: 6px;
   padding: 1px 3px;
-  color: #2c3e50;
+  color: #111820;
   overflow: hidden;
 }
 
 .hole-cage.selected {
-  outline: 3px solid #52c41a;
+  outline: 3px solid #137167;
   outline-offset: -3px;
 }
 
 .hole-cage.conflict {
-  outline: 3px solid #ff4d4f;
+  outline: 3px solid #B83A2A;
   outline-offset: -3px;
 }
 
 .hole-cage.warn {
-  border-color: #d48806;
-  background: #fff7e6;
+  border-color: #A86600;
+  background: #FFEBD9;
 }
 
 .hole-cage.urgent {
-  border-color: #ff4d4f;
-  background: #fff2f0;
+  border-color: #B83A2A;
+  background: #FBE3DE;
 }
 
 .hole-cage.hold {
-  border-color: #8c8c8c;
-  background: #f0f0f0;
-  color: #8c8c8c;
+  border-color: #475463;
+  background: #E3EAF2;
+  color: #475463;
 }
 
 .cage-primary-row {
@@ -1041,7 +1041,7 @@ export default {
   font-size: 10px;
   font-weight: 600;
   line-height: 1.15;
-  color: #64748b;
+  color: #475463;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1063,7 +1063,7 @@ export default {
   font-size: 10px;
   font-weight: 700;
   line-height: 1.15;
-  color: #64748b;
+  color: #475463;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1075,7 +1075,7 @@ export default {
 
 .hole-cage.hold .cage-table-line,
 .hole-cage.hold .cage-steam-time {
-  color: #8c8c8c;
+  color: #475463;
 }
 
 .serve-bar {
@@ -1086,14 +1086,14 @@ export default {
   gap: 8px;
   padding: 6px 12px;
   background: #fff;
-  border-top: 1px solid #e8e8e8;
+  border-top: 1px solid #E3EAF2;
 }
 
 .serve-hint {
   flex: 1;
   min-width: 0;
   font-size: 12px;
-  color: #64748b;
+  color: #475463;
 }
 
 .unload-btn,
@@ -1111,20 +1111,20 @@ export default {
 }
 
 .unload-btn {
-  border: 1px solid #e8e8e8;
+  border: 1px solid #E3EAF2;
   background: #fff;
-  color: #2c3e50;
+  color: #111820;
 }
 
 .pluck-btn {
   border: 0;
-  background: #8c8c8c;
+  background: #475463;
   color: #fff;
 }
 
 .serve-btn {
   border: 0;
-  background: linear-gradient(135deg, #1890ff, #40a9ff);
+  background: linear-gradient(135deg, #CC3E16, #40a9ff);
   color: #fff;
   padding: 0 28px;
 }

@@ -29,7 +29,7 @@ const store = usePwaUpdateStore()
   gap: 16px;
   padding: 10px 14px;
   border-bottom: 1px solid #8ab8e6;
-  background: #e7f1fb;
+  background: #FBE6DE;
   color: var(--ops-ink);
   box-shadow: 0 4px 14px rgba(11, 107, 203, 0.12);
 }

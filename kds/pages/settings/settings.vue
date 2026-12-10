@@ -1451,7 +1451,7 @@ export default {
 <style scoped>
 .settings-container {
   min-height: 100vh;
-  background: #eef1f4;
+  background: #F4F7FA;
   padding: 24upx 24upx 48upx;
   padding-top: calc(24upx + env(safe-area-inset-top));
   box-sizing: border-box;
@@ -1470,7 +1470,7 @@ export default {
 .back-link {
   flex-shrink: 0;
   font-size: 26upx;
-  color: #0b6bcb;
+  color: #CC3E16;
   font-weight: 500;
   padding: 8upx 0;
   line-height: 1.4;
@@ -1490,7 +1490,7 @@ export default {
 
 .nav-link {
   font-size: 26upx;
-  color: #5b6573;
+  color: #475463;
   font-weight: 500;
 }
 
@@ -1498,14 +1498,14 @@ export default {
   display: block;
   font-size: 40upx;
   font-weight: 700;
-  color: #1a2332;
+  color: #111820;
   margin-bottom: 6upx;
 }
 
 .page-subtitle {
   display: block;
   font-size: 24upx;
-  color: #5b6573;
+  color: #475463;
 }
 
 .settings-shell {
@@ -1513,7 +1513,7 @@ export default {
   flex-direction: column;
   gap: 16upx;
   background: #ffffff;
-  border: 1upx solid #d5dbe3;
+  border: 1upx solid #E3EAF2;
   border-radius: 18upx;
   overflow: hidden;
   box-shadow: 0 2upx 12upx rgba(26, 35, 50, 0.06);
@@ -1525,7 +1525,7 @@ export default {
   gap: 8upx;
   padding: 16upx;
   background: #f8fafc;
-  border-bottom: 1upx solid #d5dbe3;
+  border-bottom: 1upx solid #E3EAF2;
   overflow-x: auto;
 }
 
@@ -1538,25 +1538,25 @@ export default {
 }
 
 .settings-nav-item--on {
-  background: #e7f1fb;
+  background: #FBE6DE;
 }
 
 .settings-nav-label {
   display: block;
   font-size: 28upx;
   font-weight: 700;
-  color: #1a2332;
+  color: #111820;
 }
 
 .settings-nav-item--on .settings-nav-label {
-  color: #0b6bcb;
+  color: #CC3E16;
 }
 
 .settings-nav-desc {
   display: block;
   margin-top: 4upx;
   font-size: 20upx;
-  color: #5b6573;
+  color: #475463;
 }
 
 .settings-pane {
@@ -1589,29 +1589,29 @@ export default {
 .card-title {
   font-size: 30upx;
   font-weight: 600;
-  color: #1a1a1a;
+  color: #111820;
 }
 
 .connection-status {
   padding: 6upx 14upx;
   border-radius: 20upx;
-  background: #f0f0f0;
+  background: #E3EAF2;
   flex-shrink: 0;
 }
 
 .status-connected {
-  background: #e6f7ff;
-  color: #1890ff;
+  background: #FBE6DE;
+  color: #CC3E16;
 }
 
 .status-disconnected {
-  background: #fff1f0;
-  color: #ff4d4f;
+  background: #FBE3DE;
+  color: #B83A2A;
 }
 
 .status-unknown {
-  background: #f0f0f0;
-  color: #666666;
+  background: #E3EAF2;
+  color: #475463;
 }
 
 .status-text {
@@ -1629,7 +1629,7 @@ export default {
 .form-label {
   display: block;
   font-size: 28upx;
-  color: #1a1a1a;
+  color: #111820;
   font-weight: 500;
   margin-bottom: 12upx;
 }
@@ -1642,18 +1642,18 @@ export default {
   border-radius: 10upx;
   font-size: 28upx;
   box-sizing: border-box;
-  background: #fafafa;
+  background: #F4F7FA;
 }
 
 .form-input:focus {
-  border-color: #1890ff;
+  border-color: #CC3E16;
   background: #ffffff;
 }
 
 .form-hint {
   display: block;
   font-size: 22upx;
-  color: #999999;
+  color: #6B7887;
   margin-top: 8upx;
   line-height: 1.45;
 }
@@ -1669,26 +1669,26 @@ export default {
 .station-chip,
 .density-mode-chip {
   padding: 14upx 24upx;
-  background: #fafafa;
+  background: #F4F7FA;
   border-radius: 999upx;
-  border: 2upx solid #e9ecef;
+  border: 2upx solid #E3EAF2;
 }
 
 .station-chip-active,
 .density-mode-chip-active {
-  background: #e6f7ff;
-  border-color: #1890ff;
+  background: #FBE6DE;
+  border-color: #CC3E16;
 }
 
 .station-chip-text,
 .density-mode-chip-text {
   font-size: 26upx;
-  color: #333333;
+  color: #475463;
 }
 
 .station-chip-active .station-chip-text,
 .density-mode-chip-active .density-mode-chip-text {
-  color: #1890ff;
+  color: #CC3E16;
   font-weight: 600;
 }
 
@@ -1713,8 +1713,8 @@ export default {
   flex-shrink: 0;
   padding: 8upx 20upx;
   border-radius: 999upx;
-  background: #e6f7ff;
-  color: #1890ff;
+  background: #FBE6DE;
+  color: #CC3E16;
   font-size: 24upx;
   font-weight: 600;
 }
@@ -1732,24 +1732,24 @@ export default {
 .auth-mode-tab {
   flex: 1;
   padding: 18upx 20upx;
-  background: #fafafa;
+  background: #F4F7FA;
   border-radius: 10upx;
-  border: 2upx solid #e9ecef;
+  border: 2upx solid #E3EAF2;
   text-align: center;
 }
 
 .auth-mode-tab-active {
-  border-color: #1890ff;
-  background: #e6f7ff;
+  border-color: #CC3E16;
+  background: #FBE6DE;
 }
 
 .auth-mode-tab-text {
   font-size: 26upx;
-  color: #333333;
+  color: #475463;
 }
 
 .auth-mode-tab-active .auth-mode-tab-text {
-  color: #1890ff;
+  color: #CC3E16;
   font-weight: 600;
 }
 
@@ -1773,12 +1773,12 @@ export default {
 }
 
 .printer-device-selected {
-  border-color: #1890ff;
+  border-color: #CC3E16;
   background: #f0f8ff;
 }
 
 .current-settings {
-  background: #f7f8fa;
+  background: #F4F7FA;
   padding: 20upx;
   border-radius: 10upx;
   margin-bottom: 24upx;
@@ -1787,14 +1787,14 @@ export default {
 .settings-label {
   display: block;
   font-size: 22upx;
-  color: #666666;
+  color: #475463;
   margin-bottom: 6upx;
 }
 
 .settings-value {
   display: block;
   font-size: 26upx;
-  color: #1a1a1a;
+  color: #111820;
   word-break: break-all;
   margin-bottom: 6upx;
 }
@@ -1802,7 +1802,7 @@ export default {
 .settings-time {
   display: block;
   font-size: 22upx;
-  color: #999999;
+  color: #6B7887;
 }
 
 .button-group {
@@ -1813,30 +1813,35 @@ export default {
 
 .btn-test,
 .btn-save,
+.btn-test,
+.btn-save,
 .btn-reset {
   flex: 1 1 180upx;
   min-width: 160upx;
-  height: 72upx;
-  line-height: 72upx;
-  border: none;
-  border-radius: 10upx;
-  font-size: 26upx;
-  padding: 0 20upx;
+  height: 88upx;
+  line-height: 88upx;
+  border: 2upx solid transparent;
+  border-radius: 28upx;
+  font-size: 28upx;
+  font-weight: 600;
+  padding: 0 24upx;
 }
 
 .btn-test {
-  background: #1890ff;
-  color: #ffffff;
+  background: #FBE6DE;
+  color: #CC3E16;
+  border-color: #F3C9BA;
 }
 
 .btn-save {
-  background: #52c41a;
+  background: #CC3E16;
   color: #ffffff;
 }
 
 .btn-reset {
-  background: #ff4d4f;
-  color: #ffffff;
+  background: #FBE3DE;
+  color: #B83A2A;
+  border-color: #EFC7BE;
 }
 
 .btn-loading {
@@ -1855,12 +1860,12 @@ export default {
   align-items: center;
   gap: 16upx;
   padding: 20upx;
-  background: #fafafa;
+  background: #F4F7FA;
   border-radius: 10upx;
 }
 
 .preset-item:active {
-  background: #f0f0f0;
+  background: #E3EAF2;
 }
 
 .preset-info {
@@ -1871,20 +1876,20 @@ export default {
 .preset-name {
   display: block;
   font-size: 26upx;
-  color: #1a1a1a;
+  color: #111820;
   margin-bottom: 6upx;
 }
 
 .preset-url {
   display: block;
   font-size: 22upx;
-  color: #666666;
+  color: #475463;
   word-break: break-all;
 }
 
 .preset-action {
   font-size: 26upx;
-  color: #1890ff;
+  color: #CC3E16;
   flex-shrink: 0;
 }
 
@@ -1899,7 +1904,7 @@ export default {
   align-items: flex-start;
   gap: 24upx;
   padding: 18upx 0;
-  border-bottom: 1upx solid #f0f0f0;
+  border-bottom: 1upx solid #E3EAF2;
 }
 
 .info-item:last-child {
@@ -1908,13 +1913,13 @@ export default {
 
 .info-label {
   font-size: 26upx;
-  color: #666666;
+  color: #475463;
   flex-shrink: 0;
 }
 
 .info-value {
   font-size: 26upx;
-  color: #1a1a1a;
+  color: #111820;
   text-align: right;
   word-break: break-all;
 }
@@ -1922,7 +1927,7 @@ export default {
 .card-subtitle {
   display: block;
   font-size: 22upx;
-  color: #666666;
+  color: #475463;
   margin-top: 4upx;
 }
 
@@ -1931,13 +1936,13 @@ export default {
   padding: 18upx;
   background: #f6f8fa;
   border-radius: 10upx;
-  border-left: 4upx solid #1890ff;
+  border-left: 4upx solid #CC3E16;
 }
 
 .hint-text {
   display: block;
   font-size: 22upx;
-  color: #666666;
+  color: #475463;
   line-height: 1.5;
   margin-bottom: 6upx;
 }
@@ -1950,7 +1955,7 @@ export default {
   display: block;
   font-size: 26upx;
   font-weight: 600;
-  color: #1a1a1a;
+  color: #111820;
   margin-bottom: 12upx;
 }
 
@@ -1998,7 +2003,7 @@ export default {
     width: 220px;
     flex-shrink: 0;
     border-bottom: none;
-    border-right: 1px solid #d5dbe3;
+    border-right: 1px solid #E3EAF2;
     overflow-x: visible;
     gap: 6px;
     padding: 16px 12px;

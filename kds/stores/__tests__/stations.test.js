@@ -22,7 +22,7 @@ const API_STATIONS = [
   {
     id: 'shulong',
     name: '熟笼档',
-    color: '#45B7D1',
+    color: '#CC3E16',
     steamer_layout: {
       steamers: [
         { id: '1', port_count: 6 },

@@ -181,7 +181,7 @@ export default {
   border-radius: 12upx;
   margin: 0;
   padding: clamp(8upx, 1vh, 12upx);
-  border: 3upx solid #1890FF;
+  border: 3upx solid #CC3E16;
   transition: all 0.15s ease;
   width: 100%;
   min-width: 0;
@@ -201,12 +201,12 @@ export default {
 .dish-card:active {
   transform: scale(0.98);
   box-shadow: 0 4upx 16upx rgba(82, 196, 26, 0.3);
-  border-color: #52C41A;
+  border-color: #137167;
   background: linear-gradient(135deg, rgba(82, 196, 26, 0.05), rgba(255, 255, 255, 1));
 }
 
 .dish-card.selected {
-  border-color: #52C41A;
+  border-color: #137167;
   box-shadow: 0 4upx 16upx rgba(82, 196, 26, 0.2);
 }
 
@@ -217,12 +217,12 @@ export default {
 }
 
 .dish-card.has-conflict.selected {
-  border-color: #FF4D4F;
+  border-color: #B83A2A;
 }
 
 .dish-card.dish-overtime {
-  border-color: #FF4D4F;
-  background: linear-gradient(135deg, #FFF2F0, #FFFFFF);
+  border-color: #B83A2A;
+  background: linear-gradient(135deg, #FBE3DE, #FFFFFF);
   box-shadow: 0 4upx 16upx rgba(255, 77, 79, 0.3);
 }
 
@@ -239,7 +239,7 @@ export default {
     0 0 0 4upx rgba(250, 173, 20, 0.65),
     0 0 28upx rgba(250, 173, 20, 0.4),
     0 4upx 16upx rgba(255, 77, 79, 0.3);
-  border-color: #FF4D4F;
+  border-color: #B83A2A;
 }
 
 .dish-card.has-conflict.dish-overtime,
@@ -257,7 +257,7 @@ export default {
   z-index: 2;
   min-width: 48upx;
   padding: 4upx 12upx;
-  background: linear-gradient(135deg, #FAAD14, #FFC53D);
+  background: linear-gradient(135deg, #A86600, #A86600);
   border-radius: 0 12upx 0 12upx;
   box-shadow: 0 2upx 8upx rgba(250, 173, 20, 0.45);
 }
@@ -289,7 +289,7 @@ export default {
 .dish-name {
   font-size: 36upx;
   font-weight: bold;
-  color: #2C3E50;
+  color: #111820;
   line-height: 1.0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -302,7 +302,7 @@ export default {
 .dish-notes {
   font-size: 24upx;
   font-weight: 600;
-  color: #64748b;
+  color: #475463;
   line-height: 1.2;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -321,14 +321,14 @@ export default {
 .quantity-text {
   font-size: 44upx;
   font-weight: 800;
-  color: #1890FF;
+  color: #CC3E16;
   line-height: 1;
   letter-spacing: -1upx;
 }
 
 .dish-quantity .orders-count {
   font-size: 22upx;
-  color: #8C8C8C;
+  color: #475463;
   line-height: 1;
   font-weight: 600;
 }
@@ -355,15 +355,15 @@ export default {
 }
 
 .time-value.urgent {
-  color: #FF4D4F;
+  color: #B83A2A;
 }
 
 .time-value.high {
-  color: #FA8C16;
+  color: #A86600;
 }
 
 .time-value.normal {
-  color: #52C41A;
+  color: #137167;
 }
 
 .orders-detail {
@@ -392,7 +392,7 @@ export default {
 }
 
 .orders-grid::-webkit-scrollbar-track {
-  background: #f1f1f1;
+  background: #F4F7FA;
   border-radius: 3upx;
 }
 
@@ -424,8 +424,8 @@ export default {
 }
 
 .order-block--serving {
-  background: #52C41A;
-  border-color: #237804;
+  background: #137167;
+  border-color: #137167;
   border-width: 3upx;
   box-shadow: 0 4upx 12upx rgba(35, 120, 4, 0.4);
 }
@@ -438,7 +438,7 @@ export default {
 }
 
 .order-block--conflict {
-  background: #FF4D4F;
+  background: #B83A2A;
   border-color: #A8071A;
   border-width: 3upx;
   box-shadow: 0 4upx 12upx rgba(168, 7, 26, 0.35);
@@ -452,13 +452,13 @@ export default {
 }
 
 .order-block--notice {
-  background: #FFF7E6;
-  border-color: #D48806;
+  background: #FFEBD9;
+  border-color: #A86600;
   cursor: default;
 }
 
 .order-block--notice .block-quantity {
-  color: #D48806;
+  color: #A86600;
   font-weight: 800;
 }
 
@@ -473,7 +473,7 @@ export default {
 .block-table {
   font-size: 20upx;
   font-weight: bold;
-  color: #1890FF;
+  color: #CC3E16;
   white-space: nowrap;
   text-align: left;
   line-height: 1.2;
@@ -504,7 +504,7 @@ export default {
   display: block;
   font-size: 18upx;
   font-weight: 600;
-  color: #64748b;
+  color: #475463;
   line-height: 1.2;
   margin-top: 2upx;
   overflow: hidden;
@@ -587,7 +587,7 @@ export default {
 
 .decrease-btn:disabled {
   background: #CCCCCC;
-  color: #999999;
+  color: #6B7887;
   opacity: 0.6;
   box-shadow: none;
   border-color: transparent;
@@ -608,7 +608,7 @@ export default {
   align-items: center;
   justify-content: center;
   padding: 12upx 16upx;
-  background: linear-gradient(135deg, #1890FF, #40A9FF);
+  background: linear-gradient(135deg, #CC3E16, #40A9FF);
   color: white;
   border: none;
   border-radius: 12upx;
@@ -622,7 +622,7 @@ export default {
 
 .detail-btn:active {
   transform: scale(0.95);
-  background: linear-gradient(135deg, #096dd9, #1890FF);
+  background: linear-gradient(135deg, #CC3E16, #CC3E16);
   box-shadow: 0 2upx 8upx rgba(24, 144, 255, 0.4);
 }
 
@@ -650,7 +650,7 @@ export default {
 
 .quantity-display.has-quantity {
   background: linear-gradient(135deg, rgba(24, 144, 255, 0.15), rgba(64, 169, 255, 0.1));
-  border-color: #1890FF;
+  border-color: #CC3E16;
   box-shadow: 0 4upx 12upx rgba(24, 144, 255, 0.2);
   transform: scale(1.02);
 }
@@ -658,7 +658,7 @@ export default {
 .quantity-number {
   font-size: 48upx;
   font-weight: 900;
-  color: #1890FF;
+  color: #CC3E16;
   line-height: 1;
   text-shadow: 0 2upx 4upx rgba(24, 144, 255, 0.3);
   transition: all 0.15s ease;
@@ -672,7 +672,7 @@ export default {
 
 .quantity-max {
   font-size: 24upx;
-  color: #8c8c8c;
+  color: #475463;
   line-height: 1;
   font-weight: 500;
   opacity: 0.8;

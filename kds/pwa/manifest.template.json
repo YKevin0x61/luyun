@@ -7,8 +7,8 @@
   "scope": "/kds/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#eef1f4",
-  "theme_color": "#0b6bcb",
+  "background_color": "#fdece5",
+  "theme_color": "#cc3e16",
   "icons": [
     {
       "src": "/kds/static/pwa/icon-192.png",
