@@ -34,6 +34,13 @@ export function buildLoginNextFromRoute(route) {
 /** 登录页的路径（票 12：落点与判据都从这一份取，别在两处判据里各写一遍字符串）。 */
 export const LOGIN_PATH = '/login'
 
+/** 扫码登录的确认页（ADR 0173）：手机扫开之后落到这里。
+ *
+ *  两种身份都会落在这一页，所以「登录页该开哪一栏」只能看它自己带的 `?p=` ——
+ *  页面清单里它 `public: true`，没有 `audience` 可判。
+ */
+export const QR_CONFIRM_PATH = '/qr-confirm'
+
 /** 当前是不是已经站在登录页上（带不带 `?next=` 都算）。 */
 export function isOnLoginPage(path) {
   return String(path == null ? '' : path) === LOGIN_PATH
@@ -80,6 +87,22 @@ function sanitizeNext(raw) {
 function pathnameOf(next) {
   const [pathname] = String(next).split(/[?#]/)
   return pathname
+}
+
+/** 确认页这一条 `?next=` 要的是哪一栏；不是确认页（或 `?p=` 不合法）时返回 null。
+ *
+ *  只认 `admin` / `staff` 两个值：`?p=` 是前端拼的、也能被手改，脏值当没写 ——
+ *  落回「按记住值」那条老规矩，不猜。
+ */
+function qrConfirmPurpose(next) {
+  if (!next) return null
+  if (pathnameOf(next) !== QR_CONFIRM_PATH) return null
+  const raw = String(next)
+  const queryStart = raw.indexOf('?')
+  if (queryStart === -1) return null
+  const search = raw.slice(queryStart + 1).split('#')[0]
+  const purpose = new URLSearchParams(search).get('p')
+  return purpose === 'admin' || purpose === 'staff' ? purpose : null
 }
 
 /** 老地址 → 工作台地址。**只在 `?next=` 这个入口换，不给老路径留路由。**
@@ -204,6 +227,10 @@ function migrateLegacyPath(next) {
 export function staffNextTarget(raw) {
   const next = sanitizeNext(raw)
   if (!next) return null
+  // 扫码登录确认页（ADR 0173）：员工扫了「员工」码、被挡到登录页，登完必须回到那一页
+  // 点「确认登录」—— 落到员工默认首页的话，这次登录就断在最后一步了。
+  // 只认 `?p=staff`：超管的码不该被员工栏接住（那一页会自己说「身份不匹配」）。
+  if (qrConfirmPurpose(next) === 'staff') return next
   const pathname = pathnameOf(next)
   if (isStaffLandingPath(pathname) || isRecipeReaderPath(pathname)) return next
   // 带 `staffCap` 的店长页（排班四页、损耗分析 2026-10-14；备货复盘、岗位二维码 2026-11-10）：
@@ -276,6 +303,10 @@ export function resolveLoginTab(raw, remembered) {
   const next = sanitizeNext(raw)
   if (next) {
     const pathname = pathnameOf(next)
+    // 扫码登录确认页（ADR 0173）：这一页两种身份都会落上来，开哪一栏只能看它自己的
+    // `?p=`。放在最前面 —— 地址里已经写明了要哪一种身份，比"按记住值"准得多。
+    const qrPurpose = qrConfirmPurpose(next)
+    if (qrPurpose) return qrPurpose
     // 首页例外（2026-11-01 用户裁定）：`/login?next=/` 打开默认员工栏，优先于记住值。
     // 只放首页这一条 —— 花名册、数据管理等其它管理端专属页仍按下面 D13 那条强制管理员栏；
     // 首页那个 `admin` 身份判定也就此绕开（这是唯一一处刻意不按页面清单判的地方，理由

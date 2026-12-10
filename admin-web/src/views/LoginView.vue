@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import IcpFooter from '../components/IcpFooter.vue'
+import QrLoginPanel from '../components/login/QrLoginPanel.vue'
 import LuyunCheckbox from '../components/ui/LuyunCheckbox.vue'
 import { useImageUploadQueueStore } from '../stores/imageUploadQueue'
 import { clearAuthStatusCache, setAuthLoggedIn } from '../utils/authStatus'
@@ -17,6 +18,7 @@ import {
   saveLoginTab,
 } from '../utils/loginPrefs'
 import { resolveLoginNext, resolveLoginTab, resolveStaffNext } from '../utils/loginNext'
+import { fetchQrConfig } from '../utils/loginQr'
 
 /** 「无权访问」页（守卫的落点之一）。管理栏登录时 `?next=` 指向员工专属页的话，
  *  落点由 `resolveLoginNext` 返回这里 —— 让守卫去说明「这页是谁的」，而不是把
@@ -65,6 +67,14 @@ const phaseByTab = { admin: adminPhase, staff: staffPhase }
 const loadedTabs = { admin: false, staff: false }
 const phase = computed(() => phaseByTab[activeTab.value].value)
 
+/** 当前栏是「密码表单」还是「扫码面板」。**默认仍是密码表单** —— 扫码只是登录页上的
+ *  一个入口，不是新的默认路径（ADR 0173）。切 Tab 会回退到密码表单：两个身份各发各的票，
+ *  留在扫码面板上会让人以为换一个 Tab 就变成另一个身份的码了。 */
+const loginMode = ref('password')
+/** 扫码登录总开关（后端 QR_LOGIN_ENABLED）。**拿不到配置就当关着**：少一个入口不影响
+ *  密码登录；反过来（开关关着却显示入口）会让人扫一张永远建不出票的码。 */
+const qrEnabled = ref(false)
+
 const alert = ref({ show: false, type: 'error', message: '' })
 /** 当前栏的已登录身份：超级管理员是用户名，员工是姓名（回落到手机号）。 */
 const loggedInName = ref('')
@@ -104,6 +114,12 @@ const subtitle = computed(() => {
   if (phase.value === 'loading') return '正在检查登录状态…'
   if (phase.value === 'error') return '无法连接服务器，请稍后重试。'
   if (phase.value === 'loggedIn') return '您已登录，可直接进入系统或退出后换账号。'
+  // 切到扫码时不提密码：这时候台上根本没有密码表单。
+  if (loginMode.value === 'qr') {
+    return activeTab.value === 'admin'
+      ? '用手机扫码确认后，这台电脑就会登录数据中心。'
+      : '用手机扫码确认后，这台电脑就会进入员工端。'
+  }
   if (activeTab.value === 'admin') {
     return phase.value === 'init' ? '首次使用，请创建超级管理员账号。' : '请登录以访问数据中心。'
   }
@@ -187,6 +203,9 @@ function selectTab(tab) {
   // 一条路径两份清单的判据吃不下「当下停在哪一栏」，这正是本票要收敛掉的漂移。
   // 一栏的错误不跟着串到另一栏。
   hideAlert()
+  // 切身份就回密码表单：扫码面板上那一票属于上一栏，留着它只会让人以为
+  // 在这个 Tab 上扫的是另一个身份。
+  loginMode.value = 'password'
   if (!loadedTabs[tab]) {
     loadedTabs[tab] = true
     void loadStatus(tab)
@@ -377,9 +396,38 @@ function logoutFromPanel() {
   return activeTab.value === 'admin' ? logoutAdmin() : logoutStaff()
 }
 
+// ===== 扫码登录（ADR 0173） =====
+
+function startQrLogin() {
+  hideAlert()
+  loginMode.value = 'qr'
+}
+
+/** 扫码端确认之后：会话已经在展示端那次轮询的响应里落地（cookie 就在这台机器上），
+ *  这里只负责按现有落点跳走 —— 与密码登录成功后走的是同一对函数，落点规则不可能漂。 */
+function onQrLoggedIn() {
+  if (activeTab.value === 'admin') {
+    redirectAsAdmin()
+    return
+  }
+  // 换人了：清掉上一个人的待上传照片，否则会传成新登录者的（与密码登录那条一致）。
+  imageUploads.clearTasksByTransport('staff')
+  enterStaffLanding()
+}
+
+async function loadQrConfig() {
+  try {
+    const config = await fetchQrConfig()
+    qrEnabled.value = !!config.enabled
+  } catch {
+    qrEnabled.value = false
+  }
+}
+
 onMounted(() => {
   loadedTabs[activeTab.value] = true
   void loadStatus(activeTab.value)
+  void loadQrConfig()
 })
 </script>
 
@@ -467,7 +515,7 @@ onMounted(() => {
       </form>
 
       <!-- 不设 autocomplete="off"：这里要让浏览器密码管理器保存并自动填充账号密码。 -->
-      <form v-else-if="activeTab === 'admin'" @submit.prevent="submitAdminLogin">
+      <form v-else-if="loginMode === 'password' && activeTab === 'admin'" @submit.prevent="submitAdminLogin">
         <div class="form-row">
           <label for="loginUsername">用户名</label>
           <input
@@ -503,7 +551,7 @@ onMounted(() => {
         <button type="submit" class="btn btn-primary btn-block" :disabled="adminSubmitting">登录</button>
       </form>
 
-      <form v-else @submit.prevent="submitStaffLogin">
+      <form v-else-if="loginMode === 'password'" @submit.prevent="submitStaffLogin">
         <div class="form-row">
           <label for="staffPhone">手机号</label>
           <input
@@ -547,6 +595,31 @@ onMounted(() => {
           <router-link to="/register">自助注册</router-link>
         </p>
       </form>
+
+      <!-- 扫码登录面板（ADR 0173）：二维码、倒计时、轮询与刷新都在组件里，这一层只管
+           什么时候显示它。它接管的只是"凭证怎么送到这台电脑上"，落点仍走上面对那两栏。 -->
+      <div v-if="phase === 'login' && loginMode === 'qr'" class="login-qr-panel">
+        <QrLoginPanel
+          :purpose="activeTab"
+          @logged-in="onQrLoggedIn"
+          @close="loginMode = 'password'"
+        />
+      </div>
+
+      <!-- 入口放在表单下方、按身份共用一个位置：扫码是"换一种登录方式"，不该占一个 Tab。
+           总开关关着时整条不出现（拿不到配置也当关着）。 -->
+      <div v-if="phase === 'login' && loginMode === 'password' && qrEnabled" class="login-alt">
+        <button type="button" class="login-qr-entry" @click="startQrLogin">
+          <svg class="login-qr-glyph" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path
+              fill-rule="evenodd"
+              clip-rule="evenodd"
+              d="M1.5 1.5h5.2v5.2H1.5zm1.3 1.3v2.6h2.6V2.8zM9.3 1.5h5.2v5.2H9.3zm1.3 1.3v2.6h2.6V2.8zM1.5 9.3h5.2v5.2H1.5zm1.3 1.3v2.6h2.6v-2.6zM9.3 9.3h2v2h-2zM12.5 9.3h2v2h-2zM9.3 12.5h2v2h-2zM12.5 12.5h2v2h-2z"
+            />
+          </svg>
+          <span>用手机扫码登录</span>
+        </button>
+      </div>
     </div>
     <!-- 备案号挂在公开入口（登录 / 注册页）底部 —— 这是未登录访客看到的首页。 -->
     <IcpFooter class="login-icp" />
@@ -558,7 +631,7 @@ onMounted(() => {
    登录页那套青绿（浅色卡片、薄荷信号色）。两套都只在 `.login-page.is-*` 下生效。 */
 .login-page {
   --login-bg:
-    radial-gradient(circle at 12% 0%, rgba(99, 102, 241, 0.14), transparent 30%),
+    radial-gradient(circle at 12% 0%, rgba(242, 106, 69, 0.14), transparent 30%),
     radial-gradient(circle at 88% 10%, rgba(6, 182, 212, 0.08), transparent 28%),
     var(--bg);
   --login-ink: var(--text);
@@ -569,7 +642,7 @@ onMounted(() => {
   --login-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
   --login-accent: var(--accent);
   --login-accent-ink: #fff;
-  --login-accent-ring: rgba(99, 102, 241, 0.24);
+  --login-accent-ring: rgba(242, 106, 69, 0.24);
   --login-input-bg: var(--card2);
   --login-input-line: var(--border);
   --login-tab-bg: rgba(148, 163, 184, 0.08);
@@ -787,6 +860,53 @@ onMounted(() => {
   color: var(--login-dim);
   text-align: center;
 }
+
+/* 「扫码登录」入口（ADR 0173）：分隔线下的**次级**动作按钮 —— 换一种登录方式，
+   不是第二个主按钮。所以它有一条细边、无实心底色，字色跟正文同级，只有图标借主题色；
+   悬停才把边和底微微点亮。2026-12-10 改版：原来是一条裸文字链接，看着像说明文字。 */
+.login-alt {
+  margin-top: 18px;
+  padding-top: 16px;
+  /* 分隔线取「当前字色压到 12%」：登录页亮暗两档各有自己的 ink，用 currentColor
+     就都跟着变，不用再引 `--login-line`（那个名字只在本文件里定义，护栏会当成未定义令牌）。 */
+  border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+}
+.login-qr-entry {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--login-input-line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--login-ink);
+  font-family: inherit;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease;
+}
+.login-qr-entry:hover {
+  background: var(--login-tab-bg);
+  border-color: var(--login-accent);
+}
+.login-qr-entry:focus-visible {
+  outline: 2px solid var(--login-accent);
+  outline-offset: 3px;
+}
+.login-qr-glyph {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: currentColor;
+  color: var(--login-accent);
+}
+
+/* 扫码面板自己的排版在组件里；这里只留它跟卡片之间的呼吸。 */
+.login-qr-panel { padding-top: 4px; }
 
 .loading {
   text-align: center;

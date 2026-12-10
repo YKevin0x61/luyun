@@ -83,6 +83,8 @@ from api.security import (
     warn_if_admin_open,
 )
 from api.auth import router as auth_router
+from api.login_qr import router as login_qr_router
+from api.app_auth import router as app_auth_router
 from api.hygiene import router as hygiene_router
 from api.health_cert import router as health_cert_router
 from services import auth_service
@@ -625,6 +627,15 @@ async def lifespan(app: FastAPI):
                 log_storage.add_maintenance_hook(
                     lambda: _prep_review_retention_maintenance(db_manager)
                 )
+            # 过期幂等键（ADR 0174，保留 7 天）：同一个节拍，不需要库句柄 ——
+            # 它自己按运行时取连接。失败只记日志，不影响日志维护本身。
+            log_storage.add_maintenance_hook(_idempotency_retention_maintenance)
+            # 过期媒体票据（票 10，10 分钟寿命）：同一个低频节拍。
+            log_storage.add_maintenance_hook(_media_ticket_retention_maintenance)
+            # 过期扫码登录票据（ADR 0173）：同一个低频节拍。票据的过期判定是惰性的
+            # （读的时候比对 expires_at），这里只负责回收行 —— 过期后再留 24 小时，
+            # 方便排查「刚才那张为什么失效」。
+            log_storage.add_maintenance_hook(_login_qr_retention_maintenance)
 
         # 启动内存管理器
         if background_enabled:
@@ -937,7 +948,10 @@ from starlette.requests import Request
 # **系统配置页 `/settings`（票 06 从 `/setup` 改名）不在这张表里，也不许加进来**：它是
 # 需要会话的页面，加进来就是对未登录访客放行 POS 凭据 / 数据库凭据 / API Token。
 # 首次初始化（创建管理员账号）在 `/login` 的管理员栏里，跟这一页无关。
-HTML_AUTH_EXACT = {"/login", "/login.html", "/index.html", "/register"}
+HTML_AUTH_EXACT = {"/login", "/login.html", "/index.html", "/register", "/qr-confirm"}
+# `/qr-confirm`（ADR 0173）也是免墙的：手机**还没登录**时打开确认页，前端要能读到票、
+# 再带着 `?next=` 跳 `/login`。页面本身不含任何数据，真实数据由 `/api/login-qr/*` 各自的
+# 身份判定兜住（确认 / 拒绝都走 `_actor_for`，没有会话就是 401）。
 # 票 01 起这两张页面豁免表与 `SPA_PAGE_ROUTES` 一起，由 `tests/test_spa_page_routes.py`
 # 对着页面清单的唯一来源 `admin-web/src/router/pageRoutes.json` 强校验（表里每条都要有
 # 出处，`public` 字段再用未登录硬导航的真实请求复核一遍）。
@@ -975,7 +989,6 @@ HTML_AUTH_SUFFIXES = (
     ".woff2",
     ".webmanifest",
 )
-
 
 # 工作台页面区（ADR 0092）：唯一两种身份都能进的页面区，放行条件是「管理端会话或
 # 员工会话至少一个有效」。前缀写成「等于 + 带斜杠」，不用裸 startswith —— 那样
@@ -1284,6 +1297,23 @@ PUBLIC_API_SURFACE: tuple[tuple[str, str], ...] = (
     ("GET", "/api/auth/status"),
     ("POST", "/api/auth/init"),
     ("POST", "/api/auth/login"),
+    # 扫码登录（ADR 0173）：整条链路都发生在「还没登录」的时候 —— 展示端（电脑）要能
+    # 建票并轮询，扫码端（手机）要能读票、锁票、确认，展示端还要能取消。所以这里没有
+    # 会话守卫可挂，凭据是**票本身**：`ticket_id` + 展示端私有的 `claim_secret` 才是
+    # 能力，扫描/确认那几步另外要求手机**已登录**（`_actor_for` 读现有 cookie，身份与
+    # purpose 不符时 403 且不改票）。建票与确认都按 IP / 手机号限流。
+    ("GET", "/api/login-qr/config"),
+    ("POST", "/api/login-qr/tickets"),
+    ("POST", "/api/login-qr/tickets/{ticket_id}/status"),
+    ("GET", "/api/login-qr/tickets/{ticket_id}/peek"),
+    ("POST", "/api/login-qr/tickets/{ticket_id}/scan"),
+    ("POST", "/api/login-qr/tickets/{ticket_id}/confirm"),
+    ("POST", "/api/login-qr/tickets/{ticket_id}/reject"),
+    ("POST", "/api/login-qr/tickets/{ticket_id}/abort"),
+    # App 端登录 / 刷新（ADR 0172）：还没令牌，靠与网页同一套登录限流兜底。
+    # 其余四条（logout / me / sessions）都挂 require_app_session，不登记。
+    ("POST", "/api/app/auth/login"),
+    ("POST", "/api/app/auth/refresh"),
     # 卫生员工端入口：员工手机没有管理端会话，这里靠按 IP / 手机号的登录限流兜底
     ("POST", "/api/hygiene/staff/login"),
     ("POST", "/api/hygiene/staff/register"),
@@ -1308,6 +1338,8 @@ PUBLIC_API_SURFACE: tuple[tuple[str, str], ...] = (
 # 注册API路由
 # —— 公开面（清单见 PUBLIC_API_SURFACE）——
 app.include_router(auth_router)          # 登录 / 初始化
+app.include_router(login_qr_router)      # 扫码登录（ADR 0173）：展示端建票 + 扫码端确认
+app.include_router(app_auth_router)      # App 端令牌：logout/me/sessions 走 require_app_session
 app.include_router(hygiene_router)       # 员工端走 require_staff_session，管理端走 require_session
 app.include_router(health_cert_router)   # 健康证官方查询：管理端 require_session
 app.include_router(recipes_reader_router)  # 配方阅读面：任一身份（管理端或员工会话）
@@ -1509,6 +1541,8 @@ SPA_PAGE_ROUTES = (
     "/admin/",
     "/login",
     "/register",
+    # 扫码登录的确认页（ADR 0173）：手机扫开就落在这里，必须先拿到页面壳。
+    "/qr-confirm",
     "/settings",
     "/sales-report",
     "/wecom-push",
@@ -2011,6 +2045,31 @@ async def _send_scraper_health_alert(message: str) -> None:
         logger.warning(f"⚠️ 爬虫健康告警未入队: {result}")
     else:
         logger.warning(f"⚠️ 爬虫健康告警已入队: {message}")
+
+
+async def _idempotency_retention_maintenance():
+    """日志维护节拍上的低频清理：过期幂等键（ADR 0174，保留 7 天）。"""
+    from services.idempotency import purge_expired
+
+    await purge_expired()
+
+
+async def _media_ticket_retention_maintenance():
+    """日志维护节拍上的低频清理：过期媒体票据（票 10）。"""
+    from services.app_media import purge_expired
+
+    await purge_expired()
+
+
+async def _login_qr_retention_maintenance():
+    """日志维护节拍上的低频清理：过期扫码登录票据（ADR 0173）。
+
+    宽限期见 `services/login_qr.PURGE_GRACE_SECONDS`（24 小时）。失败由
+    `_run_maintenance_hooks` 兜住，不影响日志维护本身。
+    """
+    from services.login_qr import purge_expired
+
+    await purge_expired()
 
 
 async def _prep_review_retention_maintenance(db_manager):

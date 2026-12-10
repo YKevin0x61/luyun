@@ -43,6 +43,18 @@ class Settings(BaseSettings):
     # 否则浏览器不回传 cookie、登录表现为"登不进"）。内网明文 http 部署要显式
     # 写 SESSION_COOKIE_SECURE=false，别靠改 DEBUG 来达成。
     SESSION_COOKIE_SECURE: Optional[bool] = None
+    # ── 扫码登录（ADR 0173）──────────────────────────────────────────────
+    # 部署层硬闸：false 时登录页不显示「扫码登录」入口、/api/login-qr 整组 403，
+    # 设置页的开关也拨不动（要改回这里再重启）。日常开关在「配置 → 账号 → 登录方式」
+    # 里拨，存 app_settings 的 login_qr，无需重启（见 services/login_qr.is_enabled）。
+    # 只影响这一个入口 —— 密码登录、员工端登录、既有鉴权中间件都不碰。
+    QR_LOGIN_ENABLED: bool = True
+    # 二维码有效期（秒）。过期后必须手动刷新，刷新会立即作废旧票。
+    QR_LOGIN_TTL_SECONDS: int = 120
+    # 确认之后留给展示端领会话的窗口（秒）。确认那一刻会把票据的 expires_at
+    # 抬到 max(原值, now + 这个窗口)：手机可能在地铁里确认，电脑那边的标签页
+    # 也可能被浏览器节流，120 秒的扫码时限不该管到「确认之后」。
+    QR_LOGIN_CLAIM_WINDOW_SECONDS: int = 60
     AUTH_MIN_PASSWORD_LENGTH: int = 8
     AUTH_MAX_PASSWORD_BYTES: int = 1024
     # 数据库配置 — PostgreSQL 是唯一后端（SQLite 已在 ADR 0089 退场）

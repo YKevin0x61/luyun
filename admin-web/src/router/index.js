@@ -312,6 +312,10 @@ const routes = [
   // 布局（浅色）。页面标题从页面清单来（票 01），不在这里再写一遍。
   hygieneStaffAuthPage('/register', 'register', () => import('../views/hygiene/HygieneRegisterView.vue')),
   { path: '/login', name: 'login', component: () => import('../views/LoginView.vue'), meta: pageMeta('/login') },
+  // 扫码登录的确认页（ADR 0173）：手机扫开二维码落在这里。公开页 —— 手机可能还没登录，
+  // 这一页会带着 `?next=` 把人送去登录页、登完再回来点确认。它自己不签会话，
+  // 会话只在展示端那次轮询的响应里下发。
+  { path: '/qr-confirm', name: 'qr-confirm', component: () => import('../views/QrConfirmView.vue'), meta: pageMeta('/qr-confirm') },
   { path: '/settings', name: 'settings', component: () => import('../views/SetupView.vue'), meta: pageMeta('/settings') },
 ]
 

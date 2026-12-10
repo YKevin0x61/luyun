@@ -113,7 +113,15 @@ beforeEach(() => {
   document.head.appendChild(themeMeta)
 
   fetchMock = vi.fn()
-  vi.stubGlobal('fetch', fetchMock)
+  // 登录页挂载时会问一次扫码登录的总开关（ADR 0173）。用例里的 `mockResolvedValueOnce`
+  // 是按「状态 → 登录 → …」排队的，而 Once 队列**优先于**实现函数：这条后台请求要是
+  // 走 `fetchMock` 就会抢走队首，整条队列错位一格。所以在 fetch 这一层先截住它，
+  // 压根不让它进 `fetchMock` —— 断言看到的调用仍然只有用例自己排的那几次。
+  const qrConfig = () =>
+    Promise.resolve({ ok: true, status: 200, json: async () => ({ enabled: false }) })
+  vi.stubGlobal('fetch', (url, init) =>
+    String(url).includes('/api/login-qr/config') ? qrConfig() : fetchMock(url, init),
+  )
 })
 
 afterEach(() => {

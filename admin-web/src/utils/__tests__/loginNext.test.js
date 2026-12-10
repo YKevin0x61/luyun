@@ -7,6 +7,7 @@ import {
   resolveLoginNext,
   resolveLoginTab,
   resolveStaffNext,
+  staffNextTarget,
 } from '../loginNext.js'
 
 describe('isRecipeReaderPath', () => {
@@ -518,5 +519,34 @@ describe('老地址的 ?next= 迁移（票 03/04/05/07/08）', () => {
     expect(resolveLoginTab('/staff/clean', 'admin')).toBe('staff')
     // 管理栏照样不认它（换完仍在员工前缀里）。
     expect(resolveLoginNext('/staff/today')).toBe('/')
+  })
+})
+
+describe('扫码登录确认页（ADR 0173）：/qr-confirm 的回跳与开栏', () => {
+  const staffTicket = '/qr-confirm?t=abc123&p=staff'
+  const adminTicket = '/qr-confirm?t=abc123&p=admin'
+
+  it('员工扫员工码：登录完回到确认页，不是员工默认首页', () => {
+    // 不写这条判据的话，resolveStaffNext 会在员工默认落点那一步把确认页吞掉，
+    // 员工登完被扔到工作台首页，手里那张票就再也确认不了。
+    expect(staffNextTarget(staffTicket)).toBe(staffTicket)
+    expect(resolveStaffNext(staffTicket)).toBe(staffTicket)
+    expect(resolveLoginTab(staffTicket, 'admin')).toBe('staff')
+  })
+
+  it('超管的码：管理栏原样放行站内路径', () => {
+    expect(resolveLoginNext(adminTicket)).toBe(adminTicket)
+    expect(resolveLoginTab(adminTicket, 'staff')).toBe('admin')
+  })
+
+  it('只按 ?p= 定栏，缺了或脏了就落回记住值', () => {
+    // 页面拿不到票的 purpose 时不该瞎猜：这条判据只认地址里那个 p。
+    expect(resolveLoginTab('/qr-confirm?t=abc123', 'staff')).toBe('staff')
+    expect(resolveLoginTab('/qr-confirm?t=abc123&p=whatever', 'admin')).toBe('admin')
+  })
+
+  it('员工栏不接超管的码（身份互斥，让确认页自己说清楚）', () => {
+    expect(staffNextTarget(adminTicket)).toBe(null)
+    expect(resolveStaffNext(adminTicket)).toBe('/workbench')
   })
 })
