@@ -285,22 +285,16 @@ def compute_reference(
     `_load_rules` 的返回；`items` 是 `_load_items` 的返回；`close_time` 只用来判
     「现在是否已过打烊」（`window.after_close`），窗口本身仍从 `now` 起算。
 
-    `horizon_hours` 是参考值覆盖的时间跨度（2 / 24 / 48 / 72 / 168，默认 24）：
-    窗口一律从 `now` 起算，不截到打烊、也不按营业日取整。
+    时间跨度是**每个备货品自己的属性**（`items[*].horizon_hours`，2 / 24 / 48 /
+    72 / 168，缺省回落到参数 `horizon_hours` 或 24）：每个品按自己的跨度算参考值、
+    切段和同星期几柱形图。返回的顶层 `window` 取所有品里最长的那个，供旧客户端
+    和 `prep_plan_days` 用；每个 entry 另有自己的 `window`。
     """
-    horizon = resolve_horizon_hours(horizon_hours)
-    # 参考值按 24 小时切段：48 小时 = 2 段、7 天 = 7 段，各段自己算完再相加。
-    # 24 小时就是 1 段——那是回测过的口径（ADR 0122），多段的每一段都用同一套算法，
-    # 所以「7 天」是 7 个 24 小时预测之和，不是拿 7 天的总量再取一次分位。
-    # 不足 24 小时（2 小时）只有 1 段，段长等于跨度本身：拿整 24 小时的量当 2 小时
-    # 的参考值会多备一个数量级。
-    slice_count = max(1, math.ceil(horizon / 24))
-    slice_hours = horizon if horizon < 24 else 24
+    default_horizon = resolve_horizon_hours(horizon_hours)
     today = now.date()
     # ADR 0122：参考值覆盖「现在起的未来 N 小时」，与 24 小时保质对齐。
     # 这样下午打开页面不会因为「到打烊只剩 7 小时」而看着数字腰斩。
     window_start = now
-    window_end = now + timedelta(hours=horizon)
     after_close = now.time() >= close_time
     closed = False  # 滚动窗口下不存在「今天已打烊就没数」这回事
     clock_t = window_start.time()
@@ -361,10 +355,10 @@ def compute_reference(
         """day 那天同钟点起算的 24 小时：[start, end)。整店水位按它比。"""
         return _span(day, 24)
 
-    def _window_span(day):
-        """从 day 的同钟点起算、往后 horizon 小时：[start, end)。"""
+    def _window_span(day, hours):
+        """从 day 的同钟点起算、往后 hours 小时：[start, end)。"""
         start = _at(day, clock_t)
-        return start, start + timedelta(hours=horizon)
+        return start, start + timedelta(hours=hours)
 
     def bucket_qty(day, keys, span_hours=24):
         """day 那天同钟点起 span_hours 小时里，这一品能做多少（id 桶 + 名字桶）。"""
@@ -376,14 +370,14 @@ def compute_reference(
             for d in _span_days_from(start, span_hours)
         )
 
-    def window_qty(day, keys):
-        """day 起整个窗口的量：同星期几柱形图上那一根（多段时是各段之和）。"""
-        start, end = _window_span(day)
+    def window_qty(day, keys, hours):
+        """day 起该品自己跨度内的量：同星期几柱形图上那一根（多段时是各段之和）。"""
+        start, end = _window_span(day, hours)
         lo, hi = _epoch(start), _epoch(end)
         return sum(
             usage.window(d, key, lo, hi)
             for key in keys
-            for d in _span_days_from(start, horizon)
+            for d in _span_days_from(start, hours)
         )
 
     def hour_qty(day, keys):
@@ -482,7 +476,20 @@ def compute_reference(
         quantile_used = (
             cfg["quantile_major"] if line_share >= cfg["major_share"] else cfg["quantile"]
         )
-        values = [window_qty(day, item_keys) for day in active_candidates]
+        # 每个备货品按自己的时间跨度算：缺省（旧调用 / 没设置过的品）回落到全局参数。
+        item_horizon = resolve_horizon_hours(
+            item.get("horizon_hours")
+            if item.get("horizon_hours") is not None
+            else default_horizon
+        )
+        # 参考值按 24 小时切段：48 小时 = 2 段、7 天 = 7 段，各段自己算完再相加。
+        # 24 小时就是 1 段——那是回测过的口径（ADR 0122）。不足 24 小时（2 小时）
+        # 只有 1 段，段长等于跨度本身。
+        item_slice_count = max(1, math.ceil(item_horizon / 24))
+        item_slice_hours = item_horizon if item_horizon < 24 else 24
+        values = [
+            window_qty(day, item_keys, item_horizon) for day in active_candidates
+        ]
         fallback_applied = False
         # 每段的分位落点（未乘水位、未取整）；页面据此显示「几段相加＝合计」
         slice_bases: List[float] = []
@@ -506,7 +513,7 @@ def compute_reference(
             demand_qty = 0.0
             status = "broken_rule"
         else:
-            for k in range(slice_count):
+            for k in range(item_slice_count):
                 shift = timedelta(days=k)
                 # 第 k 段的候选日 = 今天 - 7i + k 天：同一批星期几，整体往后挪 k 天
                 active_k = [
@@ -515,7 +522,8 @@ def compute_reference(
                     if (day + shift) in days_with_orders
                 ]
                 values_k = [
-                    normalized_bucket_qty(day, item_keys, slice_hours) for day in active_k
+                    normalized_bucket_qty(day, item_keys, item_slice_hours)
+                    for day in active_k
                 ]
                 base_k = _quantile(values_k, quantile_used) if values_k else 0.0
                 if base_k <= 0:
@@ -525,7 +533,7 @@ def compute_reference(
                         q
                         for q in (
                             normalized_bucket_qty(
-                                day_k - timedelta(days=i), item_keys, slice_hours
+                                day_k - timedelta(days=i), item_keys, item_slice_hours
                             )
                             for i in range(1, STALE_FALLBACK_DAYS + 1)
                         )
@@ -542,7 +550,10 @@ def compute_reference(
         floor_applied = False
         if status in ("ok", "no_history") and demand_qty < SPARSE_FLOOR_QTY:
             # 分位会把偶发品压成 0；近 7 天真的卖出过就保底 1 个单位
-            if any(bucket_qty(dd, item_keys, slice_hours) > 0 for dd in recent_days):
+            if any(
+                bucket_qty(dd, item_keys, item_slice_hours) > 0
+                for dd in recent_days
+            ):
                 demand_qty = SPARSE_FLOOR_QTY
                 floor_applied = True
 
@@ -565,10 +576,22 @@ def compute_reference(
                 "station": station,
                 "position": item["position"],
                 "kind": item["kind"],
+                "category": item.get("category")
+                or ("半成品" if item["kind"] == "made" else "原料"),
+                "horizon_hours": item_horizon,
+                # 这个品自己的窗口（顶层 window 是最长的那个，供旧客户端用）
+                "window": {
+                    "start": window_start.isoformat(),
+                    "end": (
+                        window_start + timedelta(hours=item_horizon)
+                    ).isoformat(),
+                    "horizon_hours": item_horizon,
+                },
                 "suggested_qty": suggested,
                 "next_hour_qty": next_hour_qty,
                 "basis": {
                     "status": status,
+                    "horizon_hours": item_horizon,
                     "weekdays": [
                         {
                             "day": day.isoformat(),
@@ -594,8 +617,12 @@ def compute_reference(
                     # 逐 24 小时的分段落点：48 小时两段、7 天七段，加起来就是 quantile_qty
                     "slices": [
                         {
-                            "start": (now + timedelta(hours=slice_hours * k)).isoformat(),
-                            "end": (now + timedelta(hours=slice_hours * (k + 1))).isoformat(),
+                            "start": (
+                                now + timedelta(hours=item_slice_hours * k)
+                            ).isoformat(),
+                            "end": (
+                                now + timedelta(hours=item_slice_hours * (k + 1))
+                            ).isoformat(),
                             "quantile_qty": round(base_k, 1),
                             "demand_qty": round(base_k * factor, 1),
                         }
@@ -617,7 +644,16 @@ def compute_reference(
         )
 
     entries.sort(
-        key=lambda e: (e["station"], e["kind"], -e["suggested_qty"], e["item_name"])
+        key=lambda e: (
+            e["station"],
+            e["category"],
+            e["horizon_hours"],
+            e["item_name"],
+        )
+    )
+    # 顶层窗口取所有品里最长的那一个：prep_plan_days 与旧客户端仍按一个窗口读。
+    max_horizon = max(
+        (e["horizon_hours"] for e in entries), default=default_horizon
     )
     used_positions = {item["position"] for item in items if item["position"]}
     positions = [p for p in POSITION_STATION_MAP if p in used_positions]
@@ -629,10 +665,10 @@ def compute_reference(
         "positions": positions,
         "window": {
             "start": window_start.isoformat(),
-            "end": window_end.isoformat(),
+            "end": (window_start + timedelta(hours=max_horizon)).isoformat(),
             "closed": closed,
             "after_close": after_close,
-            "horizon_hours": horizon,
+            "horizon_hours": max_horizon,
         },
         "entries": entries,
         "missing_rule": [

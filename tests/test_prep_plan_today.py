@@ -40,7 +40,8 @@ class PrepPlanRebuildFixture(unittest.IsolatedAsyncioTestCase):
         await self.db.close()
 
     async def _seed_item(
-        self, *, item_name=ITEM_NAME, unit=UNIT, station=STATION, position='熟笼', kind='made'
+        self, *, item_name=ITEM_NAME, unit=UNIT, station=STATION, position='熟笼',
+        kind='made', horizon_hours=24,
     ):
         items = self.db.table("prep_items")
         async with items.conn.cursor() as cursor:
@@ -48,9 +49,9 @@ class PrepPlanRebuildFixture(unittest.IsolatedAsyncioTestCase):
                 """
                 INSERT INTO prep_items (
                     item_name, station, position, category, unit, kind, active,
-                    shelf_life_hours, lead_time_hours, min_batch_qty,
+                    horizon_hours, shelf_life_hours, lead_time_hours, min_batch_qty,
                     safety_stock_ratio, notes, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 1, 24, 0, 0, 0.15, '', ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 24, 0, 0, 0.15, '', ?, ?)
                 """,
                 (
                     item_name,
@@ -59,6 +60,7 @@ class PrepPlanRebuildFixture(unittest.IsolatedAsyncioTestCase):
                     '半成品' if kind == 'made' else '原料',
                     unit,
                     kind,
+                    horizon_hours,
                     self.stamp,
                     self.stamp,
                 ),
@@ -66,6 +68,14 @@ class PrepPlanRebuildFixture(unittest.IsolatedAsyncioTestCase):
             item_id = cursor.lastrowid
         await items.commit()
         return item_id
+
+    async def _set_horizon(self, item_id, hours):
+        items = self.db.table("prep_items")
+        async with items.conn.cursor() as cursor:
+            await cursor.execute(
+                "UPDATE prep_items SET horizon_hours = ? WHERE id = ?", (hours, item_id)
+            )
+        await items.commit()
 
     async def _seed_rule(self, *, dish_name=DISH_NAME, semi_name=ITEM_NAME, unit=UNIT,
                          factor=1, prep_item_id=None):
@@ -124,7 +134,7 @@ class PrepPlanRebuildFixture(unittest.IsolatedAsyncioTestCase):
 
 
 class HorizonWindowTests(PrepPlanRebuildFixture):
-    """时间跨度：get_today 把 horizon 透传下去，非法跨度拒绝。
+    """时间跨度：每个备货品按自己的属性算，快照也用该品自己的窗口。
 
     算法本身的分段、水位、兜底已在 tests/test_prep_plan_forecast.py 纯测里覆盖；
     这里只验证落库/接口这一层不丢跨度。48 小时以上的分段见纯测的
@@ -133,23 +143,34 @@ class HorizonWindowTests(PrepPlanRebuildFixture):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        await self._seed_item()
+        self.item_id = await self._seed_item()
         await self._seed_rule()
         await self._seed_stationary()
 
-    async def test_unsupported_horizon_is_rejected(self):
+    async def test_unsupported_fallback_horizon_is_rejected(self):
+        """没有任何品属性时的全局回落值也要校验（纯函数白名单）。"""
         with self.assertRaises(ValueError):
             await self.service.compute_suggestions(
                 self.db, TODAY_MORNING, horizon_hours=30
             )
 
-    async def test_get_today_passes_the_horizon_through(self):
-        result = await self.service.get_today(self.db, now=TODAY_MORNING, horizon_hours=72)
-        self.assertEqual(result["window"]["horizon_hours"], 72)
-        self.assertEqual(self._entry(result)["suggested_qty"], 240)
+    async def test_get_today_uses_the_item_horizon(self):
+        await self._set_horizon(self.item_id, 48)
+        result = await self.service.get_today(self.db, now=TODAY_MORNING)
+        entry = self._entry(result)
+        self.assertEqual(entry["horizon_hours"], 48)
+        start = datetime.fromisoformat(entry["window"]["start"])
+        end = datetime.fromisoformat(entry["window"]["end"])
+        self.assertEqual(end - start, timedelta(hours=48))
+        # 顶层 window 取最长的那一格，旧调用方只看它也拿得到正确终点
+        self.assertEqual(result["window"]["horizon_hours"], 48)
+        self.assertEqual(
+            result["window"]["end"], (TODAY_MORNING + timedelta(hours=48)).isoformat()
+        )
 
-    async def test_snapshot_stays_on_the_24_hour_window(self):
-        """复盘按「一条快照 = 它自己那个 24 小时窗口」对账，页面切跨度不能改它。"""
+    async def test_snapshot_uses_the_items_own_window(self):
+        """复盘按「一条快照 = 它自己那个窗口」对账，跨度是品的属性，不是页面参数。"""
+        await self._set_horizon(self.item_id, 48)
         await self.service.write_snapshot(self.db, TODAY_MORNING)
         snapshots = self.db.table("prep_plan_snapshots")
         async with snapshots.conn.cursor() as cursor:
@@ -159,7 +180,7 @@ class HorizonWindowTests(PrepPlanRebuildFixture):
         for row in rows:
             start = datetime.fromisoformat(str(row["window_start"]))
             end = datetime.fromisoformat(str(row["window_end"]))
-            self.assertEqual(end - start, timedelta(hours=24))
+            self.assertEqual(end - start, timedelta(hours=48))
 
 
 class SnapshotTests(PrepPlanRebuildFixture):

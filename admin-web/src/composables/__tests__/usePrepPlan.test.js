@@ -29,6 +29,8 @@ const TODAY = {
       station: 'shulong',
       position: '熟笼',
       kind: 'made',
+      category: '半成品',
+      horizon_hours: 24,
       suggested_qty: 80,
       final_qty: 80,
       qty_source: 'suggested',
@@ -43,6 +45,8 @@ const TODAY = {
       station: 'shulong',
       position: '熟笼',
       kind: 'bought',
+      category: '原料',
+      horizon_hours: 48,
       suggested_qty: 20,
       final_qty: 20,
       qty_source: 'suggested',
@@ -57,6 +61,8 @@ const TODAY = {
       station: 'xibing',
       position: '西饼',
       kind: 'made',
+      category: '半成品',
+      horizon_hours: 24,
       suggested_qty: 30,
       final_qty: 30,
       qty_source: 'suggested',
@@ -77,7 +83,7 @@ beforeEach(() => {
   })
 })
 
-describe('岗位页签与两段分组', () => {
+describe('岗位页签与分类分段', () => {
   it('按岗位分组、带剩余计数，默认落在第一个还有待办项岗位', async () => {
     const plan = usePrepPlan()
     await plan.load()
@@ -90,16 +96,52 @@ describe('岗位页签与两段分组', () => {
     expect(plan.activeStation.value).toBe('熟笼')
   })
 
-  it('档口内分成「半成品」与「原料」两段', async () => {
+  it('档口内按分类分段，内置分类照常显示', async () => {
     const plan = usePrepPlan()
     await plan.load()
 
     expect(
-      plan.groups.value.map((group) => [group.kind, group.entries.map((row) => row.item_name)]),
+      plan.groups.value.map((group) => [group.category, group.entries.map((row) => row.item_name)]),
     ).toEqual([
-      ['made', ['虾饺馅']],
-      ['bought', ['河粉']],
+      ['半成品', ['虾饺馅']],
+      ['原料', ['河粉']],
     ])
+  })
+
+  it('自定义分类自成一段，不并进半成品/原料', async () => {
+    const custom = {
+      ...TODAY,
+      entries: [
+        ...TODAY.entries,
+        {
+          id: 4,
+          prep_item_id: 14,
+          item_name: '自制酱',
+          unit: '份',
+          station: 'shulong',
+          position: '熟笼',
+          kind: 'made',
+          category: '酱料',
+          horizon_hours: 24,
+          suggested_qty: 5,
+          final_qty: 5,
+          qty_source: 'suggested',
+          done_at: null,
+          history: [],
+        },
+      ],
+    }
+    api.get.mockImplementation(async (path) => (path === '/api/prep-plan/today' ? custom : {}))
+    const plan = usePrepPlan()
+    await plan.load()
+    plan.activeStation.value = '熟笼'
+
+    expect(plan.groups.value.map((group) => [group.category, group.entries.map((row) => row.item_name)]))
+      .toEqual([
+        ['半成品', ['虾饺馅']],
+        ['原料', ['河粉']],
+        ['酱料', ['自制酱']],
+      ])
   })
 
   it('勾掉的进已做，不进待办', async () => {
@@ -151,40 +193,19 @@ describe('写动作', () => {
 
 
 describe('时间跨度', () => {
-  beforeEach(() => {
-    // 上一个用例可能刚把跨度存进去；这里的每条都想从干净的默认值开始
-    window.localStorage.clear()
-  })
-
-  it('load 带上当前跨度，后端回传的值覆盖本地状态', async () => {
-    api.get.mockImplementation(async (path, params) => {
-      if (path === '/api/prep-plan/today') {
-        return { ...TODAY, window: { ...TODAY.window, horizon_hours: params.hours } }
-      }
-      return {}
-    })
+  it('load 不再带页面级跨度参数：跨度是每个备货品自己的属性', async () => {
     const plan = usePrepPlan()
     await plan.load()
-    expect(api.get).toHaveBeenCalledWith('/api/prep-plan/today', { hours: 24 })
-
-    await plan.setHorizon(72)
-    expect(api.get).toHaveBeenLastCalledWith('/api/prep-plan/today', { hours: 72 })
-    expect(plan.horizonHours.value).toBe(72)
-    expect(window.localStorage.getItem('prepPlanHorizon')).toBe('72')
+    expect(api.get).toHaveBeenCalledWith('/api/prep-plan/today')
+    // 页面级状态与写入口一并退场，避免又长出一个「全局时间」下拉
+    expect(plan.horizonHours).toBeUndefined()
+    expect(plan.setHorizon).toBeUndefined()
   })
 
-  it('不认的值不切、也不落盘', async () => {
+  it('不同品各自带着自己的跨度，原样交给页面', async () => {
     const plan = usePrepPlan()
     await plan.load()
-    await plan.setHorizon(30)
-    expect(plan.horizonHours.value).toBe(24)
-    expect(window.localStorage.getItem('prepPlanHorizon')).toBeNull()
-  })
 
-  it('存了个坏值就回落 24 小时', async () => {
-    window.localStorage.setItem('prepPlanHorizon', 'abc')
-    const plan = usePrepPlan()
-    expect(plan.horizonHours.value).toBe(24)
-    await plan.load()
+    expect(plan.entries.value.map((row) => row.horizon_hours)).toEqual([24, 48, 24])
   })
 })

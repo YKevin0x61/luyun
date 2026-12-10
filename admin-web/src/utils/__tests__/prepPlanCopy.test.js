@@ -35,6 +35,9 @@ const RETIRED = [
   'ALL_STATIONS_LABEL',
   'TODO_COUNT_LABEL',
   'RECOMMENDED_LABEL',
+  'HORIZON_STORAGE_KEY',
+  'horizonTitle',
+  'loadingText',
 ]
 
 describe('prep-plan copy', () => {
@@ -69,19 +72,20 @@ describe('时间跨度文案', () => {
     ])
   })
 
-  it('标题 24 小时说「今天」，其余直说跨度', () => {
-    expect(copy.horizonTitle(24)).toBe('今天')
-    expect(copy.horizonTitle(2)).toBe('未来 2 小时')
-    expect(copy.horizonTitle(48)).toBe('未来 48 小时')
-    expect(copy.horizonTitle(168)).toBe('未来 7 天')
+  it('每行小标直接用该品自己的跨度，缺值回落 24 小时', () => {
+    expect(copy.horizonLabel(2)).toBe('2 小时')
+    expect(copy.horizonLabel(24)).toBe('24 小时')
+    expect(copy.horizonLabel(168)).toBe('7 天')
+    expect(copy.horizonLabel(undefined)).toBe('24 小时')
+    expect(copy.horizonLabel(30)).toBe('24 小时')
   })
 
-  it('页脚口径跟着跨度走，24 小时那句与老文案一字不差', () => {
-    expect(copy.basisHint(24)).toBe(copy.BASIS_HINT)
-    expect(copy.BASIS_HINT).toContain('未来 24 小时要卖多少')
-    expect(copy.basisHint(2)).toContain('未来 2 小时要卖多少')
-    expect(copy.basisHint(168)).toContain('未来 7 天要卖多少')
+  it('页脚按「每个品自己设置的时间跨度」说话，不再承诺统一窗口', () => {
+    expect(copy.basisHint()).toBe(copy.BASIS_HINT)
+    expect(copy.BASIS_HINT).toContain('每项按自己设置的时间跨度')
+    expect(copy.BASIS_HINT).not.toContain('未来 24 小时')
     // 算法口径不变：分位 × 整店水位、再减实物库存
-    expect(copy.basisHint(168)).toContain('近 8 周同星期几的分位量 × 整店水位')
+    expect(copy.BASIS_HINT).toContain('近 8 周同星期几的分位量 × 整店水位')
+    expect(copy.LOADING_TEXT).toContain('每个品的时间跨度')
   })
 })

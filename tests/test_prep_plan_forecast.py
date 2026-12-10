@@ -43,8 +43,9 @@ def _item(
     position="熟笼",
     kind="made",
     prep_item_id=None,
+    horizon_hours=None,
 ):
-    return {
+    item = {
         "prep_item_id": prep_item_id if prep_item_id is not None else next(_IDS),
         "item_name": name,
         "unit": unit,
@@ -52,6 +53,10 @@ def _item(
         "position": position,
         "kind": kind,
     }
+    # 不传就模拟旧调用方：compute_reference 回落到全局 horizon 参数。
+    if horizon_hours is not None:
+        item["horizon_hours"] = horizon_hours
+    return item
 
 
 def _rule(semi, *, unit="份", factor=1.0):
@@ -408,6 +413,47 @@ class HorizonSliceTests(unittest.TestCase):
         # 两段相加：不是拿 48 小时总量再取一次分位
         self.assertEqual(entry["basis"]["quantile_qty"], 30.0)
         self.assertEqual(entry["basis"]["demand_qty"], 30.0)
+
+    def test_each_item_uses_its_own_horizon(self):
+        """同一份清单里混着 2 小时和 48 小时：各算各的窗口，顶层窗口取最长的。"""
+        orders = []
+        for day in CANDIDATES:
+            orders.append(_order(_clock(day, 9), "虾饺皇", 10))  # 9:00–11:00 内
+            orders.append(
+                _order(_clock(day + timedelta(days=1), 9), "虾饺皇", 20)  # 第二天
+            )
+        orders = _pad_volume(orders)
+        payload = _reference(
+            orders,
+            [_item("打烊补做", horizon_hours=2), _item("备两天", horizon_hours=48)],
+            {"虾饺皇": [_rule("打烊补做"), _rule("备两天")]},
+        )
+        short = _entry(payload, "打烊补做")
+        long = _entry(payload, "备两天")
+
+        self.assertEqual(short["horizon_hours"], 2)
+        self.assertEqual(
+            short["window"]["end"], (NOW + timedelta(hours=2)).isoformat()
+        )
+        self.assertEqual(len(short["basis"]["slices"]), 1)
+        self.assertEqual(short["basis"]["demand_qty"], 10.0)
+
+        self.assertEqual(long["horizon_hours"], 48)
+        self.assertEqual(
+            long["window"]["end"], (NOW + timedelta(hours=48)).isoformat()
+        )
+        self.assertEqual(len(long["basis"]["slices"]), 2)
+        self.assertEqual(long["basis"]["demand_qty"], 30.0)
+
+        # 顶层窗口 = 最长的那一格，兼容只读一个 window 的旧调用方
+        self.assertEqual(payload["window"]["horizon_hours"], 48)
+        self.assertEqual(
+            payload["window"]["end"], (NOW + timedelta(hours=48)).isoformat()
+        )
+        self.assertEqual(
+            [entry["item_name"] for entry in payload["entries"]],
+            ["打烊补做", "备两天"],
+        )
 
 
 class StaleFallbackTests(unittest.TestCase):

@@ -8,7 +8,7 @@ import {
   BROKEN_RULE_TEXT,
   COPIED_LABEL,
   COPY_LABEL,
-  HORIZON_OPTIONS,
+  LOADING_TEXT,
   MAJOR_TAG,
   MANUAL_EDIT_REASONS,
   MISSING_RULE_TEXT,
@@ -17,8 +17,6 @@ import {
   STALE_FALLBACK_TEXT,
   basisHint,
   horizonLabel,
-  horizonTitle,
-  loadingText,
 } from '../utils/prepPlanCopy'
 import { buildPrepPlanText } from '../utils/prepPlanText'
 import { WASTAGE_REGISTER_PATH } from '../utils/wastagePaths'
@@ -28,18 +26,16 @@ import { workbenchDocumentTitle } from '../utils/workbenchCopy'
 /**
  * 备货计划（ADR 0117 重建）。
  *
- * 这一页只回答一个问题：**从现在起的未来 N 小时，这个档口还要做多少、还要买多少。**
- * N 由页头的跨度下拉选（2 / 24 / 48 / 72 小时 / 7 天），窗口始终从「现在」起算，
- * 所以同一时刻切到 48 小时看到的是滚动 48 小时，不是「今天 + 明天两个整天」。
+ * 这一页只回答一个问题：**从现在起，这个档口还要做多少、还要买多少。**
+ * 每个备货品按自己在「备货品」页里设置的时间跨度（2 / 24 / 48 / 72 小时 / 7 天）算，
+ * 窗口都从「现在」起算；同一份清单里可以混着不同跨度，所以页头不再写单一终点。
  * 没有「先点刷新」的空态，没有信心 / 裕度 / 风险读数。
  */
 
 const {
   state,
   errorText,
-  windowEnd,
   closed,
-  horizonHours,
   isStaff,
   needsStationPick,
   allStations,
@@ -56,7 +52,6 @@ const {
   setQty,
   pickStation,
   setKind,
-  setHorizon,
   toggleExpand,
 } = usePrepPlan()
 
@@ -69,27 +64,6 @@ const copied = ref(false)
 const title = PREP_PLAN_TITLE
 workbenchDocumentTitle(title)
 
-/** 终点离今天几天：窗口是「现在起 N 小时」，48 小时可能落在明天、也可能后天。 */
-function endDayOffset(iso) {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso))
-  if (!match) return 0
-  const end = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-  const now = new Date()
-  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
-  return Math.round((end - today) / 86400000)
-}
-
-/** 页头那句「现在 → 明天 13:59（未来 24 小时）」。超过后天就写日期，别数「大后天」。 */
-const windowText = computed(() => {
-  if (!windowEnd.value) return ''
-  const clock = windowEnd.value.slice(11, 16)
-  if (!clock) return ''
-  const offset = endDayOffset(windowEnd.value)
-  const day =
-    offset <= 0 ? '今天' : offset === 1 ? '明天' : offset === 2 ? '后天' : windowEnd.value.slice(5, 10).replace('-', '/')
-  return `现在 → ${day} ${clock}（未来 ${horizonLabel(horizonHours.value)}）`
-})
-
 /** 岗位下拉的选项。管理端取这份清单里真有品的档口（文本带上未完成数，
  *  与原来那排胶囊一致）；员工一次只拉得到自己岗位的清单，别的岗位没有可信的
  *  未完成数，就只显示岗位名，不编一个 0 出来。 */
@@ -97,14 +71,6 @@ const stationChoices = computed(() => {
   if (isStaff.value) return allStations.value.map((row) => ({ value: row.id, label: row.label }))
   return stationTabs.value.map((tab) => ({ value: tab.id, label: `${tab.label} ${tab.remaining} 项` }))
 })
-
-const horizonChoices = computed(() =>
-  HORIZON_OPTIONS.map((option) => ({ value: String(option.hours), label: option.label })),
-)
-
-function onHorizonPick(value) {
-  void setHorizon(Number(value))
-}
 
 function onStationPick(value) {
   if (value === activeStation.value) return
@@ -298,8 +264,6 @@ function basisText(entry) {
 
 async function copyList() {
   const text = buildPrepPlanText({
-    windowEnd: windowEnd.value,
-    horizonHours: horizonHours.value,
     stations: stationTabs.value.map((tab) => ({
       stationLabel: tab.label,
       items: groups.value
@@ -318,7 +282,10 @@ async function copyList() {
       void api
         .post('/api/prep-plan/events', {
           kind: 'plan_copied',
-          meta: { horizon_hours: horizonHours.value, station: activeStation.value },
+          meta: {
+            horizons: [...new Set(groups.value.flatMap((group) => group.entries).map((entry) => Number(entry.horizon_hours) || 24))].sort((a, b) => a - b),
+            station: activeStation.value,
+          },
         })
         .catch(() => {})
     }
@@ -341,11 +308,11 @@ watch(activeStation, () => {
     <header class="pp-head">
       <div class="pp-head-main">
         <h1 class="pp-title">
-          {{ horizonTitle(horizonHours) }}参考值
+          备货参考值
           <template v-if="!needsStationPick"><b>{{ remainingCount }}</b> 项</template>
         </h1>
         <p class="pp-sub">
-          {{ windowText }}
+          现在起 · 每项按自己设置的时间跨度算
           <span v-if="doneCount" class="pp-sub-done"> · 已做 {{ doneCount }} 项</span>
         </p>
       </div>
@@ -361,18 +328,8 @@ watch(activeStation, () => {
       </div>
     </header>
 
-    <div class="pp-filters">
-      <div class="pp-field pp-field--horizon">
-        <span class="pp-field-label">时间</span>
-        <LuyunSelect
-          aria-label="参考值时间跨度"
-          :model-value="String(horizonHours)"
-          :options="horizonChoices"
-          @update:model-value="onHorizonPick"
-        />
-      </div>
-
-      <div v-if="stationChoices.length > 1 && !needsStationPick" class="pp-field pp-field--station">
+    <div v-if="stationChoices.length > 1 && !needsStationPick" class="pp-filters">
+      <div class="pp-field pp-field--station">
         <span class="pp-field-label">岗位</span>
         <LuyunSelect
           aria-label="岗位"
@@ -401,11 +358,11 @@ watch(activeStation, () => {
       </div>
     </section>
 
-    <p v-else-if="state === 'loading'" class="pp-empty">{{ loadingText(horizonHours) }}</p>
+    <p v-else-if="state === 'loading'" class="pp-empty">{{ LOADING_TEXT }}</p>
     <p v-else-if="!groups.length" class="pp-empty">今天不用做。</p>
 
     <template v-else>
-      <section v-for="group in groups" :key="group.kind" class="pp-group">
+      <section v-for="group in groups" :key="group.category" class="pp-group">
         <h2 class="pp-group-title">{{ group.label }}</h2>
         <ul class="pp-rows">
           <li
@@ -424,6 +381,7 @@ watch(activeStation, () => {
                  只有点数字（穿透到行上）才开」。按钮自己停掉冒泡，每条路径就只toggle一次。 -->
             <button type="button" class="pp-row-main" @click.stop="toggleExpand(entry)">
               <span class="pp-name">{{ entry.item_name }}</span>
+              <i class="pp-horizon">{{ horizonLabel(entry.horizon_hours) }}</i>
               <i v-if="entry.basis?.is_major" class="pp-major">{{ MAJOR_TAG }}</i>
               <i v-if="entry.basis?.status === 'broken_rule'" class="pp-broken">配方没接上</i>
               <span class="pp-caret" aria-hidden="true">{{ expandedId === entry.id ? '▾' : '▸' }}</span>
@@ -531,6 +489,7 @@ watch(activeStation, () => {
               <div v-if="!isStaff" class="pp-actions">
                 <router-link class="pp-act" :to="{ path: PREP_RULES_PATH, query: { q: entry.item_name } }">改配方系数</router-link>
                 <button
+                  v-if="entry.category === '半成品' || entry.category === '原料'"
                   type="button"
                   class="pp-act"
                   @click="setKind(entry, entry.kind === 'made' ? 'bought' : 'made')"
@@ -562,7 +521,7 @@ watch(activeStation, () => {
       </section>
 
       <footer class="pp-foot">
-        <span class="pp-muted">{{ basisHint(horizonHours) }}</span>
+        <span class="pp-muted">{{ basisHint() }}</span>
       </footer>
     </template>
   </div>
@@ -746,6 +705,20 @@ watch(activeStation, () => {
   font-size: var(--fs-11, 11px);
   font-style: normal;
   color: var(--warn);
+}
+
+/* 时间跨度小标：每行都标，师傅不用点开就能核对这个品按多长窗口算。虚线框比
+   实心的大品标记更轻，不跟品名抢排版权重；数字仍由后端按该行自己的跨度算。 */
+.pp-horizon {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border: 1px dashed var(--line-control);
+  border-radius: 4px;
+  color: var(--ink-faint);
+  font-size: var(--fs-11, 11px);
+  font-style: normal;
+  line-height: 16px;
+  white-space: nowrap;
 }
 
 /* 大品标记：只标「这一档取的是 p60」，不参与排版权重 —— 它解释数字为什么偏高，
@@ -963,8 +936,7 @@ watch(activeStation, () => {
   text-align: center;
 }
 
-/* 时间 / 岗位：页头下面一组并排的下拉。手机上也并排 —— 两个控件都短，
-   折成一上一下会多占一行，师傅得往下划才看得到清单。
+/* 岗位：页头下面的下拉（时间跨度已经改成每个备货品自己的属性，这里不再有「时间」）。
    下拉本体是自绘的 components/ui/LuyunSelect.vue：原生 select 的系统弹层是深灰底
    白字，跟这套纸色主题不搭。 */
 .pp-filters {

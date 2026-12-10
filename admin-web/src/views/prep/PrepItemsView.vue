@@ -4,17 +4,18 @@ import { api } from '../../api/client'
 import { workbenchDocumentTitle } from '../../utils/workbenchCopy'
 import LuyunSelect from '../../components/ui/LuyunSelect.vue'
 import LuyunCheckbox from '../../components/ui/LuyunCheckbox.vue'
+import { HORIZON_OPTIONS, horizonLabel } from '../../utils/prepPlanCopy'
 
 /**
  * 备货品主数据（2026-10-27）。
  *
  * 备货计划按「备货品」出清单、换算规则按「备货品」算系数，但主数据本身一直只能从
  * 数据管理那张裸表里改。这一页补上维护面：列表（含停用的品）+ 就地编辑
- * 名称 / 单位 / 岗位 / 半成品·原料 / 备注 / 启用。
+ * 名称 / 单位 / 岗位 / 分类 / 时间跨度 / 备注 / 启用。
  *
- * 两条字段都是派生的、不让人填第二遍：
- *   · 归属（半成品 / 原料）就是 `kind`，`category` 由后端跟着派生；
- *   · 岗位决定档口（`POSITION_STATION_MAP`），档口也不单独填。
+ * 分类是用户可见的那一个下拉：内置「半成品 / 原料」决定计算口径（`kind`），
+ * 自定义分类保留该品原来的 `kind`。岗位决定档口（`POSITION_STATION_MAP`），
+ * 档口也不单独填。
  */
 
 workbenchDocumentTitle('备货品')
@@ -22,11 +23,12 @@ workbenchDocumentTitle('备货品')
 const KIND_LABEL = { made: '半成品', bought: '原料' }
 
 const items = ref([])
+const categories = ref([])
 const loading = ref(true)
 const errorText = ref('')
 const keyword = ref('')
 const positionFilter = ref('')
-const kindFilter = ref('')
+const categoryFilter = ref('')
 const statusFilter = ref('')
 // 「没有换算规则」是个可点的筛选：手机档把规则数列收掉了，缺口只能靠这个入口找。
 const missingOnly = ref(false)
@@ -36,12 +38,26 @@ const form = reactive({
   item_name: '',
   unit: '',
   position: '',
-  kind: 'made',
+  category: '半成品',
+  horizon_hours: '24',
   active: true,
   notes: '',
 })
 const saving = ref(false)
 const formError = ref('')
+
+// 编辑弹窗里就地新建分类：不打断当前保存流程，建完直接把新名字选上。
+const newCategoryOpen = ref(false)
+const newCategoryName = ref('')
+const creatingCategory = ref(false)
+const categoryError = ref('')
+
+// 分类管理弹窗：内置分类只读；自定义分类可改名、调顺序、停用，有品在用时不能删。
+const managingCategories = ref(false)
+const categoryDrafts = ref([])
+const categoryBusyId = ref(null)
+const categoryManagerError = ref('')
+const managerNewName = ref('')
 
 const positions = computed(() => {
   const seen = new Set()
@@ -59,15 +75,56 @@ const positionFormChoices = computed(() => [
   { value: '', label: '— 未定 —' },
   ...positions.value.map((position) => ({ value: position, label: position })),
 ])
-const kindFilterChoices = [
-  { value: '', label: '全部归属' },
-  { value: 'made', label: '半成品' },
-  { value: 'bought', label: '原料' },
-]
-const kindFormChoices = [
-  { value: 'made', label: '半成品' },
-  { value: 'bought', label: '原料' },
-]
+// 分类选项以分类表为准；表还没读到时至少给出内置两类，编辑弹窗不至于空着。
+// 停用的分类只在「当前就选着它」时可保留，别的品不能改选过去。
+const categoryNames = computed(() => {
+  const names = []
+  const seen = new Set()
+  const add = (name) => {
+    const value = String(name || '').trim()
+    if (!value || seen.has(value)) return
+    seen.add(value)
+    names.push(value)
+  }
+  for (const row of categories.value) add(row.name)
+  for (const row of items.value) add(row.category || KIND_LABEL[row.kind])
+  return names
+})
+const categoryFilterChoices = computed(() => [
+  { value: '', label: '全部分类' },
+  ...categoryNames.value.map((name) => ({ value: name, label: name })),
+])
+const categoryFormChoices = computed(() => {
+  const rows = categories.value.length
+    ? categories.value
+    : [
+        { name: '半成品', active: true },
+        { name: '原料', active: true },
+      ]
+  const options = rows.map((row) => ({
+    value: row.name,
+    label: row.active ? row.name : `${row.name}（已停用）`,
+    disabled: !row.active && row.name !== form.category,
+  }))
+  for (const name of categoryNames.value) {
+    if (!options.some((option) => option.value === name)) {
+      options.push({ value: name, label: name })
+    }
+  }
+  if (form.category && !options.some((option) => option.value === form.category)) {
+    options.push({
+      value: form.category,
+      label: `${form.category}（已停用）`,
+      disabled: true,
+    })
+  }
+  return options
+})
+// 时间跨度按字符串进出：LuyunSelect 的 modelValue 与选项 value 要同一个类型。
+const horizonFormChoices = HORIZON_OPTIONS.map((option) => ({
+  value: String(option.hours),
+  label: option.label,
+}))
 const statusFilterChoices = [
   { value: '', label: '全部状态' },
   { value: 'active', label: '在用' },
@@ -85,7 +142,8 @@ const filtered = computed(() => {
   return items.value.filter((row) => {
     if (text && !row.item_name.toLowerCase().includes(text)) return false
     if (positionFilter.value && (row.position || '') !== positionFilter.value) return false
-    if (kindFilter.value && row.kind !== kindFilter.value) return false
+    const rowCategory = row.category || KIND_LABEL[row.kind] || ''
+    if (categoryFilter.value && rowCategory !== categoryFilter.value) return false
     if (statusFilter.value === 'active' && !row.active) return false
     if (statusFilter.value === 'inactive' && row.active) return false
     if (missingOnly.value && row.rule_count) return false
@@ -93,8 +151,8 @@ const filtered = computed(() => {
   })
 })
 
-async function load() {
-  loading.value = true
+async function load({ silent = false } = {}) {
+  if (!silent) loading.value = true
   errorText.value = ''
   try {
     const data = await api.get('/api/semi-rules/prep-items/manage')
@@ -102,8 +160,24 @@ async function load() {
   } catch (err) {
     errorText.value = err.message || '备货品清单读不出来'
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
+}
+
+async function loadCategories() {
+  try {
+    const data = await api.get('/api/semi-rules/prep-item-categories', {
+      include_inactive: true,
+    })
+    categories.value = data.categories || []
+  } catch (err) {
+    // 分类表读不到时还可用内置两类，页面不至于打不开；错误留在分类管理里看。
+    categoryError.value = err.message || '分类读不出来'
+  }
+}
+
+async function reloadAll() {
+  await Promise.all([load({ silent: true }), loadCategories()])
 }
 
 function startEdit(row) {
@@ -111,10 +185,14 @@ function startEdit(row) {
   form.item_name = row.item_name
   form.unit = row.unit
   form.position = row.position
-  form.kind = row.kind
+  form.category = row.category || KIND_LABEL[row.kind] || '半成品'
+  form.horizon_hours = String(row.horizon_hours || 24)
   form.active = row.active
   form.notes = row.notes
   formError.value = ''
+  newCategoryOpen.value = false
+  newCategoryName.value = ''
+  categoryError.value = ''
 }
 
 function closeEdit() {
@@ -151,6 +229,11 @@ async function save() {
     formError.value = '名称不能为空'
     return
   }
+  const category = form.category.trim()
+  if (!category) {
+    formError.value = '分类不能为空'
+    return
+  }
   saving.value = true
   formError.value = ''
   try {
@@ -158,7 +241,8 @@ async function save() {
       item_name: name,
       unit: form.unit.trim(),
       position: form.position,
-      kind: form.kind,
+      category,
+      horizon_hours: Number(form.horizon_hours),
       active: form.active,
       notes: form.notes.trim(),
     })
@@ -172,7 +256,138 @@ async function save() {
   }
 }
 
-onMounted(load)
+/** 新建分类的公共路径：POST 成功后立刻刷新分类选项，调用方负责选中它。 */
+async function addCategory(name) {
+  const data = await api.post('/api/semi-rules/prep-item-categories', { name })
+  await loadCategories()
+  return data.category
+}
+
+async function createCategory() {
+  const name = newCategoryName.value.trim()
+  if (!name) {
+    categoryError.value = '分类名称不能为空'
+    return
+  }
+  creatingCategory.value = true
+  categoryError.value = ''
+  try {
+    const category = await addCategory(name)
+    form.category = category?.name || name
+    newCategoryOpen.value = false
+    newCategoryName.value = ''
+  } catch (err) {
+    categoryError.value = err.message || '新建分类失败'
+  } finally {
+    creatingCategory.value = false
+  }
+}
+
+async function openCategoryManager() {
+  if (!categories.value.length) await loadCategories()
+  categoryDrafts.value = categories.value.map((row) => ({
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    is_builtin: Boolean(row.is_builtin),
+    active: Boolean(row.active),
+    usage_count: Number(row.usage_count) || 0,
+    sort_order: Number(row.sort_order) || 0,
+    draft_name: row.name,
+    draft_sort: String(row.sort_order ?? 100),
+  }))
+  managerNewName.value = ''
+  categoryManagerError.value = ''
+  managingCategories.value = true
+}
+
+async function saveCategoryDraft(row) {
+  if (row.is_builtin || categoryBusyId.value) return
+  const name = row.draft_name.trim()
+  if (!name) {
+    categoryManagerError.value = '分类名称不能为空'
+    return
+  }
+  const sort = Number(row.draft_sort)
+  if (!Number.isInteger(sort) || sort < 0) {
+    categoryManagerError.value = '排序要填 0 或正整数'
+    return
+  }
+  const patch = {}
+  if (name !== row.name) patch.name = name
+  if (sort !== row.sort_order) patch.sort_order = sort
+  if (!Object.keys(patch).length) return
+  categoryBusyId.value = row.id
+  categoryManagerError.value = ''
+  try {
+    await api.patch(`/api/semi-rules/prep-item-categories/${row.id}`, patch)
+    await reloadAll()
+    await openCategoryManager()
+  } catch (err) {
+    categoryManagerError.value = err.message || '保存分类失败'
+  } finally {
+    categoryBusyId.value = null
+  }
+}
+
+async function toggleCategory(row) {
+  if (row.is_builtin || categoryBusyId.value) return
+  categoryBusyId.value = row.id
+  categoryManagerError.value = ''
+  try {
+    await api.patch(`/api/semi-rules/prep-item-categories/${row.id}`, {
+      active: !row.active,
+    })
+    await reloadAll()
+    await openCategoryManager()
+  } catch (err) {
+    categoryManagerError.value = err.message || '改分类状态失败'
+  } finally {
+    categoryBusyId.value = null
+  }
+}
+
+async function deleteCategory(row) {
+  if (row.is_builtin || row.usage_count || categoryBusyId.value) return
+  const ok = window.confirm(`删除分类「${row.name}」？`)
+  if (!ok) return
+  categoryBusyId.value = row.id
+  categoryManagerError.value = ''
+  try {
+    await api.delete(`/api/semi-rules/prep-item-categories/${row.id}`)
+    await reloadAll()
+    await openCategoryManager()
+  } catch (err) {
+    categoryManagerError.value = err.message || '删除分类失败'
+  } finally {
+    categoryBusyId.value = null
+  }
+}
+
+async function createCategoryFromManager() {
+  const name = managerNewName.value.trim()
+  if (!name) {
+    categoryManagerError.value = '分类名称不能为空'
+    return
+  }
+  creatingCategory.value = true
+  categoryManagerError.value = ''
+  try {
+    await addCategory(name)
+    managerNewName.value = ''
+    await reloadAll()
+    await openCategoryManager()
+  } catch (err) {
+    categoryManagerError.value = err.message || '新建分类失败'
+  } finally {
+    creatingCategory.value = false
+  }
+}
+
+onMounted(() => {
+  void load()
+  void loadCategories()
+})
 </script>
 
 <template>
@@ -193,10 +408,15 @@ onMounted(load)
             :title="missingOnly ? '取消筛选，看全部备货品' : '只看没有换算规则的备货品（列表里只留这些）'"
             @click="missingOnly = !missingOnly"
           >没有换算规则 {{ counts.unused }} 个</button>
-          · 名称、单位、岗位改在这一页，备货计划和换算规则都读它
+          · 名称、单位、岗位、分类、时间跨度改在这一页，备货计划和换算规则都读它
         </p>
       </div>
-      <button type="button" class="pi-refresh" @click="load">刷新</button>
+      <div class="pi-head-actions">
+        <button type="button" class="pi-refresh" @click="openCategoryManager">
+          分类管理
+        </button>
+        <button type="button" class="pi-refresh" @click="load">刷新</button>
+      </div>
     </header>
 
     <div class="pi-toolbar">
@@ -216,9 +436,9 @@ onMounted(load)
       </div>
       <div class="pi-filter-wrap pi-filter-wrap-sm">
         <LuyunSelect
-          v-model="kindFilter"
-          aria-label="按归属筛选"
-          :options="kindFilterChoices"
+          v-model="categoryFilter"
+          aria-label="按分类筛选"
+          :options="categoryFilterChoices"
         />
       </div>
       <div class="pi-filter-wrap pi-filter-wrap-sm">
@@ -239,7 +459,10 @@ onMounted(load)
         <button type="button" class="pi-row-main" @click="startEdit(row)">
           <span class="pi-name">{{ row.item_name }}</span>
           <span class="pi-meta">
-            {{ row.position || '未定岗位' }} · {{ KIND_LABEL[row.kind] || row.kind }}
+            {{ row.position || '未定岗位' }} · {{ row.category || KIND_LABEL[row.kind] || row.kind }}
+            <i class="pi-horizon" :class="{ 'is-wide': Number(row.horizon_hours) !== 24 }">
+              {{ horizonLabel(row.horizon_hours) }}
+            </i>
           </span>
         </button>
         <span class="pi-unit">{{ row.unit || '—' }}</span>
@@ -274,16 +497,47 @@ onMounted(load)
             <LuyunSelect v-model="form.position" aria-label="岗位" :options="positionFormChoices" />
           </label>
         </div>
-        <div class="pi-field-row">
-          <label class="pi-field">
-            <span>半成品 / 原料</span>
-            <LuyunSelect v-model="form.kind" aria-label="半成品 / 原料" :options="kindFormChoices" />
-          </label>
-          <label class="pi-field pi-check">
-            <LuyunCheckbox v-model="form.active" />
-            <span>在用</span>
-          </label>
+        <div class="pi-field">
+          <span>分类</span>
+          <div class="pi-cat-row">
+            <div class="pi-cat-select">
+              <LuyunSelect v-model="form.category" aria-label="分类" :options="categoryFormChoices" />
+            </div>
+            <button type="button" class="pi-cat-new" @click="newCategoryOpen = !newCategoryOpen">
+              {{ newCategoryOpen ? '收起' : '+ 新分类' }}
+            </button>
+          </div>
+          <div v-if="newCategoryOpen" class="pi-new-cat">
+            <input
+              v-model="newCategoryName"
+              class="pi-input"
+              type="text"
+              placeholder="新分类名称"
+              @keyup.enter.prevent="createCategory"
+            >
+            <button
+              type="button"
+              class="pi-cat-create"
+              :disabled="creatingCategory"
+              @click="createCategory"
+            >
+              {{ creatingCategory ? '添加中…' : '添加' }}
+            </button>
+          </div>
+          <p v-if="categoryError" class="pi-error" role="status">{{ categoryError }}</p>
         </div>
+        <label class="pi-field pi-check">
+          <LuyunCheckbox v-model="form.active" />
+          <span>在用</span>
+        </label>
+        <label class="pi-field">
+          <span>时间跨度</span>
+          <LuyunSelect
+            v-model="form.horizon_hours"
+            aria-label="时间跨度"
+            :options="horizonFormChoices"
+          />
+        </label>
         <label class="pi-field">
           <span>备注</span>
           <input v-model="form.notes" class="pi-input" type="text" placeholder="选填">
@@ -301,6 +555,85 @@ onMounted(load)
           <button type="button" class="pi-cancel" @click="closeEdit">取消</button>
         </footer>
       </form>
+    </div>
+
+    <div v-if="managingCategories" class="pi-mask" @click.self="managingCategories = false">
+      <section class="pi-sheet pi-sheet-wide" role="dialog" aria-label="分类管理">
+        <header class="pi-sheet-head">
+          <h2>分类管理</h2>
+          <button type="button" class="pi-close" aria-label="关闭" @click="managingCategories = false">×</button>
+        </header>
+        <p class="pi-cat-hint">
+          内置「半成品 / 原料」不能改名、停用或删除。自定义分类可改名、调顺序、停用；
+          有备货品在用的分类不能删，先把那些品换到别的分类。
+        </p>
+        <div class="pi-new-cat">
+          <input
+            v-model="managerNewName"
+            class="pi-input"
+            type="text"
+            placeholder="新分类名称"
+            @keyup.enter.prevent="createCategoryFromManager"
+          >
+          <button
+            type="button"
+            class="pi-cat-create"
+            :disabled="creatingCategory"
+            @click="createCategoryFromManager"
+          >
+            {{ creatingCategory ? '添加中…' : '新建分类' }}
+          </button>
+        </div>
+        <ul class="pi-cat-manage">
+          <li v-for="row in categoryDrafts" :key="row.id" class="pi-cat-manage-row">
+            <input
+              v-model="row.draft_name"
+              class="pi-input pi-cat-manage-name"
+              type="text"
+              :disabled="row.is_builtin || categoryBusyId === row.id"
+              :aria-label="`${row.name}的名称`"
+            >
+            <input
+              v-model="row.draft_sort"
+              class="pi-input pi-cat-manage-sort"
+              type="number"
+              min="0"
+              :disabled="row.is_builtin || categoryBusyId === row.id"
+              :aria-label="`${row.name}的排序`"
+            >
+            <span class="pi-cat-manage-use">{{ row.usage_count }} 个在用</span>
+            <span v-if="row.is_builtin" class="pi-cat-manage-badge">内置</span>
+            <span v-else class="pi-cat-manage-badge" :class="{ 'is-off': !row.active }">
+              {{ row.active ? '在用' : '已停用' }}
+            </span>
+            <div class="pi-cat-manage-actions">
+              <button
+                type="button"
+                class="pi-cat-manage-btn"
+                :disabled="row.is_builtin || categoryBusyId === row.id"
+                @click="saveCategoryDraft(row)"
+              >保存</button>
+              <button
+                type="button"
+                class="pi-cat-manage-btn"
+                :disabled="row.is_builtin || categoryBusyId === row.id"
+                @click="toggleCategory(row)"
+              >{{ row.active ? '停用' : '启用' }}</button>
+              <button
+                type="button"
+                class="pi-cat-manage-btn is-danger"
+                :disabled="row.is_builtin || row.usage_count > 0 || categoryBusyId === row.id"
+                :title="row.usage_count ? '先把用这个分类的备货品换掉' : ''"
+                @click="deleteCategory(row)"
+              >删除</button>
+            </div>
+          </li>
+        </ul>
+        <p v-if="categoryManagerError" class="pi-error" role="status">{{ categoryManagerError }}</p>
+        <footer class="pi-sheet-foot">
+          <button type="button" class="pi-cancel" @click="managingCategories = false">关闭</button>
+        </footer>
+      </section>
     </div>
   </div>
 </template>
@@ -375,6 +708,12 @@ onMounted(load)
 .pi-gap.is-on {
   color: var(--warn);
   text-decoration-thickness: 2px;
+}
+
+.pi-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2, 8px);
 }
 
 .pi-refresh {
@@ -466,6 +805,22 @@ onMounted(load)
   color: var(--ink-faint);
 }
 
+/* 时间跨度：默认 24 小时是常态，跟 meta 同色；改成别的档才用警示色，一眼看得出
+   这个品不是按一天的量备的。 */
+.pi-horizon {
+  margin-left: 4px;
+  padding: 0 4px;
+  border: 1px dashed var(--line-control);
+  border-radius: 4px;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.pi-horizon.is-wide {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
 .pi-unit {
   font-size: var(--fs-13, 13px);
   color: var(--ink-dim);
@@ -555,6 +910,10 @@ onMounted(load)
   background: var(--surface-0);
 }
 
+.pi-sheet-wide {
+  max-width: 760px;
+}
+
 .pi-sheet-head {
   display: flex;
   align-items: center;
@@ -608,6 +967,135 @@ onMounted(load)
 .pi-check span {
   font-size: var(--fs-13, 13px);
   color: var(--ink);
+}
+
+/* 分类下拉与「+ 新分类」并排：下拉占满剩余宽度，按钮保持 44px 点击区。 */
+.pi-cat-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2, 8px);
+}
+
+.pi-cat-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pi-cat-new,
+.pi-cat-create {
+  flex: none;
+  min-height: 44px;
+  padding: 0 12px;
+  border: var(--edge-w, 2px) solid var(--edge);
+  border-radius: var(--r-1, 8px);
+  background: var(--surface-2);
+  color: var(--ink-dim);
+  font-size: var(--fs-12, 12px);
+}
+
+.pi-cat-create {
+  border-color: var(--action);
+  background: var(--action);
+  color: var(--action-ink);
+  font-weight: 600;
+}
+
+.pi-cat-create[disabled] {
+  opacity: 0.6;
+}
+
+.pi-new-cat {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2, 8px);
+  margin-top: 6px;
+}
+
+.pi-new-cat .pi-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pi-cat-hint {
+  margin: 0;
+  color: var(--ink-faint);
+  font-size: var(--fs-12, 12px);
+  line-height: 1.5;
+}
+
+.pi-cat-manage {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pi-cat-manage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2, 8px);
+  padding: var(--sp-2, 8px) 0;
+  border-bottom: 1px solid var(--line-control);
+}
+
+.pi-cat-manage-name {
+  flex: 1 1 160px;
+  min-width: 120px;
+}
+
+.pi-cat-manage-sort {
+  flex: none;
+  width: 76px;
+}
+
+.pi-cat-manage-use {
+  flex: none;
+  min-width: 64px;
+  color: var(--ink-faint);
+  font-size: var(--fs-11, 11px);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.pi-cat-manage-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--r-full, 999px);
+  background: var(--action-soft);
+  color: var(--action);
+  font-size: var(--fs-11, 11px);
+}
+
+.pi-cat-manage-badge.is-off {
+  border: 1px solid var(--line-control);
+  background: none;
+  color: var(--ink-faint);
+}
+
+.pi-cat-manage-actions {
+  display: flex;
+  flex: none;
+  gap: var(--sp-2, 8px);
+}
+
+.pi-cat-manage-btn {
+  flex: none;
+  min-height: 44px;
+  padding: 0 10px;
+  border: var(--edge-w, 2px) solid var(--edge);
+  border-radius: var(--r-1, 8px);
+  background: var(--surface-2);
+  color: var(--ink-dim);
+  font-size: var(--fs-12, 12px);
+}
+
+.pi-cat-manage-btn.is-danger {
+  border-color: var(--wb-danger-a45);
+  color: var(--danger-bright);
+}
+
+.pi-cat-manage-btn[disabled] {
+  opacity: 0.45;
 }
 
 .pi-input {
@@ -687,6 +1175,25 @@ onMounted(load)
 
   .pi-rules {
     display: none;
+  }
+
+  /* 分类管理在窄屏上把名称、排序、用量和状态压进第一行，按钮换到第二行；
+     否则「内置」徽标会被挤到按钮那一行，读数和使用数分家。 */
+  .pi-cat-manage-name {
+    flex: 1 1 100px;
+    min-width: 0;
+  }
+
+  .pi-cat-manage-sort {
+    width: 64px;
+  }
+
+  .pi-cat-manage-use {
+    min-width: 52px;
+  }
+
+  .pi-cat-manage-badge {
+    padding: 2px 6px;
   }
 }
 </style>

@@ -2,63 +2,63 @@ import { describe, expect, it } from 'vitest'
 import { buildPrepPlanText } from '../prepPlanText.js'
 
 describe('复制清单', () => {
-  it('按档口列出品名与数量', () => {
+  it('按档口列出品名与数量，每行带该品自己的时间跨度', () => {
     const text = buildPrepPlanText({
-      windowEnd: '2026-10-22T21:30:00+08:00',
       stations: [
         {
           stationLabel: '熟笼',
           items: [
-            { item_name: '虾饺馅', final_qty: 80, unit: '份' },
-            { item_name: '河粉', final_qty: 20, unit: '斤' },
+            { item_name: '虾饺馅', final_qty: 80, unit: '份', horizon_hours: 24 },
+            { item_name: '河粉', final_qty: 20, unit: '斤', horizon_hours: 48 },
           ],
         },
       ],
       closed: false,
     })
 
-    expect(text).toContain('【备货计划】现在 → 21:30')
+    expect(text).toContain('【备货计划】现在起')
     expect(text).toContain('【熟笼】')
-    expect(text).toContain('虾饺馅  80份')
-    expect(text).toContain('河粉  20斤')
+    expect(text).toContain('虾饺馅  80份 · 24 小时')
+    expect(text).toContain('河粉  20斤 · 48 小时')
+    // 页头不再承诺统一终点
+    expect(text).not.toContain('现在 →')
   })
 
-  it('数量为 0 的写「不用做」', () => {
+  it('数量为 0 的写「不用做」，跨度也照写', () => {
     const text = buildPrepPlanText({
-      windowEnd: '2026-10-22T21:30:00+08:00',
       stations: [
-        { stationLabel: '熟笼', items: [{ item_name: '虾饺馅', final_qty: 0, unit: '份' }] },
+        {
+          stationLabel: '熟笼',
+          items: [{ item_name: '虾饺馅', final_qty: 0, unit: '份', horizon_hours: 24 }],
+        },
       ],
       closed: false,
     })
-    expect(text).toContain('虾饺馅  不用做')
+    expect(text).toContain('虾饺馅  不用做 · 24 小时')
   })
 
-  it('长跨度带上终点日期，否则群里分不清是哪天的 13:59', () => {
+  it('同一份清单混着不同跨度，各写各的，不折算到同一个窗口', () => {
     const text = buildPrepPlanText({
-      windowEnd: '2026-10-29T13:59:00+08:00',
-      horizonHours: 168,
-      stations: [{ stationLabel: '熟笼', items: [{ item_name: '虾饺馅', final_qty: 560, unit: '份' }] }],
+      stations: [
+        {
+          stationLabel: '熟笼',
+          items: [
+            { item_name: '打烊补做', final_qty: 10, unit: '份', horizon_hours: 2 },
+            { item_name: '备两天', final_qty: 560, unit: '份', horizon_hours: 48 },
+            { item_name: '备一周', final_qty: 900, unit: '份', horizon_hours: 168 },
+          ],
+        },
+      ],
       closed: false,
     })
 
-    expect(text.split('\n')[0]).toBe('【备货计划】未来 7 天 · 现在 → 10/29 13:59')
-    expect(text).toContain('虾饺馅  560份')
-  })
-
-  it('48 小时也是同样的写法', () => {
-    const text = buildPrepPlanText({
-      windowEnd: '2026-10-24T13:59:00+08:00',
-      horizonHours: 48,
-      stations: [],
-      closed: false,
-    })
-    expect(text.split('\n')[0]).toBe('【备货计划】未来 48 小时 · 现在 → 10/24 13:59')
+    expect(text).toContain('打烊补做  10份 · 2 小时')
+    expect(text).toContain('备两天  560份 · 48 小时')
+    expect(text).toContain('备一周  900份 · 7 天')
   })
 
   it('半成品写整份，原料写小数', () => {
     const text = buildPrepPlanText({
-      windowEnd: '2026-10-22T21:30:00+08:00',
       stations: [
         {
           stationLabel: '熟笼',
@@ -76,16 +76,12 @@ describe('复制清单', () => {
   })
 
   it('打烊后只给一句话', () => {
-    const text = buildPrepPlanText({ windowEnd: '', stations: [], closed: true })
+    const text = buildPrepPlanText({ stations: [], closed: true })
     expect(text).toContain('今天已打烊')
   })
 
   it('没有品时说今天不用做', () => {
-    const text = buildPrepPlanText({
-      windowEnd: '2026-10-22T21:30:00+08:00',
-      stations: [],
-      closed: false,
-    })
+    const text = buildPrepPlanText({ stations: [], closed: false })
     expect(text).toContain('今天不用做')
   })
 })

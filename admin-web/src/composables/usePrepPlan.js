@@ -1,25 +1,10 @@
 import { computed, ref } from 'vue'
 import { api } from '../api/client'
-import {
-  DEFAULT_HORIZON_HOURS,
-  HORIZON_OPTIONS,
-  HORIZON_STORAGE_KEY,
-} from '../utils/prepPlanCopy'
-
-/** 上次选的参考值跨度（2 / 24 / 48 / 72 / 168 小时）。存不下来就回落 24 小时。 */
-function readStoredHorizon() {
-  try {
-    const value = Number(window.localStorage.getItem(HORIZON_STORAGE_KEY))
-    return HORIZON_OPTIONS.some((row) => row.hours === value) ? value : DEFAULT_HORIZON_HOURS
-  } catch {
-    return DEFAULT_HORIZON_HOURS
-  }
-}
 
 /** 备货计划（ADR 0117）的读路径与几个写动作。
  *
  *  进页面就要出清单（不再有「先点刷新」的空态）：`load()` 一进来就跑，
- *  后端按「现在起 N 小时」现算（N 由页面上的跨度胶囊给），勾选与手改落在当日计划里。
+ *  后端按每个备货品自己的时间跨度现算，勾选与手改落在当日计划里。
  */
 export function usePrepPlan() {
   const state = ref('idle') // idle | loading | ready | error
@@ -28,8 +13,6 @@ export function usePrepPlan() {
   const windowStart = ref('')
   const windowEnd = ref('')
   const closed = ref(false)
-  /** 参考值覆盖的时间跨度（小时）。切换只改这一个数，其余口径全在后端同一套算法里。 */
-  const horizonHours = ref(readStoredHorizon())
   const entries = ref([])
   const missingRule = ref([])
   const isStaff = ref(false)
@@ -88,19 +71,21 @@ export function usePrepPlan() {
   const todoInStation = computed(() => activeEntries.value.filter((entry) => !entry.done_at))
   const doneInStation = computed(() => activeEntries.value.filter((entry) => entry.done_at))
 
-  /** 档口内两段：半成品 / 原料（顺序由后端给：按建议量降序）。
-   *  展示用「半成品 / 原料」；落库仍是 kind = made / bought（历史枚举，不为改文案迁库）。 */
-  const groups = computed(() =>
-    [
-      { kind: 'made', label: '半成品' },
-      { kind: 'bought', label: '原料' },
-    ]
-      .map((group) => ({
-        ...group,
-        entries: todoInStation.value.filter((entry) => entry.kind === group.kind),
-      }))
-      .filter((group) => group.entries.length),
-  )
+  /** 档口内按分类分段（分类顺序与每段内的排序都由后端给）：
+   *  同分类、同时间跨度按参考值降序，分类之间按分类表的 sort_order。
+   *  自定义分类在 entry 上就是 category；老数据没有 category 时按 kind 兜底。 */
+  const groups = computed(() => {
+    const grouped = new Map()
+    for (const entry of todoInStation.value) {
+      const category =
+        entry.category || (entry.kind === 'bought' ? '原料' : '半成品')
+      if (!grouped.has(category)) {
+        grouped.set(category, { category, label: category, entries: [] })
+      }
+      grouped.get(category).entries.push(entry)
+    }
+    return [...grouped.values()]
+  })
 
   const remainingCount = computed(() => remainingEntries.value.length)
 
@@ -112,9 +97,6 @@ export function usePrepPlan() {
     windowStart.value = data.window?.start || ''
     windowEnd.value = data.window?.end || ''
     closed.value = Boolean(data.window?.closed)
-    const echoed = Number(data.window?.horizon_hours)
-    // 后端会把实际用的跨度回传：老接口不认这个参数时它是 24，此时不能把用户的选择改掉
-    if (HORIZON_OPTIONS.some((row) => row.hours === echoed)) horizonHours.value = echoed
     entries.value = data.entries || []
     stationOptions.value = Array.isArray(data.stations) ? data.stations : []
     missingRule.value = data.missing_rule || []
@@ -134,26 +116,13 @@ export function usePrepPlan() {
     try {
       // 先问清单再决定要不要拉管理端档口：员工会话调 `/api/stations` 是 401，
       // 而后端已经把「全部后厨档口」随清单下发，员工那一档不需要那条接口。
-      const data = await api.get('/api/prep-plan/today', { hours: horizonHours.value })
+      const data = await api.get('/api/prep-plan/today')
       applyPayload(data)
       state.value = 'ready'
     } catch (err) {
       state.value = 'error'
       errorText.value = err.message || '清单读不出来'
     }
-  }
-
-  /** 切换时间跨度：记住选择，再按新跨度重拉一份。 */
-  async function setHorizon(hours) {
-    const next = Number(hours)
-    if (!HORIZON_OPTIONS.some((row) => row.hours === next) || next === horizonHours.value) return
-    horizonHours.value = next
-    try {
-      window.localStorage.setItem(HORIZON_STORAGE_KEY, String(next))
-    } catch {
-      // 隐私模式写不进 localStorage：本次照样生效，下次回落默认值
-    }
-    await load()
   }
 
   function replaceEntry(patch) {
@@ -234,7 +203,6 @@ export function usePrepPlan() {
     windowStart,
     windowEnd,
     closed,
-    horizonHours,
     entries,
     missingRule,
     isStaff,
@@ -254,7 +222,6 @@ export function usePrepPlan() {
     setQty,
     pickStation,
     setKind,
-    setHorizon,
     requestStationChange,
     toggleExpand,
   }

@@ -18,8 +18,8 @@ export const CLOSED_TEXT = '今天已打烊，明天早上再看。'
 export const PICK_STATION_TITLE = '先选你在哪个岗位'
 export const PICK_STATION_HINT = '选了只看得到这个岗位的备货项，今天随时能改。'
 
-// 窗口一律从**现在**起算，所以 48 小时不是「今天 + 明天两个整天」，而是滚动的 48 小时；
-// 页头那句「现在 → 明天 13:59」也因此会变成「现在 → 后天 13:59」。
+// 时间跨度是**备货品自己的属性**，不再是页面级筛选：每个品按自己的跨度算参考值。
+// 窗口一律从「现在」起算，所以 48 小时是滚动的 48 小时（不是两个整天）；
 // 2 小时是打烊前补做的短窗口：只有一段，段长就是 2 小时，不按 24 小时取量。
 export const HORIZON_OPTIONS = [
   { hours: 2, label: '2 小时' },
@@ -29,35 +29,19 @@ export const HORIZON_OPTIONS = [
   { hours: 168, label: '7 天' },
 ]
 export const DEFAULT_HORIZON_HOURS = 24
-/** 记住上次选的跨度：师傅切到「7 天」备周末货，下周不该再切一次。 */
-export const HORIZON_STORAGE_KEY = 'prepPlanHorizon'
 
 export function horizonLabel(hours) {
   const found = HORIZON_OPTIONS.find((row) => row.hours === Number(hours))
-  return found ? found.label : HORIZON_OPTIONS[0].label
+  return found ? found.label : '24 小时'
 }
 
-/** 大标题的前半句：24 小时说「今天」，其余直说「未来 2 小时 / 未来 7 天」。 */
-export function horizonTitle(hours) {
-  const value = Number(hours) || DEFAULT_HORIZON_HOURS
-  return value === DEFAULT_HORIZON_HOURS ? '今天' : `未来 ${horizonLabel(value)}`
+/** 页脚口径：每个品按自己的跨度算，页头不再有单一终点。 */
+export function basisHint() {
+  return '参考值 = 每项按自己设置的时间跨度要卖多少（近 8 周同星期几的分位量 × 整店水位）；再减掉你看到的实物库存，才是要备的量'
 }
 
-/** 页脚口径：跨度变了括号里那半句得跟着变，其余算法口径不变。 */
-export function basisHint(hours) {
-  const value = Number(hours) || DEFAULT_HORIZON_HOURS
-  const span = `未来 ${horizonLabel(value)}`
-  return `参考值 = ${span}要卖多少（近 8 周同星期几的分位量 × 整店水位）；再减掉你看到的实物库存，才是要备的量`
-}
-
-/** 加载态：说清正在按多长的窗口算，切换后别让人以为还在算 24 小时。 */
-export function loadingText(hours) {
-  const value = Number(hours) || DEFAULT_HORIZON_HOURS
-  return `正在按现在起的 ${horizonLabel(value)}算…`
-}
-
-export const BASIS_HINT = basisHint(DEFAULT_HORIZON_HOURS)
-export const LOADING_TEXT = loadingText(DEFAULT_HORIZON_HOURS)
+export const BASIS_HINT = basisHint()
+export const LOADING_TEXT = '正在按每个品的时间跨度算…'
 
 export const FORMULA_HINT =
   '候选日先按各自当天水位折回标准日，大品取 p60、其余取 p55，都不加安全量——24 小时保质，多做出来就是报废。'
@@ -91,11 +75,11 @@ export const MANUAL_EDIT_REASONS = [
 ]
 
 // ── 备货复盘（ADR 0129）──────────────────────────────────────────────────
-// 这一页的易错点：一条快照只对应它自己那个 24 小时窗口，绝不能把一天 24 条平均起来。
+// 这一页的易错点：一条快照只对应它自己那个窗口（每个品按自己的跨度），绝不能把一天的多条平均起来。
 export const PREP_REVIEW_KICKER = '备货复盘'
 export const PREP_REVIEW_TITLE = '那一次给的参考值，事后准不准'
 export const PREP_REVIEW_EMPTY =
-  '这天还没有快照。整点快照从部署后开始累积，实际销量要等 24 小时窗口结束后才回填。'
+  '这天还没有快照。整点快照从部署后开始累积，实际销量要等每个品自己的窗口结束后才回填。'
 
 // ── 复盘页 · 90 天口径（票 06 前端）─────────────────────────────────────────
 // 三张新卡与「为什么不准」都读 `/review/summary`；NULL 表示分母为 0，不拿 0 充数。

@@ -55,14 +55,18 @@ def test_category_follows_kind(client, kind, category):
     assert row["category"] == category
 
 
-def test_old_category_field_is_ignored(client):
-    """老前端若还带 category，也不能覆盖由 kind 派生的值。"""
+def test_category_drives_kind_when_both_are_sent(client):
+    """0076 起品类自己带 kind：同时传「半成品」与 kind=bought 时，按品类定 —— 落库是
+    made，不是静默把「半成品」塞进 bought（那条规则在 0075 之前，已随品类表退场）。
+
+    要买的东西就别传 category，让它按 kind 落回「原料」。
+    """
     test_client, db = client
-    name = "验收品-旧字段"
+    name = "验收品-两字段齐传"
     resp = test_client.post("/api/semi-rules/prep-items", json={
         "item_name": name, "unit": "斤", "kind": "bought", "category": "半成品",
     })
     assert resp.status_code == 200, resp.text
     row = _run(_read_item(db, name))
-    assert row["kind"] == "bought"
-    assert row["category"] == "原料"
+    assert row["category"] == "半成品"
+    assert row["kind"] == "made"

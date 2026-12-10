@@ -35,6 +35,7 @@ const TODAY = {
       station: 'shulong',
       position: '熟笼',
       kind: 'made',
+      horizon_hours: 24,
       suggested_qty: 80,
       final_qty: 80,
       qty_source: 'suggested',
@@ -53,6 +54,7 @@ const TODAY = {
       station: 'shulong',
       position: '熟笼',
       kind: 'bought',
+      horizon_hours: 24,
       suggested_qty: 20,
       final_qty: 20,
       qty_source: 'suggested',
@@ -99,7 +101,6 @@ function probeFetch({ today = TODAY, stations = [{ id: 'shulong', name: '熟笼'
 async function mountView(preset = {}) {
   vi.resetModules()
   window.localStorage.clear()
-  if (preset.horizon) window.localStorage.setItem('prepPlanHorizon', String(preset.horizon))
   const pinia = createPinia()
   setActivePinia(pinia)
   const wrapper = mount(PrepPlanView, {
@@ -140,8 +141,8 @@ describe('进页面就出清单', () => {
     vi.stubGlobal('fetch', probeFetch())
     const wrapper = await mountView()
 
-    // ADR 0122 起窗口就是「未来 24 小时」，这条改成正向断言
-    expect(wrapper.text()).toContain('未来 24 小时')
+    // 时间跨度回到每个品自己的属性，页头不再有全局窗口
+    expect(wrapper.text()).toContain('现在起 · 每项按自己设置的时间跨度算')
     expect(wrapper.text()).not.toContain('午后补货')
     expect(wrapper.find('.pp-refresh').exists()).toBe(false)
   })
@@ -156,7 +157,7 @@ describe('进页面就出清单', () => {
     const wrapper = await mountView()
 
     expect(wrapper.text()).toContain('虾饺馅')
-    expect(wrapper.text()).toContain('未来 24 小时')
+    expect(wrapper.text()).toContain('现在起 · 每项按自己设置的时间跨度算')
   })
 })
 
@@ -638,114 +639,67 @@ describe('半成品只报整份', () => {
   })
 })
 
-describe('时间跨度切换', () => {
-  /** 终点按真实「今天」算：页头那句「现在 → 明天 / 后天 / M/D」是相对日期，写死日期会过期。 */
-  function endIso(daysAhead, clock = '14:00') {
-    const now = new Date()
-    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + daysAhead)
-    const pad = (n) => String(n).padStart(2, '0')
-    return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}T${clock}:00+08:00`
+describe('时间跨度是每个品自己的属性', () => {
+  function todayWith(entries) {
+    return { ...TODAY, entries }
   }
 
-  const ENDS = { 2: endIso(0), 24: endIso(1), 48: endIso(2), 72: endIso(3), 168: endIso(7) }
-
-  function horizonFetch() {
-    const calls = []
-    const fetchMock = vi.fn(async (url, options = {}) => {
-      const path = String(url)
-      calls.push({ path, method: options.method || 'GET' })
-      if (path.includes('/api/stations')) {
-        return jsonResponse([{ id: 'shulong', name: '熟笼', color: '#111' }])
-      }
-      if (path.includes('/api/prep-plan/today')) {
-        const hours = Number(/hours=(\d+)/.exec(path)?.[1] || 24)
-        return jsonResponse({
-          ...TODAY,
-          window: { ...TODAY.window, end: ENDS[hours] || ENDS[24], horizon_hours: hours },
-        })
-      }
-      return jsonResponse({}, 404)
-    })
-    fetchMock.calls = calls
-    return fetchMock
-  }
-
-  it('五个跨度都在下拉里，默认选 24 小时', async () => {
-    vi.stubGlobal('fetch', horizonFetch())
+  it('页头没有时间下拉，拉清单也不再带 hours 参数', async () => {
+    const fetchMock = probeFetch()
+    vi.stubGlobal('fetch', fetchMock)
     const wrapper = await mountView()
 
-    const scope = '.pp-field--horizon'
-    expect(wrapper.get(`${scope} .luyun-select-value`).text()).toBe('24 小时')
+    expect(wrapper.find('.pp-field--horizon').exists()).toBe(false)
+    expect(wrapper.text()).toContain('备货参考值')
+    expect(wrapper.text()).not.toContain('未来 24 小时')
+    const todayCall = fetchMock.calls.find((call) => call.path.includes('/api/prep-plan/today'))
+    expect(todayCall.path).not.toContain('hours=')
+  })
 
-    await wrapper.get(`${scope} .luyun-select-trigger`).trigger('click')
-    expect(wrapper.findAll(`${scope} .luyun-select-option`).map((node) => node.text())).toEqual([
-      '2 小时',
+  it('全部 24 小时时也逐行标出默认跨度', async () => {
+    vi.stubGlobal('fetch', probeFetch())
+    const wrapper = await mountView()
+
+    expect(wrapper.findAll('.pp-horizon').map((node) => node.text())).toEqual([
       '24 小时',
-      '48 小时',
-      '72 小时',
-      '7 天',
+      '24 小时',
     ])
-    await wrapper.get(`${scope} .luyun-select-trigger`).trigger('click')
-    expect(wrapper.text()).toContain('今天参考值')
-    expect(wrapper.text()).toContain('明天 14:00')
   })
 
-  it('切到 2 小时：按 hours=2 重拉，页头落在今天并记住选择', async () => {
-    const fetchMock = horizonFetch()
-    vi.stubGlobal('fetch', fetchMock)
+  it('混着不同跨度时，每一行标自己的跨度', async () => {
+    vi.stubGlobal(
+      'fetch',
+      probeFetch({
+        today: todayWith([
+          { ...TODAY.entries[0], horizon_hours: 2 },
+          { ...TODAY.entries[1], horizon_hours: 48 },
+        ]),
+      }),
+    )
     const wrapper = await mountView()
 
-    const scope = '.pp-field--horizon'
-    await wrapper.get(`${scope} .luyun-select-trigger`).trigger('click')
-    await wrapper.get(`${scope} .luyun-select-option[data-value="2"]`).trigger('click')
-    await flushPromises()
-    await flushPromises()
-
-    expect(
-      fetchMock.calls.some(
-        (call) => call.path.includes('/api/prep-plan/today') && call.path.includes('hours=2'),
-      ),
-    ).toBe(true)
-    expect(wrapper.text()).toContain('未来 2 小时参考值')
-    expect(wrapper.text()).toContain('今天 14:00')
-    expect(wrapper.text()).toContain('（未来 2 小时）')
-    expect(wrapper.get(`${scope} .luyun-select-value`).text()).toBe('2 小时')
-    expect(window.localStorage.getItem('prepPlanHorizon')).toBe('2')
+    expect(wrapper.findAll('.pp-horizon').map((node) => node.text())).toEqual([
+      '2 小时',
+      '48 小时',
+    ])
   })
 
-  it('切到 7 天：按 hours=168 重拉，标题与页头跟着变，并记住选择', async () => {
-    const fetchMock = horizonFetch()
-    vi.stubGlobal('fetch', fetchMock)
+  it('同一跨度时每行仍然标出这个跨度', async () => {
+    vi.stubGlobal(
+      'fetch',
+      probeFetch({
+        today: todayWith([
+          { ...TODAY.entries[0], horizon_hours: 48 },
+          { ...TODAY.entries[1], horizon_hours: 48 },
+        ]),
+      }),
+    )
     const wrapper = await mountView()
 
-    const scope = '.pp-field--horizon'
-    await wrapper.get(`${scope} .luyun-select-trigger`).trigger('click')
-    await wrapper.get(`${scope} .luyun-select-option[data-value="168"]`).trigger('click')
-    await flushPromises()
-    await flushPromises()
-
-    expect(
-      fetchMock.calls.some(
-        (call) => call.path.includes('/api/prep-plan/today') && call.path.includes('hours=168'),
-      ),
-    ).toBe(true)
-    expect(wrapper.text()).toContain('未来 7 天参考值')
-    // 超过后天就不写「大后天」，直接给日期。日期按 ISO 原样补零（12/01 不是 12/1）——
-    // 以前这里从 ISO 拆出数字再拼，只在结束日的「日」≥ 10 时才对得上，跨月那几天必红。
-    expect(wrapper.text()).toContain(`${ENDS[168].slice(5, 7)}/${ENDS[168].slice(8, 10)} 14:00`)
-    expect(wrapper.text()).toContain('（未来 7 天）')
-    expect(wrapper.get(`${scope} .luyun-select-value`).text()).toBe('7 天')
-    expect(window.localStorage.getItem('prepPlanHorizon')).toBe('168')
-  })
-
-  it('上次选的跨度下次进来直接用（48 小时开工即生效）', async () => {
-    const fetchMock = horizonFetch()
-    vi.stubGlobal('fetch', fetchMock)
-    const wrapper = await mountView({ horizon: 48 })
-
-    expect(fetchMock.calls[0].path).toContain('hours=48')
-    expect(wrapper.text()).toContain('未来 48 小时参考值')
-    expect(wrapper.get('.pp-field--horizon .luyun-select-value').text()).toBe('48 小时')
+    expect(wrapper.findAll('.pp-horizon').map((node) => node.text())).toEqual([
+      '48 小时',
+      '48 小时',
+    ])
   })
 })
 
@@ -811,12 +765,17 @@ describe('复制清单埋点（票 09）', () => {
     await flushPromises()
 
     expect(writeText).toHaveBeenCalledTimes(1)
+    // 复制出去的文本也按品写跨度，页头不再承诺一个统一终点
+    const copied = writeText.mock.calls[0][0]
+    expect(copied).toContain('【备货计划】现在起')
+    expect(copied).toContain('虾饺馅  80份 · 24 小时')
     const event = fetchMock.calls.find((call) => call.path.includes('/api/prep-plan/events'))
     expect(event).toBeTruthy()
     expect(event.method).toBe('POST')
     const body = JSON.parse(event.body)
     expect(body.kind).toBe('plan_copied')
-    expect(body.meta.horizon_hours).toBe(24)
+    expect(body.meta.horizons).toEqual([24])
+    expect(body.meta.station).toBe('熟笼')
     expect(wrapper.text()).toContain('已复制')
   })
 

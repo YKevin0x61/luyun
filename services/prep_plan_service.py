@@ -38,7 +38,6 @@ from services.business_day import REVIEW_CLOCK, is_primary_clock
 from services.dish_normalize import normalize_dish_name
 from services.prep_item_identity import Key, item_key, keys_for, rule_usage, total_for
 from services.prep_plan_forecast import (
-    FORECAST_HORIZON_HOURS,
     FORECAST_QUANTILE,
     POSITION_STATION_MAP,
     order_datetime,
@@ -104,6 +103,23 @@ def _loads_json(raw: Optional[str]) -> dict:
         return value if isinstance(value, dict) else {}
     except (ValueError, TypeError):
         return {}
+
+
+def _snapshot_horizon(row, basis: Optional[dict] = None) -> int:
+    """一条快照自己的时间跨度。新快照从 basis 读，旧快照用窗口差兜底。"""
+    raw = (basis or {}).get("horizon_hours")
+    if raw:
+        try:
+            return resolve_horizon_hours(raw)
+        except ValueError:
+            pass
+    start = _parse_stamp(row["window_start"])
+    end = _parse_stamp(row["window_end"])
+    if start and end:
+        hours = int(round((end - start).total_seconds() / 3600))
+        if hours in (2, 24, 48, 72, 168):
+            return hours
+    return 24
 
 
 def _hourly_curve(hourly: Dict[Any, Dict[str, float]], item: dict) -> str:
@@ -188,7 +204,8 @@ class PrepPlanService:
         async with tdb.conn.cursor() as cursor:
             await cursor.execute(
                 """
-                SELECT id, item_name, station, position, unit, kind, category
+                SELECT id, item_name, station, position, unit, kind, category,
+                       horizon_hours
                 FROM prep_items
                 WHERE active = 1
                 ORDER BY item_name
@@ -204,6 +221,7 @@ class PrepPlanService:
                 "unit": row["unit"] or "",
                 "kind": row["kind"] or "made",
                 "category": row["category"] or "",
+                "horizon_hours": int(row["horizon_hours"] or 24),
             }
             for row in rows
         ]
@@ -274,11 +292,11 @@ class PrepPlanService:
     ) -> dict:
         """算出这份清单的建议量。返回纯计算结果，不落库。
 
-        `horizon_hours` 是参考值覆盖的时间跨度（2 / 24 / 48 / 72 / 168，默认 24）：
-        窗口一律从**现在**起算，不截到打烊、也不按营业日取整。
+        时间跨度是每个备货品自己的属性（`prep_items.horizon_hours`）：每个品按
+        自己的跨度算参考值、写自己的窗口。`horizon_hours` 只是没有该属性时的
+        全局回落值（2 / 24 / 48 / 72 / 168，默认 24），页面不再传它。
         """
-        # 先校验跨度：非法值必须在查库之前 400（既有行为），所以这里先解析一次；
-        # 纯 module 还会自行解析，两处用的是同一个白名单。
+        # 先校验回落跨度：非法值仍在查库之前报错（既有行为）。
         horizon = resolve_horizon_hours(horizon_hours)
         # 打烊时刻只影响 window.after_close；窗口本身一律从 now 起算（ADR 0122）。
         _open_t, close_t = await self._runtime(db)
@@ -385,33 +403,40 @@ class PrepPlanService:
         async with tdb.conn.cursor() as cursor:
             await cursor.execute(
                 """
-                SELECT id, prep_item_id, item_name, unit, station, kind,
-                       suggested_qty, final_qty, qty_source,
-                       done_at, done_by, basis_json
-                FROM prep_plan_entries
-                WHERE plan_day_id = ?
-                ORDER BY station, kind, suggested_qty DESC, item_name
+                SELECT e.id, e.prep_item_id, e.item_name, e.unit, e.station, e.kind,
+                       COALESCE(NULLIF(p.category, ''), '') AS item_category,
+                       e.suggested_qty, e.final_qty, e.qty_source,
+                       e.done_at, e.done_by, e.basis_json
+                FROM prep_plan_entries e
+                LEFT JOIN prep_items p ON p.id = e.prep_item_id
+                WHERE e.plan_day_id = ?
+                ORDER BY e.station, e.kind, e.suggested_qty DESC, e.item_name
                 """,
                 (day_id,),
             )
             rows = await cursor.fetchall()
-        return [
-            {
-                "id": int(row["id"]),
-                "prep_item_id": int(row["prep_item_id"] or 0),
-                "item_name": row["item_name"] or "",
-                "unit": row["unit"] or "",
-                "station": row["station"] or "",
-                "kind": row["kind"] or "made",
-                "suggested_qty": float(row["suggested_qty"] or 0),
-                "final_qty": float(row["final_qty"] or 0),
-                "qty_source": row["qty_source"] or "suggested",
-                "done_at": row["done_at"],
-                "done_by": row["done_by"] or "",
-                "basis": _loads_json(row["basis_json"]),
-            }
-            for row in rows
-        ]
+        entries = []
+        for row in rows:
+            basis = _loads_json(row["basis_json"])
+            entries.append(
+                {
+                    "id": int(row["id"]),
+                    "prep_item_id": int(row["prep_item_id"] or 0),
+                    "item_name": row["item_name"] or "",
+                    "unit": row["unit"] or "",
+                    "station": row["station"] or "",
+                    "kind": row["kind"] or "made",
+                    "category": row["item_category"] or "",
+                    "suggested_qty": float(row["suggested_qty"] or 0),
+                    "final_qty": float(row["final_qty"] or 0),
+                    "qty_source": row["qty_source"] or "suggested",
+                    "done_at": row["done_at"],
+                    "done_by": row["done_by"] or "",
+                    "basis": basis,
+                    "horizon_hours": int((basis or {}).get("horizon_hours") or 24),
+                }
+            )
+        return entries
 
     # ------------------------------------------------------------------ 对外
 
@@ -436,6 +461,15 @@ class PrepPlanService:
             source = source_by_item.get(entry["prep_item_id"])
             entry["history"] = source["history"] if source else []
             entry["position"] = (source["position"] if source else "") or ""
+            entry["category"] = (
+                (source or {}).get("category")
+                or entry.get("category")
+                or ("原料" if entry["kind"] == "bought" else "半成品")
+            )
+            entry["horizon_hours"] = int(
+                (source or {}).get("horizon_hours") or entry.get("horizon_hours") or 24
+            )
+            entry["window"] = (source or {}).get("window") or entry.get("window")
 
         staff_station: Optional[str] = None
         needs_station_pick = False
@@ -451,13 +485,34 @@ class PrepPlanService:
             entries = [e for e in entries if e["position"] == station]
 
         position_rank = {name: index for index, name in enumerate(computed.get("positions") or [])}
-        entries.sort(key=lambda e: (
-            position_rank.get(e["position"], len(position_rank)),
-            "" if e["position"] else "z",
-            e["kind"],
-            -e["suggested_qty"],
-            e["item_name"],
-        ))
+        # 分类顺序由分类表控制（内置 10/20，自定义默认 100 起）；分类表读不到时
+        # 按名字兜底。同一岗位、同一分类、同一跨度内，参考值大的排前面。
+        category_rows = await db.prep_categories_all()
+        category_rank = {
+            row["name"]: (int(row["sort_order"] or 100), row["name"])
+            for row in category_rows
+        }
+
+        def _category_key(entry):
+            name = entry.get("category") or (
+                "原料" if entry["kind"] == "bought" else "半成品"
+            )
+            rank = category_rank.get(name)
+            return (rank[0], rank[1]) if rank else (10 ** 6, name)
+
+        def _entry_sort_key(entry):
+            category_sort, category_name = _category_key(entry)
+            return (
+                position_rank.get(entry["position"], len(position_rank)),
+                "" if entry["position"] else "z",
+                category_sort,
+                category_name,
+                entry["horizon_hours"],
+                -float(entry.get("suggested_qty") or 0),
+                entry["item_name"],
+            )
+
+        entries.sort(key=_entry_sort_key)
 
         remaining = [e for e in entries if not e["done_at"]]
         done = [e for e in entries if e["done_at"]]
@@ -673,11 +728,24 @@ class PrepPlanService:
             params.append(station)
         if not sets:
             raise ValueError("nothing_to_update")
-        sets.append("updated_at = ?")
-        params.append(datetime.now(CHINA_TZ).isoformat())
-        params.append(item_id)
+
         tdb = db.table("prep_items")
         async with tdb.conn.cursor() as cursor:
+            # 快捷「其实是原料/半成品」只改 kind，分类是用户可见的那一层：
+            # 当前分类是内置（或老数据为空）时跟着换；自定义分类保留原分类。
+            if kind is not None:
+                await cursor.execute(
+                    "SELECT category FROM prep_items WHERE id = ?", (item_id,)
+                )
+                current = await cursor.fetchone()
+                current_category = (current["category"] or "").strip() if current else ""
+                if not current_category or current_category in ("半成品", "原料"):
+                    sets.append("category = ?")
+                    params.append("半成品" if kind == "made" else "原料")
+
+            sets.append("updated_at = ?")
+            params.append(datetime.now(CHINA_TZ).isoformat())
+            params.append(item_id)
             await cursor.execute(
                 f"UPDATE prep_items SET {', '.join(sets)} WHERE id = ?", tuple(params)
             )
@@ -832,9 +900,9 @@ class PrepPlanService:
     async def write_snapshot(self, db, now: Optional[datetime] = None) -> dict:
         """整点写一份参考值快照。同一天同一整点重复调用按 upsert 处理。
 
-        快照**固定 24 小时**：复盘页按「一条快照 = 它自己那个 24 小时窗口」对账
-        （ADR 0123/0129），页面上的时间跨度切换不改变这条口径，否则同一天不同钟点
-        的快照窗口长短不一，复盘没法横向比。
+        快照按**每个品自己的时间跨度**写：一条快照 = 这个品自己的那个窗口
+        （ADR 0123/0129）。复盘按它自己的窗口对账，所以同一钟点组里允许混不同
+        长度的窗口；页面会标出每一行的跨度。
 
         `final_qty` / `qty_source`（票 08）：当天计划里被店长手改过的品，抄那份最终量；
         其余行 `final_qty = suggested_qty`、`qty_source = 'suggested'`。这样复盘聚合的
@@ -842,18 +910,16 @@ class PrepPlanService:
         """
         now = now or datetime.now(CHINA_TZ)
         stamp = now.replace(minute=0, second=0, microsecond=0)
-        computed = await self.compute_suggestions(
-            db, stamp, horizon_hours=FORECAST_HORIZON_HOURS
-        )
+        computed = await self.compute_suggestions(db, stamp)
         fingerprint = await self._rules_fingerprint(db)
         manual_final = await self._manual_final_qty(db, computed["plan_day"])
         created = datetime.now(CHINA_TZ).isoformat()
-        window = computed["window"]
         tdb = db.table("prep_plan_snapshots")
         written = 0
         async with tdb.conn.cursor() as cursor:
             for entry in computed["entries"]:
                 basis = entry.get("basis") or {}
+                window = entry.get("window") or computed["window"]
                 manual_qty = manual_final.get(int(entry["prep_item_id"]))
                 if manual_qty is not None:
                     final_qty = manual_qty
@@ -1219,14 +1285,18 @@ class PrepPlanService:
         """某一天的快照 + 实际。复盘页的唯一数据源。
 
         ADR 0129：**按快照钟点分组**给出，而不是按品聚合。同一品在 07:00 与 19:00 是
-        两个完全不同的 24 小时窗口，把一天的 24 个窗口平均掉会让误差互相抵消——
-        逐条预测全错也能平均出一个「偏差很小」的假象。复盘必须一条快照对一条实际。
+        两个完全不同的窗口，把一天的窗口平均掉会让误差互相抵消——逐条预测全错也能
+        平均出一个「偏差很小」的假象。复盘必须一条快照对一条实际。
+
+        每条快照按**它自己那个品的时间跨度**对账（窗口长度可以不同），
+        所以行与组都带 `horizon_hours` / `window_hours` 供页面标注。
         """
         tdb = db.table("prep_plan_snapshots")
         async with tdb.conn.cursor() as cursor:
             await cursor.execute(
                 """
-                SELECT s.snapshot_at, s.window_start, s.prep_item_id, s.item_name,
+                SELECT s.snapshot_at, s.window_start, s.window_end,
+                       s.prep_item_id, s.item_name,
                        s.unit, s.station, s.suggested_qty, s.final_qty, s.qty_source,
                        s.store_factor, s.rules_fingerprint, s.basis_json,
                        a.sold_qty, a.sold_1h, a.sold_2h, a.sold_next_day,
@@ -1292,9 +1362,13 @@ class PrepPlanService:
                 bucket["item_name"] = row["item_name"] or ""
                 bucket["unit"] = row["unit"] or ""
             same_rules = (row["rules_fingerprint"] or "") == (row["actual_fingerprint"] or "")
+            basis = _loads_json(row["basis_json"])
             bucket["hours"].append(
                 {
                     "snapshot_at": row["snapshot_at"],
+                    "window_start": row["window_start"],
+                    "window_end": row["window_end"],
+                    "horizon_hours": _snapshot_horizon(row, basis),
                     **measure.basis(row),
                     "sold_qty": None if row["sold_qty"] is None else float(row["sold_qty"]),
                     "sold_1h": _optional_float(row["sold_1h"]),
@@ -1306,6 +1380,9 @@ class PrepPlanService:
                 }
             )
         for bucket in by_item.values():
+            bucket["window_hours"] = sorted(
+                {hour["horizon_hours"] for hour in bucket["hours"]}
+            )
             prep_item_id = bucket.get("prep_item_id")
             if prep_item_id is None:
                 continue
@@ -1336,8 +1413,9 @@ class PrepPlanService:
     ) -> List[dict]:
         """把一天的快照按「快照钟点」分组，并给每组算一份可判读的指标。
 
-        一条快照 = 一个 24 小时窗口的一次预测，只能跟**它自己那个窗口**的实际销量比。
-        同日不同钟点的窗口高度重叠（相邻两条重叠 23 小时），所以绝不能再平均。
+        一条快照 = 它自己那个窗口（每个品按自己的时间跨度）的一次预测，只能跟
+        **它自己那个窗口**的实际销量比。同日不同钟点的窗口高度重叠，所以绝不能再平均。
+        同一钟点组里允许混不同长度的窗口，组上的 `window_hours` 列出它们。
         """
         groups: Dict[str, dict] = {}
         for row in rows:
@@ -1354,6 +1432,9 @@ class PrepPlanService:
                     "item_name": row["item_name"] or "",
                     "unit": row["unit"] or "",
                     "station": row["station"] or "",
+                    "window_start": row["window_start"],
+                    "window_end": row["window_end"],
+                    "horizon_hours": _snapshot_horizon(row, basis),
                     **measure.basis(row),
                     "sold_qty": sold,
                     "sold_1h": _optional_float(row["sold_1h"]),
@@ -1384,6 +1465,9 @@ class PrepPlanService:
             group = groups[clock]
             group["items"].sort(key=lambda i: -i["reference_qty"])
             group["summary"] = _summarise_snapshot(group["items"])
+            group["window_hours"] = sorted(
+                {item["horizon_hours"] for item in group["items"]}
+            )
             out.append(group)
         return out
 

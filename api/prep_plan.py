@@ -60,16 +60,13 @@ manager_router = APIRouter(prefix="/api/prep-plan", tags=["备货计划"])
 @reader_router.get("/today")
 async def get_today(
     station: Optional[str] = Query(None, description="档口 id；员工身份忽略（只看自己那档）"),
-    hours: Optional[int] = Query(
-        None, description="参考值的时间跨度（小时）：2 / 24 / 48 / 72 / 168，默认 24"
-    ),
     actor: WorkbenchActor = Depends(identity_actor),
     db=Depends(get_db),
 ):
     try:
         employee_id = actor.employee_id if actor.kind == "staff" else None
         return await prep_plan_service.get_today(
-            db, station=station, employee_id=employee_id, horizon_hours=hours
+            db, station=station, employee_id=employee_id
         )
     except HTTPException:
         raise
@@ -357,15 +354,10 @@ async def record_plan_event(
 
 
 @router.post("/today/recompute", dependencies=_ADMIN_WRITE)
-async def recompute_today(
-    hours: Optional[int] = Query(
-        None, description="参考值的时间跨度（小时）：2 / 24 / 48 / 72 / 168，默认 24"
-    ),
-    db=Depends(get_db),
-):
+async def recompute_today(db=Depends(get_db)):
     """按当前时刻重算建议量。手改过的数与勾选状态不动。"""
     try:
-        return await prep_plan_service.get_today(db, horizon_hours=hours)
+        return await prep_plan_service.get_today(db)
     except Exception as exc:
         raise wrap_unhandled(exc, "重算备货清单")
 

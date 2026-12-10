@@ -73,7 +73,8 @@ class _SemiRulesRepoMixin:
             async with tdb.conn.cursor() as cursor:
                 await cursor.execute(
                     """
-                    SELECT id, item_name, unit, position, station, kind, category
+                    SELECT id, item_name, unit, position, station, kind, category,
+                           horizon_hours
                     FROM prep_items
                     WHERE active = 1
                     ORDER BY position, item_name
@@ -97,7 +98,7 @@ class _SemiRulesRepoMixin:
                 await cursor.execute(
                     """
                     SELECT p.id, p.item_name, p.unit, p.position, p.station,
-                           p.kind, p.category, p.active, p.notes,
+                           p.kind, p.category, p.horizon_hours, p.active, p.notes,
                            (SELECT COUNT(*) FROM semi_finished_rules r
                              WHERE r.prep_item_id = p.id) AS rule_count
                     FROM prep_items p
@@ -117,7 +118,7 @@ class _SemiRulesRepoMixin:
             async with tdb.conn.cursor() as cursor:
                 await cursor.execute(
                     "SELECT p.id, p.item_name, p.unit, p.position, p.station, p.kind,"
-                    " p.category, p.active, p.notes,"
+                    " p.horizon_hours, p.category, p.active, p.notes,"
                     " (SELECT COUNT(*) FROM semi_finished_rules r"
                     "   WHERE r.prep_item_id = p.id) AS rule_count"
                     " FROM prep_items p WHERE p.id = ?",
@@ -163,10 +164,10 @@ class _SemiRulesRepoMixin:
             return False
 
     async def prep_item_update(self, item_id: int, fields: Dict) -> bool:
-        """按白名单更新备货品（名称 / 单位 / 岗位 / 档口 / 分类 / 归属 / 启用 / 备注）。"""
+        """按白名单更新备货品（名称 / 单位 / 岗位 / 档口 / 分类 / 归属 / 时间跨度 / 启用 / 备注）。"""
         allowed = {
             "item_name", "unit", "position", "station",
-            "category", "kind", "active", "notes",
+            "category", "kind", "horizon_hours", "active", "notes",
         }
         patch = {key: value for key, value in fields.items() if key in allowed}
         if not patch:
@@ -214,13 +215,15 @@ class _SemiRulesRepoMixin:
                     INSERT INTO prep_items
                         (item_name, station, position, category, unit,
                          shelf_life_hours, lead_time_hours, min_batch_qty,
-                         safety_stock_ratio, active, notes, created_at, updated_at, kind)
-                    VALUES (?, ?, ?, ?, ?, 24, 0, 0, 0.15, 1, ?, ?, ?, ?)
+                         safety_stock_ratio, active, notes, created_at, updated_at, kind,
+                         horizon_hours)
+                    VALUES (?, ?, ?, ?, ?, 24, 0, 0, 0.15, 1, ?, ?, ?, ?, ?)
                     """,
                     (
                         item["item_name"], item.get("station", ""), item.get("position", ""),
                         item.get("category", ""), item.get("unit", ""),
                         "manual_from_rules_page", now, now, item.get("kind", "made"),
+                        int(item.get("horizon_hours") or 24),
                     ),
                 )
                 row_id = cursor.lastrowid
@@ -229,6 +232,162 @@ class _SemiRulesRepoMixin:
         except Exception as e:
             logger.error(f"❌ 新建备货品失败: {e}")
             return None
+
+    # ------------------------------------------------------------------ 备货品分类
+
+    async def prep_categories_all(self, include_inactive: bool = False) -> List[Dict]:
+        """分类表：默认只给启用项，管理面传 include_inactive=True 看停用项。"""
+        try:
+            where = "" if include_inactive else "WHERE c.active = TRUE"
+            tdb = self._connection.table("prep_item_categories")
+            async with tdb.conn.cursor() as cursor:
+                await cursor.execute(
+                    f"""
+                    SELECT c.id, c.name, c.kind, c.sort_order, c.is_builtin, c.active,
+                           (SELECT COUNT(*) FROM prep_items p
+                             WHERE p.category = c.name) AS usage_count
+                    FROM prep_item_categories c
+                    {where}
+                    ORDER BY c.sort_order, c.id
+                    """
+                )
+                rows = await cursor.fetchall()
+            return [dict(row) for row in rows]
+        except Exception as e:
+            logger.error(f"❌ 获取备货品分类失败: {e}")
+            return []
+
+    async def prep_category_get(self, category_id: int) -> Optional[Dict]:
+        """按 id 取分类（含被多少备货品引用）。"""
+        try:
+            tdb = self._connection.table("prep_item_categories")
+            async with tdb.conn.cursor() as cursor:
+                await cursor.execute(
+                    """
+                    SELECT c.id, c.name, c.kind, c.sort_order, c.is_builtin, c.active,
+                           (SELECT COUNT(*) FROM prep_items p
+                             WHERE p.category = c.name) AS usage_count
+                    FROM prep_item_categories c WHERE c.id = ?
+                    """,
+                    (category_id,),
+                )
+                row = await cursor.fetchone()
+            return dict(row) if row else None
+        except Exception as e:
+            logger.error(f"❌ 查备货品分类失败: {e}")
+            return None
+
+    async def prep_category_find(self, name: str) -> Optional[Dict]:
+        """按名字取分类（新建/改备货品前确认分类存在）。"""
+        try:
+            tdb = self._connection.table("prep_item_categories")
+            async with tdb.conn.cursor() as cursor:
+                await cursor.execute(
+                    """
+                    SELECT c.id, c.name, c.kind, c.sort_order, c.is_builtin, c.active,
+                           (SELECT COUNT(*) FROM prep_items p
+                             WHERE p.category = c.name) AS usage_count
+                    FROM prep_item_categories c WHERE c.name = ?
+                    """,
+                    (name,),
+                )
+                row = await cursor.fetchone()
+            return dict(row) if row else None
+        except Exception as e:
+            logger.error(f"❌ 查备货品分类失败: {e}")
+            return None
+
+    async def prep_category_create(
+        self, name: str, kind: Optional[str] = None, is_builtin: bool = False,
+        sort_order: Optional[int] = None,
+    ) -> int:
+        """新建分类；不传 sort_order 时按现有最大值往后排。"""
+        try:
+            now = datetime.now(CHINA_TZ).isoformat()
+            tdb = self._connection.table("prep_item_categories")
+            async with tdb.conn.cursor() as cursor:
+                if sort_order is None:
+                    await cursor.execute(
+                        "SELECT COALESCE(MAX(sort_order), 90) + 10 AS next_order "
+                        "FROM prep_item_categories"
+                    )
+                    row = await cursor.fetchone()
+                    sort_order = int(row["next_order"] or 100) if row else 100
+                await cursor.execute(
+                    """
+                    INSERT INTO prep_item_categories
+                        (name, kind, sort_order, is_builtin, active, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, TRUE, ?, ?)
+                    """,
+                    (name, kind, int(sort_order), bool(is_builtin), now, now),
+                )
+                row_id = cursor.lastrowid
+            await tdb.commit()
+            return int(row_id or 0)
+        except Exception as e:
+            logger.error(f"❌ 新建备货品分类失败: {e}")
+            return 0
+
+    async def prep_category_update(self, category_id: int, fields: Dict) -> bool:
+        """改名 / 改排序 / 停用。改名时同一事务把 prep_items.category 一起改。"""
+        allowed = {"name", "sort_order", "active"}
+        patch = {key: value for key, value in fields.items() if key in allowed}
+        if not patch:
+            return False
+        try:
+            now = datetime.now(CHINA_TZ).isoformat()
+            tdb = self._connection.table("prep_item_categories")
+            async with tdb.conn.cursor() as cursor:
+                await cursor.execute(
+                    "SELECT name FROM prep_item_categories WHERE id = ?",
+                    (category_id,),
+                )
+                current = await cursor.fetchone()
+                if not current:
+                    return False
+                old_name = current["name"]
+                if "name" in patch:
+                    new_name = str(patch["name"] or "").strip()
+                    if not new_name:
+                        return False
+                    patch["name"] = new_name
+                    if new_name != old_name:
+                        await cursor.execute(
+                            "UPDATE prep_items SET category = ?, updated_at = ? "
+                            "WHERE category = ?",
+                            (new_name, now, old_name),
+                        )
+                if "sort_order" in patch:
+                    patch["sort_order"] = int(patch["sort_order"])
+                if "active" in patch:
+                    patch["active"] = bool(patch["active"])
+                patch["updated_at"] = now
+                columns = ", ".join(f"{name} = ?" for name in patch)
+                values = list(patch.values()) + [category_id]
+                await cursor.execute(
+                    f"UPDATE prep_item_categories SET {columns} WHERE id = ?",
+                    tuple(values),
+                )
+            await tdb.commit()
+            return True
+        except Exception as e:
+            logger.error(f"❌ 更新备货品分类失败: {e}")
+            return False
+
+    async def prep_category_delete(self, category_id: int) -> bool:
+        """删分类；调用方先查 usage_count，内置分类不走到这里。"""
+        try:
+            tdb = self._connection.table("prep_item_categories")
+            async with tdb.conn.cursor() as cursor:
+                await cursor.execute(
+                    "DELETE FROM prep_item_categories WHERE id = ?",
+                    (category_id,),
+                )
+            await tdb.commit()
+            return True
+        except Exception as e:
+            logger.error(f"❌ 删除备货品分类失败: {e}")
+            return False
 
     async def semi_rules_board_rows(self):
         """换算规则板的原料：全部规则 + 备货品主数据（JOIN prep_item_id）。

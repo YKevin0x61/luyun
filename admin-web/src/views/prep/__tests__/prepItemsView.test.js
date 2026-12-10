@@ -13,14 +13,17 @@ const ITEMS = [
   {
     id: 41, item_name: '虾饺', unit: '个', position: '案板', station: 'shulong',
     kind: 'made', category: '半成品', active: true, notes: '', rule_count: 6,
+    horizon_hours: 24,
   },
   {
     id: 50, item_name: '香茜饺', unit: '份', position: '案板', station: 'shulong',
     kind: 'made', category: '半成品', active: true, notes: '', rule_count: 0,
+    horizon_hours: 48,
   },
   {
     id: 58, item_name: '黄网皮', unit: '包', position: '肠粉', station: 'changfen',
     kind: 'bought', category: '原料', active: false, notes: '', rule_count: 3,
+    horizon_hours: 24,
   },
 ]
 
@@ -55,7 +58,7 @@ async function pickSelectOption(wrapper, ariaLabel, optionText) {
 }
 
 describe('备货品清单', () => {
-  it('列出全部备货品（含停用），带单位、岗位、归属与规则数', async () => {
+  it('列出全部备货品（含停用），带单位、岗位、分类与规则数', async () => {
     const wrapper = await mountView()
 
     expect(wrapper.text()).toContain('备货品清单')
@@ -70,7 +73,16 @@ describe('备货品清单', () => {
     expect(rows[1].text()).toContain('没有规则')
   })
 
-  it('按名字搜索与按归属筛选', async () => {
+  it('每行显示自己的时间跨度，非 24 小时用强调色', async () => {
+    const wrapper = await mountView()
+
+    const chips = wrapper.findAll('.pi-horizon')
+    expect(chips.map((node) => node.text())).toEqual(['24 小时', '48 小时', '24 小时'])
+    expect(chips[1].classes()).toContain('is-wide')
+    expect(chips[0].classes()).not.toContain('is-wide')
+  })
+
+  it('按名字搜索与按分类筛选', async () => {
     const wrapper = await mountView()
 
     await wrapper.get('.pi-search').setValue('网皮')
@@ -78,31 +90,37 @@ describe('备货品清单', () => {
     expect(wrapper.text()).toContain('黄网皮')
 
     await wrapper.get('.pi-search').setValue('')
-    await pickSelectOption(wrapper, '按归属筛选', '半成品')
+    await pickSelectOption(wrapper, '按分类筛选', '半成品')
     expect(wrapper.findAll('.pi-row')).toHaveLength(2)
   })
 })
 
 describe('编辑', () => {
-  it('点编辑打开表单，保存时提交名称/单位/岗位/归属/启用/备注', async () => {
+  it('点编辑打开表单，保存时提交名称/单位/岗位/分类/时间跨度/启用/备注', async () => {
     api.patch.mockResolvedValue({
       success: true,
-      item: { ...ITEMS[1], item_name: '香茜饺（改名）', kind: 'bought', category: '原料' },
+      item: {
+        ...ITEMS[1], item_name: '香茜饺（改名）', kind: 'bought', category: '原料',
+        horizon_hours: 168,
+      },
     })
     const wrapper = await mountView()
 
     await wrapper.findAll('.pi-edit')[1].trigger('click')
     expect(wrapper.find('.pi-sheet').exists()).toBe(true)
+    // 打开时回填该品自己的跨度，不是页面默认值
+    expect(wrapper.get('button[aria-label="时间跨度"] .luyun-select-value').text()).toBe('48 小时')
 
     const inputs = wrapper.findAll('.pi-input')
     await inputs[0].setValue('香茜饺（改名）')
-    await pickSelectOption(wrapper, '半成品 / 原料', '原料')
+    await pickSelectOption(wrapper, '分类', '原料')
+    await pickSelectOption(wrapper, '时间跨度', '7 天')
     await wrapper.get('.pi-sheet form, .pi-sheet').trigger('submit')
 
     expect(api.patch).toHaveBeenCalledTimes(1)
     const [url, payload] = api.patch.mock.calls[0]
     expect(url).toBe('/api/semi-rules/prep-items/50')
-    expect(payload).toMatchObject({ item_name: '香茜饺（改名）', kind: 'bought' })
+    expect(payload).toMatchObject({ item_name: '香茜饺（改名）', category: '原料', horizon_hours: 168 })
     // 保存成功后行内跟着变，不用整页刷新
     expect(wrapper.text()).toContain('香茜饺（改名）')
   })

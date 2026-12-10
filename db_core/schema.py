@@ -196,6 +196,11 @@ PURCHASE_TABLES = (
     "purchase_product_code_changes",
 )
 
+# 备货品分类（迁移 0076）：用户可见的「半成品 / 原料」与自定义分类。唯一写口是
+# api/semi_rules.py 的 /prep-item-categories（内置分类不能改名/停用/删除），所以
+# 不进 ALL_TABLES，避免 Admin 通用业务表写入绕过这些保护；数据浏览器只读列出。
+PREP_CATEGORY_TABLES = ("prep_item_categories",)
+
 # 菜品教学视频（迁移 0065，`.scratch/teaching-videos/`，ADR 0160 / 0161）：视频条目、
 # 版本、观看会话。三张表只有 `services/teaching/` 一个写入口，与 RECIPE_TABLES 同一个
 # 理由不进 ALL_TABLES —— 不该出现在 Admin 的通用业务表写入口；数据浏览器里只读列出
@@ -243,6 +248,7 @@ ADMIN_READ_ONLY_TABLES = (
     *PURCHASE_TABLES,
     *TEACHING_TABLES,
     *TRAINING_TABLES,
+    *PREP_CATEGORY_TABLES,
 )
 
 # 表按域分组的口径：Admin 数据浏览器与「备份 → 这个包里装了什么」共用同一份，
@@ -273,6 +279,9 @@ TABLE_GROUPS = (
         "prep_staff_station_picks",
         "prep_plan_context",
         "prep_plan_events",
+        # 备货品分类（迁移 0076）：分类表与备货品同域，管理面只读列出，写入走
+        # 备货品页的「分类管理」专用接口。
+        *PREP_CATEGORY_TABLES,
         # 客流/翻台（迁移 0050，票 10）归这里而不是「点餐数据」：它是**派生的复盘
         # 解释信号**（在座人数 / 开台数 / 总桌数，一小时一行），唯一消费方是备货
         # 复盘页；点餐那一格放的是 POS 报上来的原始业务表（订单、桌台、档口）。

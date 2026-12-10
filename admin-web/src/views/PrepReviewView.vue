@@ -76,6 +76,7 @@ import {
   prepReviewContextStaff,
   weatherSettingsKeyPlaceholder,
   weatherSettingsTestOk,
+  horizonLabel,
   prepReviewPendingHint,
   prepReviewPeriodHint,
   prepReviewQualityLine,
@@ -95,10 +96,12 @@ import { REVIEW_CLOCK_FALLBACK } from '../utils/reviewDay'
  *
  * 只回答一个问题：**那一次给的参考值，事后看准不准。**
  *
- * 口径的关键：一条快照 = 一个 24 小时窗口的一次预测，只能跟**它自己那个窗口**的实际
- * 销量比。同一天的 24 条快照窗口高度重叠（相邻两条差 1 小时），把它们平均起来误差会
- * 互相抵消——逐条全错也能平均出「偏差很小」。所以这一页按**快照钟点**分组，
- * 默认看 07:00（师傅真正下单备货的那一次），其余钟点收在下面，用来观察「越晚越不准」。
+ * 口径的关键：一条快照 = 它自己那个窗口的一次预测，只能跟**它自己那个窗口**的实际
+ * 销量比。窗口长度是每个备货品自己的时间跨度（2 / 24 / 48 / 72 / 168 小时），同一
+ * 钟点里允许混着不同长度。同一天的 24 条快照窗口高度重叠（相邻两条差 1 小时），把
+ * 它们平均起来误差会互相抵消——逐条全错也能平均出「偏差很小」。所以这一页按
+ * **快照钟点**分组，默认看 07:00（师傅真正下单备货的那一次），其余钟点收在下面，
+ * 用来观察「越晚越不准」。
  *
  * 上方三张新卡与「为什么不准 / 代价」读 `/review/summary`：近 90 天、07:00 主口径。
  * 那里的比例字段 null = 分母为 0，页面显示「—」；分组 `insufficient` = 样本不足，
@@ -565,7 +568,10 @@ onMounted(() => {
         {{ num(current.summary.reference?.qty_total) }}，下达合计
         {{ num(current.summary.planned?.qty_total) }}
         <span v-if="current.summary.pending" class="pr-dim">
-          · 还有 {{ current.summary.pending }} 个窗口没结束（要等 24 小时）
+          · 还有 {{ current.summary.pending }} 个窗口没结束（要等各自窗口结束）
+        </span>
+        <span v-if="(current.window_hours || []).length > 1" class="pr-dim">
+          · 这一版混着 {{ current.window_hours.map(horizonLabel).join(' / ') }} 的窗口
         </span>
         <span v-if="current.summary.drifted" class="pr-warn">
           · {{ current.summary.drifted }} 行的配方在这之后改过，实际销量按现在的配方重算
@@ -780,6 +786,11 @@ onMounted(() => {
             <tr v-for="item in currentItems" :key="item.item_name + item.unit">
               <td>
                 {{ item.item_name }}<span class="pr-unit">{{ item.unit }}</span>
+                <span
+                  v-if="(current.window_hours || []).length > 1 || Number(item.horizon_hours) !== 24"
+                  class="pr-horizon"
+                  :class="{ 'is-wide': Number(item.horizon_hours) !== 24 }"
+                >{{ horizonLabel(item.horizon_hours) }}</span>
                 <span v-if="item.status === 'broken_rule'" class="pr-warn">配方没接上</span>
               </td>
               <td class="pr-dim">{{ stationName(item.station) }}</td>
@@ -1563,6 +1574,21 @@ onMounted(() => {
   margin-left: 3px;
   font-size: var(--fs-11);
   color: var(--ink-dim);
+}
+
+.pr-horizon {
+  margin-left: 4px;
+  padding: 0 4px;
+  border: 1px dashed var(--line-control);
+  border-radius: 4px;
+  font-size: var(--fs-11);
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+
+.pr-horizon.is-wide {
+  border-color: var(--warn);
+  color: var(--warn);
 }
 
 .pr-refund-approx {

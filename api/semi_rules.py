@@ -16,6 +16,7 @@ from api.security import verify_admin_token
 from services.dish_catalog import get_dish_catalog
 from services.prep_rule_groups import group_key, group_rows, pick_main_name
 from services.prep_plan_service import POSITION_STATION_MAP
+from services.prep_plan_forecast import FORECAST_HORIZONS
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/semi-rules", tags=["半成品规则"])
@@ -206,39 +207,90 @@ async def list_prep_items(db: DatabaseManager = Depends(get_db)):
     return {"success": True, "items": items, "total": len(items)}
 
 
+# ------------------------------------------------------------------ 备货品分类
+
+_PREP_ITEM_KIND_CATEGORY = {"made": "半成品", "bought": "原料"}
+_PREP_ITEM_CATEGORY_BUILTIN = {v: k for k, v in _PREP_ITEM_KIND_CATEGORY.items()}
+
+
+def _clean_category(value: str) -> str:
+    return (value or "").strip()
+
+
+async def _ensure_prep_category(db, name: str, fallback_kind: str = "made"):
+    """分类必须存在；老客户端没传分类时按 kind 回落到内置两类。"""
+    name = _clean_category(name) or _PREP_ITEM_KIND_CATEGORY.get(fallback_kind, "半成品")
+    existing = await db.prep_category_find(name)
+    if existing:
+        return existing
+    builtin_kind = _PREP_ITEM_CATEGORY_BUILTIN.get(name)
+    created_id = await db.prep_category_create(
+        name, kind=builtin_kind, is_builtin=bool(builtin_kind)
+    )
+    if not created_id:
+        return None
+    return await db.prep_category_find(name)
+
+
+def _prep_category_payload(row: dict) -> dict:
+    return {
+        "id": int(row["id"]),
+        "name": row["name"] or "",
+        "kind": row["kind"] or "",
+        "sort_order": int(row.get("sort_order") or 0),
+        "is_builtin": bool(row.get("is_builtin")),
+        "active": bool(row.get("active")),
+        "usage_count": int(row.get("usage_count") or 0),
+    }
+
+
 class PrepItemCreate(BaseModel):
     item_name: str
     unit: str = ""
     position: str = ""
     kind: str = "made"
+    category: str = ""
+    horizon_hours: int = 24
 
 
 @router.post("/prep-items", dependencies=_ADMIN_WRITE)
 async def create_prep_item(body: PrepItemCreate, db: DatabaseManager = Depends(get_db)):
-    """新建备货品（换算规则页选品时，清单里没有的那个）。
+    """新建备货品：名字、单位、岗位、分类、时间跨度。
 
-    只收最小信息：名字、单位、岗位、半成品/原料。档口由岗位映射派生
-    （与备货计划同一张 `POSITION_STATION_MAP`）。
-
-    **分类不再单独收**：`kind` 的二分（made / bought）就是分类，
-    `category` 由它派生（半成品 / 原料）。以前弹窗里两个下拉选项一模一样，
-    填出过「category=原料 但 kind=made」这种互相矛盾的组合。
+    分类是用户可见的单一下拉（内置半成品/原料 + 自定义分类）；kind 仍在内部
+    保留 made/bought，内置分类决定它，自定义分类沿用传入的 kind，不改计算口径。
     """
     name = (body.item_name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="备货品名称不能为空")
     if body.kind not in ("made", "bought"):
         raise HTTPException(status_code=400, detail="kind 只能是 made / bought")
+    if body.horizon_hours not in FORECAST_HORIZONS:
+        raise HTTPException(
+            status_code=400, detail="时间跨度只支持 2 / 24 / 48 / 72 / 168 小时"
+        )
     existing = await db.prep_item_find(name)
     if existing:
         raise HTTPException(status_code=409, detail=f"清单里已经有「{name}」了")
+
+    category_name = _clean_category(body.category) or _PREP_ITEM_KIND_CATEGORY[body.kind]
+    category = await _ensure_prep_category(db, category_name, body.kind)
+    if not category:
+        raise HTTPException(status_code=500, detail="分类保存失败")
+    if not category["active"]:
+        raise HTTPException(status_code=400, detail="这个分类已停用，先启用再选")
+    kind = category.get("kind") or body.kind
+    if kind not in ("made", "bought"):
+        kind = body.kind
+
     item = {
         "item_name": name,
         "unit": (body.unit or "").strip(),
         "position": (body.position or "").strip(),
-        "category": "半成品" if body.kind == "made" else "原料",
-        "kind": body.kind,
+        "category": category["name"],
+        "kind": kind,
         "station": POSITION_STATION_MAP.get((body.position or "").strip(), ""),
+        "horizon_hours": body.horizon_hours,
     }
     created = await db.prep_item_create(item)
     if not created:
@@ -246,21 +298,121 @@ async def create_prep_item(body: PrepItemCreate, db: DatabaseManager = Depends(g
     return {"success": True, "item": created}
 
 
+class PrepCategoryCreate(BaseModel):
+    name: str
+    kind: Optional[str] = None
+
+
+class PrepCategoryUpdate(BaseModel):
+    name: Optional[str] = None
+    sort_order: Optional[int] = None
+    active: Optional[bool] = None
+
+
+@router.get("/prep-item-categories", dependencies=_ADMIN_WRITE)
+async def list_prep_categories(
+    include_inactive: bool = Query(False, description="管理面是否带上停用的分类"),
+    db: DatabaseManager = Depends(get_db),
+):
+    rows = await db.prep_categories_all(include_inactive=include_inactive)
+    return {"success": True, "categories": [_prep_category_payload(row) for row in rows]}
+
+
+@router.post("/prep-item-categories", dependencies=_ADMIN_WRITE)
+async def create_prep_category(
+    body: PrepCategoryCreate, db: DatabaseManager = Depends(get_db)
+):
+    """新建分类。名字叫「半成品 / 原料」时按内置分类登记。"""
+    name = _clean_category(body.name)
+    if not name:
+        raise HTTPException(status_code=400, detail="分类名称不能为空")
+    if await db.prep_category_find(name):
+        raise HTTPException(status_code=409, detail=f"分类「{name}」已经存在")
+    builtin_kind = _PREP_ITEM_CATEGORY_BUILTIN.get(name)
+    kind = builtin_kind or body.kind
+    if kind is not None and kind not in ("made", "bought"):
+        raise HTTPException(status_code=400, detail="kind 只能是 made / bought")
+    created_id = await db.prep_category_create(
+        name, kind=kind, is_builtin=bool(builtin_kind)
+    )
+    if not created_id:
+        raise HTTPException(status_code=500, detail="新建分类失败")
+    created = await db.prep_category_get(created_id)
+    return {"success": True, "category": _prep_category_payload(created)}
+
+
+@router.patch("/prep-item-categories/{category_id}", dependencies=_ADMIN_WRITE)
+async def update_prep_category(
+    category_id: int,
+    body: PrepCategoryUpdate,
+    db: DatabaseManager = Depends(get_db),
+):
+    """改名 / 排序 / 停用。内置分类不能改名或停用。"""
+    category = await db.prep_category_get(category_id)
+    if not category:
+        raise HTTPException(status_code=404, detail="分类不存在")
+
+    patch: dict = {}
+    if body.name is not None:
+        name = _clean_category(body.name)
+        if not name:
+            raise HTTPException(status_code=400, detail="分类名称不能为空")
+        if category["is_builtin"] and name != category["name"]:
+            raise HTTPException(status_code=400, detail="内置分类不能改名")
+        if name != category["name"]:
+            duplicate = await db.prep_category_find(name)
+            if duplicate and int(duplicate["id"]) != category_id:
+                raise HTTPException(status_code=409, detail=f"分类「{name}」已经存在")
+            patch["name"] = name
+    if body.sort_order is not None:
+        if body.sort_order < 0:
+            raise HTTPException(status_code=400, detail="排序值不能小于 0")
+        patch["sort_order"] = body.sort_order
+    if body.active is not None:
+        if category["is_builtin"] and not body.active:
+            raise HTTPException(status_code=400, detail="内置分类不能停用")
+        patch["active"] = body.active
+    if not patch:
+        raise HTTPException(status_code=400, detail="没有要改的字段")
+    if not await db.prep_category_update(category_id, patch):
+        raise HTTPException(status_code=500, detail="保存分类失败")
+    updated = await db.prep_category_get(category_id)
+    return {"success": True, "category": _prep_category_payload(updated or category)}
+
+
+@router.delete("/prep-item-categories/{category_id}", dependencies=_ADMIN_WRITE)
+async def delete_prep_category(
+    category_id: int, db: DatabaseManager = Depends(get_db)
+):
+    category = await db.prep_category_get(category_id)
+    if not category:
+        raise HTTPException(status_code=404, detail="分类不存在")
+    if category["is_builtin"]:
+        raise HTTPException(status_code=400, detail="内置分类不能删除")
+    usage = int(category.get("usage_count") or 0)
+    if usage:
+        raise HTTPException(
+            status_code=409, detail=f"还有 {usage} 个备货品在用这个分类，先把它们换掉"
+        )
+    if not await db.prep_category_delete(category_id):
+        raise HTTPException(status_code=500, detail="删除分类失败")
+    return {"success": True, "id": category_id, "name": category["name"]}
+
+
 # ------------------------------------------------------------------ 备货品主数据（管理面）
 
-_PREP_ITEM_KIND_CATEGORY = {"made": "半成品", "bought": "原料"}
-
-
 def _prep_item_payload(row: dict) -> dict:
-    """给页面的行：`active` 归一成布尔，其余原样。"""
+    """给页面的行：`active` 归一成布尔，空分类按 kind 兜底。"""
+    kind = row["kind"] or "made"
     return {
         "id": int(row["id"]),
         "item_name": row["item_name"] or "",
         "unit": row["unit"] or "",
         "position": row["position"] or "",
         "station": row["station"] or "",
-        "kind": row["kind"] or "made",
-        "category": row["category"] or "",
+        "kind": kind,
+        "category": row["category"] or _PREP_ITEM_KIND_CATEGORY.get(kind, ""),
+        "horizon_hours": int(row.get("horizon_hours") or 24),
         "active": bool(row["active"]),
         "notes": row["notes"] or "",
         "rule_count": int(row.get("rule_count") or 0),
@@ -283,6 +435,8 @@ class PrepItemUpdate(BaseModel):
     unit: Optional[str] = None
     position: Optional[str] = None
     kind: Optional[str] = None
+    category: Optional[str] = None
+    horizon_hours: Optional[int] = None
     active: Optional[bool] = None
     notes: Optional[str] = None
 
@@ -291,11 +445,11 @@ class PrepItemUpdate(BaseModel):
 async def update_prep_item(
     item_id: int, body: PrepItemUpdate, db: DatabaseManager = Depends(get_db)
 ):
-    """改备货品主数据：名称 / 单位 / 岗位 / 半成品·原料 / 启用 / 备注。
+    """改备货品主数据：名称 / 单位 / 岗位 / 分类 / 时间跨度 / 启用 / 备注。
 
-    三条派生规则（与新建一致）：`kind` 决定 `category`（半成品 / 原料）；
-    `position` 决定 `station`（`POSITION_STATION_MAP`，与备货计划同一张表）；
-    改名不动规则 —— 规则按 `prep_item_id` 关联，名字只用于展示。
+    分类与 kind 的关系：内置「半成品 / 原料」决定 kind（选原料就是 bought），
+    自定义分类保留该品原来的 kind。只改 kind（计划页的快捷切换）时，内置或空
+    分类跟着换成对应内置标签，自定义分类不被覆盖。
     """
     current = await db.prep_item_get(item_id)
     if not current:
@@ -315,11 +469,41 @@ async def update_prep_item(
         position = body.position.strip()
         patch["position"] = position
         patch["station"] = POSITION_STATION_MAP.get(position, "")
+
+    category = None
+    if body.category is not None:
+        category_name = _clean_category(body.category)
+        if not category_name:
+            raise HTTPException(status_code=400, detail="分类不能为空")
+        category = await _ensure_prep_category(
+            db, category_name, current["kind"] or "made"
+        )
+        if not category:
+            raise HTTPException(status_code=500, detail="分类保存失败")
+        if (
+            category_name != (current["category"] or "")
+            and not category["active"]
+        ):
+            raise HTTPException(status_code=400, detail="这个分类已停用，先启用再选")
+        patch["category"] = category["name"]
+
     if body.kind is not None:
         if body.kind not in _PREP_ITEM_KIND_CATEGORY:
             raise HTTPException(status_code=400, detail="kind 只能是 made / bought")
         patch["kind"] = body.kind
-        patch["category"] = _PREP_ITEM_KIND_CATEGORY[body.kind]
+    if category is not None and category.get("kind"):
+        patch["kind"] = category["kind"]
+    elif body.kind is not None and body.category is None:
+        current_category = (current["category"] or "").strip()
+        if not current_category or current_category in _PREP_ITEM_CATEGORY_BUILTIN:
+            patch["category"] = _PREP_ITEM_KIND_CATEGORY[body.kind]
+
+    if body.horizon_hours is not None:
+        if body.horizon_hours not in FORECAST_HORIZONS:
+            raise HTTPException(
+                status_code=400, detail="时间跨度只支持 2 / 24 / 48 / 72 / 168 小时"
+            )
+        patch["horizon_hours"] = body.horizon_hours
     if body.active is not None:
         patch["active"] = 1 if body.active else 0
     if body.notes is not None:
