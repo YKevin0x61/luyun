@@ -52,6 +52,7 @@ from services.export_jobs import (
     JobResult,
     export_jobs,
 )
+from services import app_media
 from services.teaching import paths as teaching_paths
 from services.teaching import transcode as teaching_transcode
 from services.teaching import watch as teaching_watch
@@ -355,6 +356,18 @@ def _version_path(version: Dict[str, Any], field: str) -> Path:
     return path
 
 
+async def _optional_identity(request: Request):
+    """身份可选：视频流允许「没登录但带着有效媒体票据」的请求（票 10）。
+
+    票据只用于播放，不产出业务身份；校验在 stream_video 里按 video_id 做，
+    因为依赖层拿不到路径参数时不该猜资源。
+    """
+    try:
+        return await require_any_identity_session(request)
+    except HTTPException:
+        return None
+
+
 async def _version_file(
     store: TeachingStore, video_id: int, version_id: int, field: str
 ) -> tuple:
@@ -362,12 +375,65 @@ async def _version_file(
     return version, _version_path(version, field)
 
 
+@reader_router.post("/videos/{video_id}/media-ticket")
+async def video_media_ticket(
+    video_id: int,
+    v: int = 0,
+    identity: SessionIdentity = Depends(require_any_identity_session),
+    store: TeachingStore = Depends(_store),
+):
+    """发一张短期播放票据（票 10）。管理端不需要：它带得上 cookie。"""
+    if not identity.is_staff or not identity.employee_id:
+        raise HTTPException(status_code=403, detail="只有员工账号需要播放票据")
+    version_id = int(v)
+    if not version_id:
+        video = await store.get_video(video_id)
+        version_id = int(video.get("current_version_id") or 0)
+    if not version_id:
+        raise HTTPException(status_code=404, detail="这条视频还没有可看的版本")
+    version = await _version_row(store, video_id, version_id)
+    if version.get("status") != V_READY:
+        raise HTTPException(status_code=409, detail="这个版本还在处理中")
+    try:
+        token = await app_media.mint_ticket(int(identity.employee_id), video_id)
+    except app_media.MediaTicketUnavailable as exc:
+        raise HTTPException(status_code=503, detail="服务正在启动，请稍后重试") from exc
+    return {
+        "url": (
+            f"/api/teaching/videos/{int(video_id)}/stream?v={version_id}"
+            f"&mt={token}"
+        ),
+        "expires_in": app_media.TICKET_TTL_SECONDS,
+    }
+
+
+async def require_stream_access(
+    video_id: int,
+    request: Request,
+    identity: SessionIdentity | None = Depends(_optional_identity),
+) -> None:
+    """视频流的两条进门方式：带身份抬头，或拿一张短期票据（票 10）。
+
+    原生播放器发不出 Authorization 头，只能靠 ?mt=。守在这里而不是写在
+    路由体里，是为了让「每条 /api 路由都有守卫」的契约认得出它。
+    """
+    if identity is not None:
+        return
+    ticket = (request.query_params.get("mt") or "").strip()
+    try:
+        allowed = bool(ticket) and await app_media.resolve_ticket(ticket, video_id)
+    except app_media.MediaTicketUnavailable as exc:
+        raise HTTPException(status_code=503, detail="服务正在启动，请稍后重试") from exc
+    if not allowed:
+        raise HTTPException(status_code=401, detail="未授权")
+
+
 @reader_router.get("/videos/{video_id}/stream")
 async def stream_video(
     video_id: int,
     request: Request,
     v: int = 0,
-    identity: SessionIdentity = Depends(require_any_identity_session),
+    _access: None = Depends(require_stream_access),
     store: TeachingStore = Depends(_store),
 ):
     version_id = int(v)

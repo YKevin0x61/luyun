@@ -27,8 +27,22 @@ class PwaStaticRouteTest(unittest.TestCase):
             "/pwa/icons/workbench-192.png",
             "/kds/sw.js",
             "/kds/manifest.webmanifest",
+            # App 端（ADR 0171）：Flutter Web 产物挂在 /app/，登录页就在里面。
+            # 浏览器硬导航带 Accept: text/html，不豁免会被页面墙 302 到旧版 /login。
+            "/app",
+            "/app/",
+            "/app/workbench/staff/today",
+            "/app/main.dart.js",
         ):
             self.assertTrue(main_module._is_html_auth_exempt(path), path)
+
+    def test_app_prefix_is_not_in_spa_page_exemption_table(self):
+        import main as main_module
+
+        # /app 是静态目录，不是 vue-router 页面：进 HTML_AUTH_PREFIXES 会让
+        # tests/test_spa_page_routes.py 的「每条豁免都要有页面出处」失配。
+        self.assertNotIn("/app", main_module.HTML_AUTH_PREFIXES)
+        self.assertNotIn("/app/", main_module.HTML_AUTH_PREFIXES)
 
     def test_static_files_use_pwa_cache_policy(self):
         with tempfile.TemporaryDirectory() as tmp:
