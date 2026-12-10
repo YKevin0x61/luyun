@@ -10,7 +10,8 @@ from urllib.parse import urlparse
 from fastapi import Header, HTTPException, Request
 
 from config import settings
-from services import auth_service
+from services import app_auth, auth_service
+from services.app_auth import AppSession
 from services.identity.session import SessionIdentity
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,61 @@ def csrf_origin_rejected(request: Request) -> bool:
     return urlparse(origin).netloc.lower() != host.lower()
 
 
+
+
+def _bearer_token(request: Request) -> Optional[str]:
+    """`Authorization: Bearer <token>` 的 token；没有 / 不是 Bearer → None。
+
+    同一份解析给三处用：管理端 API Token、App 超管令牌、App 员工令牌。
+    两套令牌都是 Bearer，靠各自的校验把主体分开 —— 解析层不做任何猜测。
+    """
+    header = (request.headers.get("authorization") or "").strip()
+    scheme, _, value = header.partition(" ")
+    if scheme.lower() != "bearer":
+        return None
+    token = value.strip()
+    return token or None
+
+
+async def app_access_session(request: Request) -> Optional[AppSession]:
+    """Bearer 若是有效的 App access，返回解析后的会话；否则 None。
+
+    只认 access（refresh 不在这里校验，它只能打 /api/app/auth/refresh）。
+    库未就绪时按「没带令牌」处理：启动那几秒各门给 401 / 503 的原语义不变。
+    """
+    token = _bearer_token(request)
+    if not token:
+        return None
+    try:
+        return await app_auth.resolve_access(token)
+    except app_auth.AppAuthError:
+        logger.warning("App 令牌校验时数据库未就绪", exc_info=True)
+        return None
+
+
+async def _app_admin_identity(request: Request) -> Optional[SessionIdentity]:
+    """App 超管令牌 → 管理端身份；员工令牌不在这条路上（返回 None）。"""
+    session = await app_access_session(request)
+    if session is None or session.subject_kind != app_auth.SUBJECT_ADMIN:
+        return None
+    # 会话标识带 `app:` 前缀：审计列（如 workbench 的会话 id）据此区分
+    # 「浏览器 cookie 会话」与「App 令牌会话」，排水时不会互相当成同一个。
+    return SessionIdentity.admin(f"app:{session.id}")
+
+
+async def _app_staff_identity(request: Request) -> Optional[SessionIdentity]:
+    """App 员工令牌 → 员工身份；管理员令牌 / 已离职的员工都返回 None。"""
+    session = await app_access_session(request)
+    if session is None or session.subject_kind != app_auth.SUBJECT_STAFF:
+        return None
+    if session.employee_id is None:
+        return None
+    employee = await app_auth.staff_employee(session.employee_id)
+    if employee is None:
+        return None
+    return SessionIdentity.staff(employee, f"app:{session.id}")
+
+
 def warn_if_admin_open() -> None:
     """未初始化认证时在启动日志中告警。"""
     global _warned_open_admin
@@ -103,11 +159,15 @@ async def verify_admin_token(
     if await auth_service.validate_session_id(session_id):
         return True
 
-    bearer_token = None
-    if authorization and authorization.lower().startswith("bearer "):
-        bearer_token = authorization[7:].strip()
+    bearer_token = _bearer_token(request)
     provided = x_admin_token or bearer_token
     if provided and await auth_service.validate_api_token(provided):
+        return True
+    # App 超管令牌与 API Token 都是 Bearer：API Token 没命中时再按 App 会话查一次。
+    # 员工令牌在这里必须落空（下面的 subject_kind 判断），否则员工 App 令牌就能直接
+    # 打管理端 router —— 这是 ADR 0172 明令禁止的越权。
+    app_session = await app_access_session(request)
+    if app_session is not None and app_session.subject_kind == app_auth.SUBJECT_ADMIN:
         return True
     if settings.ADMIN_API_KEY and provided == settings.ADMIN_API_KEY:
         logger.warning("ADMIN_API_KEY 已弃用，请改用 Web 登录或 api_token")
@@ -143,8 +203,33 @@ WS_IDENTITY_ADMIN = IDENTITY_ADMIN
 _WS_IDENTITY_PARAM = "identity"
 
 
+async def _ws_app_identity(websocket, kind: str) -> Optional[WsIdentity]:
+    """`?app_token=` 的 App access（ADR 0172）。
+
+    主体不匹配（员工令牌走管理端 / 超管令牌走员工端）、令牌过期或被撤销，一律
+    None —— 这里和 HTTP 面一样按 `subject_kind` 分岔，不做「先当员工试试」的猜测。
+    """
+    token = websocket.query_params.get("app_token")
+    if not token:
+        return None
+    try:
+        session = await app_auth.resolve_access(token)
+    except app_auth.AppAuthError:
+        return None
+    if session is None or session.subject_kind != kind:
+        return None
+    if kind == app_auth.SUBJECT_STAFF:
+        if session.employee_id is None:
+            return None
+        employee = await app_auth.staff_employee(session.employee_id)
+        if not employee:
+            return None
+        return WsIdentity(auth="staff", employee_id=employee.get("id"))
+    return WsIdentity(auth="app")
+
+
 async def _admin_ws_identity(websocket) -> Optional[WsIdentity]:
-    """管理端凭据：Session Cookie 优先，其次 `?token=` 的 API Token。"""
+    """管理端凭据：Session Cookie 优先，其次 `?token=` 的 API Token，最后 App 超管令牌。"""
     session_id = websocket.cookies.get(settings.SESSION_COOKIE_NAME)
     if await auth_service.validate_session_id(session_id):
         return WsIdentity(auth="session")
@@ -153,32 +238,32 @@ async def _admin_ws_identity(websocket) -> Optional[WsIdentity]:
     if token and await auth_service.validate_api_token(token):
         return WsIdentity(auth="api_token")
 
-    return None
+    return await _ws_app_identity(websocket, app_auth.SUBJECT_ADMIN)
 
 
 async def _staff_ws_identity(websocket) -> Optional[WsIdentity]:
-    """员工（卫生/排班手机端）Session Cookie。认不出返回 None。"""
+    """员工 Session Cookie 优先，其次 `?app_token=` 的 App 员工令牌。"""
     staff_session_id = websocket.cookies.get(settings.STAFF_SESSION_COOKIE_NAME)
-    if not staff_session_id:
-        return None
-    try:
-        from main import employee_accounts
-    except ImportError:
-        employee_accounts = None
-    if employee_accounts is None:
-        return None
-    employee = await employee_accounts.get_staff_session(staff_session_id)
-    if employee is None:
-        return None
-    # 取不到 id 也照样算 staff（fail-closed：hub 侧对没有 employee_id 的
-    # 员工连接不派发任何 scope 带 employee_id 的 nudge，只给全店级事件）。
-    return WsIdentity(auth="staff", employee_id=employee.get("id"))
+    employee = None
+    if staff_session_id:
+        try:
+            from main import employee_accounts
+        except ImportError:
+            employee_accounts = None
+        if employee_accounts is not None:
+            employee = await employee_accounts.get_staff_session(staff_session_id)
+    if employee is not None:
+        # 取不到 id 也照样算 staff（fail-closed：hub 侧对没有 employee_id 的
+        # 员工连接不派发任何 scope 带 employee_id 的 nudge，只给全店级事件）。
+        return WsIdentity(auth="staff", employee_id=employee.get("id"))
+    return await _ws_app_identity(websocket, app_auth.SUBJECT_STAFF)
 
 
 async def identify_ws(websocket) -> Optional[WsIdentity]:
     """校验 WebSocket 连接并解析出「这条连接是谁」：鉴权方式 + 员工 id。
 
-    优先级：**显式声明 > Session Cookie > `?token=` API Token > 员工 Session Cookie**。
+    优先级：**显式声明 > Session Cookie > `?token=` API Token > 员工 Session Cookie
+    > `?app_token=` 的 App 令牌**（App 令牌按主体分两支：超管走管理端、员工走员工端）。
 
     显式声明（`?identity=staff|admin`）是「这台浏览器同时持两套 cookie 时用哪一份」的
     答案：员工端页面的连接声明自己是员工，于是不会被管理端 cookie 顶掉（那会让
@@ -210,7 +295,7 @@ async def authenticate_ws(websocket) -> Optional[str]:
     """校验 WebSocket 连接：显式声明（`?identity=`）优先，其余按 Session Cookie →
     `?token=` API Token → 员工 Session Cookie 的优先级（见 `identify_ws`）。
 
-    返回鉴权方式（"session" / "api_token" / "staff"），两者皆失败返回 None。
+    返回鉴权方式（"session" / "api_token" / "app" / "staff"），全部失败返回 None。
 
     只关心鉴权方式时用它；需要员工的 employee_id 做归属隔离时用 `identify_ws`
     ——两者解析路径是同一份代码，不会各查一次库、更不会给出不一致的身份。
@@ -220,10 +305,31 @@ async def authenticate_ws(websocket) -> Optional[str]:
 
 
 async def require_session(request: Request) -> str:
+    """管理端会话标识：cookie 优先，其次 App **超管** access。
+
+    返回值进审计列（例如 workbench 的会话 id）：App 令牌会话带 `app:` 前缀，
+    一眼能看出这条记录是浏览器还是 App 写的。员工令牌在这道门上必须 401。
+    """
     session_id = request.cookies.get(settings.SESSION_COOKIE_NAME)
-    if not await auth_service.validate_session_id(session_id):
+    if await auth_service.validate_session_id(session_id):
+        return session_id
+    app_session = await app_access_session(request)
+    if app_session is not None and app_session.subject_kind == app_auth.SUBJECT_ADMIN:
+        return f"app:{app_session.id}"
+    raise HTTPException(status_code=401, detail="需要登录")
+
+
+async def require_app_session(request: Request) -> AppSession:
+    """App 令牌门的依赖：只认 `Authorization: Bearer` 的有效 access。
+
+    返回解析后的会话（主体、设备信息、过期时间）。没有令牌、令牌无效/过期/
+    被撤销一律 401 —— 这里不分管理端/员工端，主体由调用方按
+    `session.subject_kind` 自己判断。
+    """
+    session = await app_access_session(request)
+    if session is None:
         raise HTTPException(status_code=401, detail="需要登录")
-    return session_id
+    return session
 
 
 def _staff_accounts():
@@ -249,12 +355,23 @@ async def require_staff_identity(request: Request) -> SessionIdentity:
     不再随依赖返回值扩散（身份证号、工资、健康证日期）。拒绝语义保持不变：服务
     未装配先 503，cookie 无效 401「需要员工登录」。
     """
-    accounts = _staff_accounts()
     staff_session = request.cookies.get(settings.STAFF_SESSION_COOKIE_NAME)
-    employee = await accounts.get_staff_session(staff_session)
-    if employee is None:
-        raise HTTPException(status_code=401, detail="需要员工登录")
-    return SessionIdentity.staff(employee, staff_session)
+    if staff_session:
+        accounts = _staff_accounts()
+        employee = await accounts.get_staff_session(staff_session)
+        if employee is not None:
+            return SessionIdentity.staff(employee, staff_session)
+    # 没有有效 cookie 时再看 App 员工令牌；管理端 App 令牌在这道门上不算身份。
+    identity = await _app_staff_identity(request)
+    if identity is not None:
+        return identity
+    # 带 Bearer 却没过（典型：超管 App 令牌）：401，不泄露「令牌有效但主体不对」；
+    # 也不该因为员工账号服务没装配而报 503。
+    if _bearer_token(request) is None:
+        # 完全没凭据：走一次装配检查，保留「服务刚起 → 503」的旧契约；装配好了
+        # 才是未登录的 401。App 员工令牌自带员工账号服务，不依赖这次装配。
+        _staff_accounts()
+    raise HTTPException(status_code=401, detail="需要员工登录")
 
 
 async def require_staff_session(request: Request) -> SessionIdentity:
@@ -267,11 +384,11 @@ async def require_staff_session(request: Request) -> SessionIdentity:
 
 
 async def _admin_session_identity(request: Request) -> Optional[SessionIdentity]:
-    """管理端会话（Session Cookie）。认不出返回 None。"""
+    """管理端会话：Session Cookie 优先，其次 App 超管令牌。认不出返回 None。"""
     admin_session = request.cookies.get(settings.SESSION_COOKIE_NAME)
     if await auth_service.validate_session_id(admin_session):
         return SessionIdentity.admin(admin_session)
-    return None
+    return await _app_admin_identity(request)
 
 
 async def _staff_session_identity(request: Request) -> Optional[SessionIdentity]:
@@ -281,13 +398,12 @@ async def _staff_session_identity(request: Request) -> Optional[SessionIdentity]
     `main.employee_accounts` 还没装配那几秒的 503。
     """
     staff_session = request.cookies.get(settings.STAFF_SESSION_COOKIE_NAME)
-    if not staff_session:
-        return None
-    accounts = _staff_accounts()
-    employee = await accounts.get_staff_session(staff_session)
-    if employee is None:
-        return None
-    return SessionIdentity.staff(employee, staff_session)
+    if staff_session:
+        accounts = _staff_accounts()
+        employee = await accounts.get_staff_session(staff_session)
+        if employee is not None:
+            return SessionIdentity.staff(employee, staff_session)
+    return await _app_staff_identity(request)
 
 
 async def require_any_identity_session(request: Request) -> SessionIdentity:

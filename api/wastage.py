@@ -40,7 +40,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from pydantic import BaseModel
 
 from api.workbench_boundary import (
@@ -53,6 +62,7 @@ from config import settings
 from database import get_db
 from db_core.utils import CHINA_TZ
 from services.hygiene.images import sniff_image_content_type
+from services.idempotency import idempotent_write
 from services.wastage.store import (
     AMEND_WINDOW_HOURS,
     MAX_IMAGES,
@@ -213,8 +223,10 @@ async def read_meta(
 
 
 @router.post("/records")
+@idempotent_write(identity="actor")
 async def create_record(
     payload: RecordRequest,
+    request: Request,
     db=Depends(get_db),
     actor: WorkbenchActor = Depends(identity_actor),
 ) -> dict:

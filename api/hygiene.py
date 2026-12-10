@@ -20,13 +20,14 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from api.security import require_session
+from api.security import app_access_session, require_session
 from config import settings
 from database import CHINA_TZ, get_db
 from services.hygiene import day as hygiene_day
+from services.idempotency import idempotent_write
 from services.hygiene import judge
 from db_core.errors import is_integrity_violation
-from services import auth_service
+from services import app_auth, auth_service
 from services.export_jobs import (
     ExportJobBusy,
     ExportJobError,
@@ -45,6 +46,7 @@ from services.hygiene.accounts import (
     EmployeeAccountsError,
     normalize_phone,
 )
+from services.identity import login_limits
 from services.identity.accounts import PERSISTENT_SESSION_COOKIE_SECONDS
 from services.identity.ranks import default_rank_label, display_title, load_ranks
 from services.identity.capabilities import CAPABILITY_LABELS, STAFF_SIDE_CAPABILITIES
@@ -384,11 +386,26 @@ async def require_staff_session(
     request: Request,
     accounts: EmployeeAccounts = Depends(_get_accounts),
 ) -> Dict[str, Any]:
+    """员工端入口：cookie 优先，其次原生 App 的 Bearer（ADR 0172）。
+
+    两条路给出同一个形状（`session_id` + 员工整行投影），所以二十多个卫生端点
+    不用分「App 还是网页」。App 会话的 session_id 带 `app:` 前缀，登出与改密据此
+    判断该撤哪一类会话。
+    """
     session_id = request.cookies.get(settings.STAFF_SESSION_COOKIE_NAME)
     employee = await _staff_from_cookie(request, accounts)
-    if employee is None:
-        raise HTTPException(status_code=401, detail="需要员工登录")
-    return {"session_id": session_id, "employee": employee}
+    if employee is not None:
+        return {"session_id": session_id, "employee": employee}
+    app_session = await app_access_session(request)
+    if app_session is not None and app_session.subject_kind == app_auth.SUBJECT_STAFF:
+        if app_session.employee_id is not None:
+            identity = await app_auth.staff_identity(app_session.employee_id)
+            if identity is not None:
+                return {
+                    "session_id": f"app:{app_session.id}",
+                    "employee": identity["employee"],
+                }
+    raise HTTPException(status_code=401, detail="需要员工登录")
 
 
 async def require_standard_cache_session(
@@ -852,49 +869,31 @@ async def staff_register(
     return {"employee": employee}
 
 
-# 员工登录限流。管理员登录早就有一把（api/auth.py 的 _check_rate_limit），员工侧
-# 一直是可以无限次猜的。两把尺子都要有：只按 IP 会被分布式绕过，只按手机号会被
-# 人拿来锁死同事的账号。
-_STAFF_LOGIN_WINDOW_SECONDS = 60
-_STAFF_LOGIN_MAX_PER_IP = 10
-_STAFF_LOGIN_MAX_PER_PHONE = 5
-# 限流表的键数上限。模块级 dict 没有上限的话，攻击者用大量不同 IP / 手机号各失败
-# 一次就能把它撑起来（每键约 200 字节，百万级就是几百 MB），而单 worker 进程扛不住。
-_STAFF_LOGIN_MAX_TRACKED_KEYS = 5000
-_staff_login_failures: Dict[str, list] = defaultdict(list)
+# 员工登录限流。管理员登录（api/auth.py）与 App 令牌登录（api/app_auth.py）共用
+# 同一套桶（services/identity/login_limits.py）：换入口不能绕过计数，否则 App 上
+# 试 5 次、网页上再试 5 次就把上限翻倍了。两把尺子（IP + 手机号）仍然都要有：
+# 只按 IP 会被分布式绕过，只按手机号会被人拿来锁死同事的账号。
+_STAFF_LOGIN_WINDOW_SECONDS = login_limits.STAFF_WINDOW_SECONDS
+_STAFF_LOGIN_MAX_PER_IP = login_limits.STAFF_MAX_PER_IP
+_STAFF_LOGIN_MAX_PER_PHONE = login_limits.STAFF_MAX_PER_PHONE
+_STAFF_LOGIN_MAX_TRACKED_KEYS = login_limits.STAFF_MAX_TRACKED_KEYS
+# 测试直接引用这个名字清桶（tests/test_hygiene_login_rate_limit.py）；必须与 App
+# 登录共用同一个 dict 对象，不能复制。
+_staff_login_failures: Dict[str, list] = login_limits.staff_failures
 
 
 def _prune_staff_login_failures(now: float) -> None:
     """表太大时清掉窗口外的键；仍然过大就按最旧淘汰到 80% 水位。
 
-    淘汰而不是整体清空：清空会把正在被限流的桶（包括受害者账号）一起重置，
-    等于给攻击者一次重置全场计数的机会。
+    实现与超管登录、App 登录共用（login_limits.prune）：淘汰而不是整体清空，
+    否则正在被限流的桶（包括受害者账号）会被一起重置。
     """
-    if len(_staff_login_failures) < _STAFF_LOGIN_MAX_TRACKED_KEYS:
-        return
-    stale = [
-        key
-        for key, stamps in _staff_login_failures.items()
-        if not any(now - ts < _STAFF_LOGIN_WINDOW_SECONDS for ts in stamps)
-    ]
-    for key in stale:
-        _staff_login_failures.pop(key, None)
-    if len(_staff_login_failures) >= _STAFF_LOGIN_MAX_TRACKED_KEYS:
-        # 仍然超限：按"最近一次失败"从旧到新淘汰到 80% 水位。
-        # 不用 clear()：那会把正在被限流的桶（包括受害者账号）一起清掉，等于给攻击者
-        # 一次重置全场计数的机会，比按最旧淘汰更弱。
-        ordered = sorted(
-            _staff_login_failures.items(),
-            key=lambda item: max(item[1]) if item[1] else 0.0,
-        )
-        target = int(_STAFF_LOGIN_MAX_TRACKED_KEYS * 0.8)
-        for key, _stamps in ordered[: max(0, len(ordered) - target)]:
-            _staff_login_failures.pop(key, None)
-        logger.warning(
-            "员工登录限流表超过 %s 个键，已按最旧淘汰到 %s 个",
-            _STAFF_LOGIN_MAX_TRACKED_KEYS,
-            len(_staff_login_failures),
-        )
+    login_limits.prune(
+        _staff_login_failures,
+        now,
+        window_seconds=_STAFF_LOGIN_WINDOW_SECONDS,
+        max_tracked=_STAFF_LOGIN_MAX_TRACKED_KEYS,
+    )
 
 
 def _staff_login_keys(request: Request, phone: str) -> list:
@@ -911,33 +910,26 @@ def _staff_login_keys(request: Request, phone: str) -> list:
 def _check_staff_login_limit(keys: list) -> None:
     now = time.time()
     _prune_staff_login_failures(now)
-    for key in keys:
-        recent = [
-            ts for ts in _staff_login_failures.get(key, [])
-            if now - ts < _STAFF_LOGIN_WINDOW_SECONDS
-        ]
-        if recent:
-            _staff_login_failures[key] = recent
-        else:
-            _staff_login_failures.pop(key, None)
-        limit = (
-            _STAFF_LOGIN_MAX_PER_PHONE
-            if key.startswith("phone:")
-            else _STAFF_LOGIN_MAX_PER_IP
-        )
-        if len(recent) >= limit:
-            raise HTTPException(status_code=429, detail="尝试次数过多，请稍后再试")
+    limits = [
+        _STAFF_LOGIN_MAX_PER_PHONE if key.startswith("phone:") else _STAFF_LOGIN_MAX_PER_IP
+        for key in keys
+    ]
+    if login_limits.check(
+        _staff_login_failures,
+        keys,
+        limits,
+        window_seconds=_STAFF_LOGIN_WINDOW_SECONDS,
+        now=now,
+    ):
+        raise HTTPException(status_code=429, detail="尝试次数过多，请稍后再试")
 
 
 def _record_staff_login_failure(keys: list) -> None:
-    now = time.time()
-    for key in keys:
-        _staff_login_failures[key].append(now)
+    login_limits.record(_staff_login_failures, keys)
 
 
 def _clear_staff_login_failures(keys: list) -> None:
-    for key in keys:
-        _staff_login_failures.pop(key, None)
+    login_limits.clear(_staff_login_failures, keys)
 
 
 @router.post("/staff/login")
@@ -1151,6 +1143,8 @@ async def staff_change_password(
             status_code=400,
             detail=_error_detail(str(exc)),
         ) from exc
+    # 改密后所有 App 设备重新登录（网页 cookie 会话仍由 keep_session_id 保住）。
+    await app_auth.revoke_all(app_auth.SUBJECT_STAFF, staff["employee"]["id"])
     await _hygiene_nudge("roster", "password_changed")
     return {"success": True}
 
@@ -1161,7 +1155,13 @@ async def staff_logout(
     staff=Depends(require_staff_session),
     accounts: EmployeeAccounts = Depends(_get_accounts),
 ) -> Dict[str, bool]:
-    await accounts.logout(staff["session_id"])
+    session_id = staff["session_id"]
+    if isinstance(session_id, str) and session_id.startswith("app:"):
+        await app_auth.revoke_session(
+            app_auth.SUBJECT_STAFF, staff["employee"]["id"], session_id[4:]
+        )
+    else:
+        await accounts.logout(session_id)
     _clear_staff_cookie(response)
     return {"success": True}
 
@@ -1481,6 +1481,8 @@ async def admin_resign(
             employee = await accounts.resign(employee_id, value)
     except EmployeeAccountsError as exc:
         raise _http_error(exc) from exc
+    # 离职后立刻失去 App：不能等令牌自然过期，那最多还有 60 天 refresh。
+    await app_auth.revoke_all(app_auth.SUBJECT_STAFF, employee_id)
     await _hygiene_nudge("roster", "resigned", employee_id=employee_id)
     return {"employee": employee, **plan}
 
@@ -1622,6 +1624,8 @@ async def admin_reset_roster_password(
             status_code=400,
             detail=_error_detail(str(exc)),
         ) from exc
+    # 重设密码 = 旧凭据不再可信：该员工在所有设备上的 App 会话一并作废。
+    await app_auth.revoke_all(app_auth.SUBJECT_STAFF, employee_id)
     await _hygiene_nudge("roster", "password_reset", employee_id=employee_id)
     return {"success": True}
 
@@ -2252,8 +2256,10 @@ async def staff_daily_work(
 
 
 @router.post("/staff/daily/{item_id}/submit")
+@idempotent_write(identity="staff")
 async def staff_submit_daily(
     item_id: int,
+    request: Request,
     live: Optional[str] = Form(None),
     shift: Optional[str] = Form(None),
     file: UploadFile = File(...),

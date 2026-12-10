@@ -1071,6 +1071,53 @@ def test_staff_records_and_cannot_read_statistics(wastage_http):
     assert forbidden.status_code == 403, forbidden.text
 
 
+def test_record_is_idempotent_with_key(wastage_http):
+    """同一个 Idempotency-Key 只登记一笔：App 断网重发不会把损耗记两遍。
+
+    票 04 的装饰器（services/idempotency.py）在端点外层回放首次响应；这里走真
+    HTTP，确认它确实挂在 /records 上，而且 4xx 不占键（失败后重试可以重新执行）。
+    """
+    client, _db, accounts = wastage_http
+    _employee_id(accounts)
+    _staff_cookie(client, accounts)
+
+    payload = {
+        "item_name": "五花肉",
+        "quantity": 1.5,
+        "unit": "kg",
+        "reason": "spoiled",
+        "wastage_date": TODAY,
+    }
+    headers = {"Idempotency-Key": "wastage-idem-0001"}
+    first = client.post("/api/wastage/records", json=payload, headers=headers)
+    assert first.status_code == 200, first.text
+    second = client.post("/api/wastage/records", json=payload, headers=headers)
+    assert second.status_code == 200, second.text
+    assert second.json()["record"]["id"] == first.json()["record"]["id"]
+
+    listed = client.get("/api/wastage/records")
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 1
+
+    # 4xx 会把占位行删掉：同一把键改对参数后重试能真的执行。
+    bad_headers = {"Idempotency-Key": "wastage-idem-0002"}
+    bad = client.post(
+        "/api/wastage/records",
+        json={"item_name": "青菜", "quantity": 0, "unit": "份", "reason": "spoiled"},
+        headers=bad_headers,
+    )
+    assert bad.status_code == 400, bad.text
+    retried = client.post(
+        "/api/wastage/records",
+        json={"item_name": "青菜", "quantity": 1, "unit": "份", "reason": "spoiled"},
+        headers=bad_headers,
+    )
+    assert retried.status_code == 200, retried.text
+
+    listed = client.get("/api/wastage/records")
+    assert listed.json()["total"] == 2
+
+
 def _prep_item(db, name="五花肉", unit="kg"):
     """插一个备货品主数据，返回 id（登记页下拉的候选项就是它）。"""
 

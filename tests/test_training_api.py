@@ -106,6 +106,14 @@ def _staff_cookie(client, accounts):
     client.cookies.set(settings.STAFF_SESSION_COOKIE_NAME, session_id)
 
 
+def _rows(db, sql, params=()):
+    async def run():
+        cursor = await db._conn.execute(sql, params)
+        return await cursor.fetchall()
+
+    return _run(run())
+
+
 def _create_course(client, *, title="食品安全与卫生规范", stations=(STATION,), due_days=7):
     _admin_cookie(client)
     resp = client.post(
@@ -351,6 +359,71 @@ def test_independent_exam_assignment_can_start_and_pass(training_http):
     assert after[0]["status"] == "passed"
     assert after[0]["best_score"] == 4
 
+    # 派考试与交卷各落一条站内通知（票 10）
+    inbox = _rows(
+        db,
+        "SELECT kind, title, dedupe_key FROM app_notifications"
+        " WHERE employee_id = ? ORDER BY id",
+        (employee_id,),
+    )
+    assert [row["kind"] for row in inbox] == ["training_assigned", "exam_result"]
+    assert "独立考试" in inbox[0]["title"]
+    assert "通过" in inbox[1]["title"]
+    assert inbox[1]["dedupe_key"].startswith("training:exam:")
+
+
+def test_zero_retry_gap_allows_immediate_retake(training_http):
+    """补考间隔配成 0 就该立刻能再考。
+
+    任务行原来没带 retry_gap_minutes，服务层 `_int(None, 10)` 会退回默认
+    10 分钟冷却，于是店长把间隔改成 0 也不生效。
+    """
+    client, db, accounts = training_http
+    employee_id = _employee(accounts)
+    _admin_cookie(client)
+    created = client.post(
+        "/api/training/admin/questions",
+        json={
+            "kind": "single",
+            "stem": "切配前先做什么？",
+            "options": ["洗手", "看手机"],
+            "correct": [0],
+            "tags": ["基础"],
+        },
+    )
+    assert created.status_code == 200, created.text
+    exam = client.post(
+        "/api/training/admin/exams",
+        json={
+            "title": "补考间隔测试",
+            "status": "published",
+            "rules": [{"kind": "single", "count": 1, "points": 10}],
+            "pass_score": 80,
+            "duration_minutes": 30,
+            "max_attempts": 2,
+            "retry_gap_minutes": 0,
+        },
+    )
+    assert exam.status_code == 200, exam.text
+    exam_id = exam.json()["id"]
+    assigned = client.post(
+        f"/api/training/admin/exams/{exam_id}/assignments",
+        json={"target_kind": "employee", "target_value": str(employee_id), "due_days": 7},
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    _staff_cookie(client, accounts)
+    task_id = client.get("/api/training/exams/tasks").json()["items"][0]["id"]
+    first = client.post(f"/api/training/exams/tasks/{task_id}/start")
+    assert first.status_code == 200, first.text
+    attempt_id = first.json()["attempt_id"]
+    failed = client.post(f"/api/training/exams/attempts/{attempt_id}/submit", json={"answers": {}})
+    assert failed.status_code == 200, failed.text
+    assert failed.json()["result"]["passed"] is False
+
+    retake = client.post(f"/api/training/exams/tasks/{task_id}/start")
+    assert retake.status_code == 200, retake.text
+    assert retake.json()["attempt_id"] != attempt_id
 
 def test_practical_photo_submission_can_be_approved(training_http):
     from PIL import Image
@@ -425,4 +498,71 @@ def test_practical_photo_submission_can_be_approved(training_http):
     assert summary.status_code == 200, summary.text
     assert summary.json()["required"] >= 1
     assert summary.json()["completed"] >= 1
+
+
+
+def test_manager_pending_list_and_one_tap_reminder(training_http):
+    client, db, accounts = training_http
+    employee_id = _employee(accounts)
+    _admin_cookie(client)
+    got = client.put(
+        f"/api/training/admin/employees/{employee_id}/stations",
+        json={"station_slugs": [STATION], "primary_slug": STATION},
+    )
+    assert got.status_code == 200, got.text
+    course = _create_course(client)
+    _write_and_publish(client, course["id"])
+
+    pending = client.get("/api/training/admin/pending")
+    assert pending.status_code == 200, pending.text
+    rows = pending.json()["items"]
+    assert len(rows) == 1
+    assert rows[0]["employee_id"] == employee_id
+    assert rows[0]["course_id"] == course["id"]
+    assert rows[0]["progress"] == 0
+    assert rows[0]["overdue"] is False
+
+    payload = {"employee_ids": [employee_id], "course_id": course["id"]}
+    first = client.post("/api/training/admin/remind", json=payload)
+    assert first.status_code == 200, first.text
+    assert first.json()["sent"] == 1
+
+    # 同一门课每人每天只提醒一次（去重键）；重复点不再灌第二条
+    again = client.post("/api/training/admin/remind", json=payload)
+    assert again.json()["sent"] == 0
+    inbox = _rows(
+        db,
+        "SELECT kind, title, body FROM app_notifications"
+        " WHERE employee_id = ? ORDER BY id",
+        (employee_id,),
+    )
+    assert [row["kind"] for row in inbox] == ["training_reminder"]
+    assert inbox[0]["title"] == "店长提醒你完成培训"
+    assert course["title"] in inbox[0]["body"]
+
+
+def test_course_assignment_notifies_the_employee(training_http):
+    client, db, accounts = training_http
+    employee_id = _employee(accounts)
+    # 不绑岗位，避免发布时自动报名；只验证「手动指派」那条通知
+    course = _create_course(client, title="刀工基础", stations=())
+    _write_and_publish(client, course["id"])
+
+    assigned = client.post(
+        f"/api/training/admin/courses/{course['id']}/assign",
+        json={"employee_ids": [employee_id], "due_days": 3},
+    )
+    assert assigned.status_code == 200, assigned.text
+    assert assigned.json()["created"] == 1
+
+    inbox = _rows(
+        db,
+        "SELECT kind, title, dedupe_key FROM app_notifications"
+        " WHERE employee_id = ? ORDER BY id",
+        (employee_id,),
+    )
+    assert len(inbox) == 1
+    assert inbox[0]["kind"] == "training_assigned"
+    assert "刀工基础" in inbox[0]["title"]
+    assert inbox[0]["dedupe_key"] == f"training:course:{course['id']}:assigned"
 

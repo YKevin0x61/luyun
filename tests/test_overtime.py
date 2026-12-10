@@ -1225,7 +1225,14 @@ def test_every_move_broadcasts_one_data_less_nudge_to_the_owner(
     monkeypatch.setattr(workbench_module.realtime_hub, "broadcast_nudge", broadcast)
 
     def calls():
-        return [call.args for call in broadcast.await_args_list]
+        # 票 03 起，裁决还会给当事人落一条站内通知（另发 notifications 主题的
+        # nudge）。这条用例只守加班域自己的契约：每次动作恰好一条 overtime nudge、
+        # 且不带数据，所以按主题筛出 overtime 的调用。
+        return [
+            call.args
+            for call in broadcast.await_args_list
+            if call.args and call.args[0] == "overtime"
+        ]
 
     entry = _submit(client, TODAY, 4, "下午加班")
     assert calls() == [("overtime", {"reason": "entry_submitted", "employee_id": employee})]

@@ -4266,6 +4266,9 @@ class SchedulingLayeringTest(unittest.TestCase):
             "/api/scheduling/weekly-schedule/push-preview",
             "/api/scheduling/weekly-schedule/push",
             "/api/scheduling/weekly-schedule/last-push",
+            # 票 14（App 店长周表）：发布这一周的班，只发站内通知；
+            # 与企业微信群推送（上面三条）不同，挂在店长这扇门。
+            "/api/scheduling/week/publish",
         }
         self.assertEqual(
             {route.path for route in router.routes}, staff_paths | manager_paths

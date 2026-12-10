@@ -31,6 +31,7 @@ from services.export_jobs import (
     JobResult,
     export_jobs,
 )
+from services.app_notifications.service import notify as notify_app
 from services.identity.capabilities import CAP_TRAINING
 from services.identity.session import SessionIdentity
 from services.training import media as training_media
@@ -96,6 +97,36 @@ def _queue():
 
 def _http_error(exc: TrainingError) -> HTTPException:
     return HTTPException(status_code=_STATUS_BY_CODE.get(exc.code, 400), detail=exc.message)
+
+
+async def _notify_training(
+    employee_ids, *, kind: str, title: str, body: str,
+    payload: Optional[Dict[str, Any]] = None, dedupe_key: Optional[str] = None,
+) -> int:
+    """培训相关的站内通知（票 10）。
+
+    `notify` 自己吞掉写库异常并返回空列表 —— 派课/派考试成功与否不该被
+    「通知没写进去」拖垮，所以这里不再包 try。返回真正落库的条数。
+    """
+    ids = []
+    for value in employee_ids or []:
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            continue
+        if number > 0:
+            ids.append(number)
+    if not ids:
+        return 0
+    created = await notify_app(
+        employee_ids=ids,
+        kind=kind,
+        title=title,
+        body=body,
+        payload=payload,
+        dedupe_key=dedupe_key,
+    )
+    return len(created)
 
 
 def _employee_id(identity: SessionIdentity) -> int:
@@ -781,12 +812,22 @@ async def admin_course_assign(
     if not isinstance(ids, list):
         ids = _split_list(ids)
     try:
-        return await store.assign_employees(
+        result = await store.assign_employees(
             course_id, [int(x) for x in ids if str(x).strip()],
             due_days=payload.get("due_days"), actor=_actor_id(identity),
         )
     except TrainingError as exc:
         raise _http_error(exc)
+    course = result.get("course") or {}
+    await _notify_training(
+        result.get("employee_ids"),
+        kind="training_assigned",
+        title=f"新培训：{course.get('title') or '课程'}",
+        body="店长给你派了这门课，打开「我的学习」开始",
+        payload={"route": "/workbench/staff/training"},
+        dedupe_key=f"training:course:{int(course_id)}:assigned",
+    )
+    return result
 
 
 # ── 管理：题库 / 考试 ─────────────────────────────────────────
@@ -906,9 +947,19 @@ async def admin_exam_assignment_create(
     store: ExamStore = Depends(_exams),
 ):
     try:
-        return await store.add_assignment(exam_id, payload, actor=_actor_text(identity))
+        result = await store.add_assignment(exam_id, payload, actor=_actor_text(identity))
     except TrainingError as exc:
         raise _http_error(exc)
+    exam = result.get("exam") or {}
+    await _notify_training(
+        result.get("employee_ids"),
+        kind="training_assigned",
+        title=f"新考试：{exam.get('title') or '考试'}",
+        body="店长给你派了一场考试，打开「我的学习」参加",
+        payload={"route": "/workbench/staff/training"},
+        dedupe_key=f"training:exam:{int(exam_id)}:assigned",
+    )
+    return result
 
 
 @admin_router.delete("/exams/{exam_id}/assignments/{assignment_id}")
@@ -1011,6 +1062,50 @@ async def admin_archive_detail(
         return await store.archive_detail(employee_id)
     except TrainingError as exc:
         raise _http_error(exc)
+
+
+@admin_router.get("/pending")
+async def admin_pending(
+    identity: SessionIdentity = Depends(_require_training_manager),
+    store: ReportStore = Depends(_reports),
+):
+    """未学完名单（票 10）：店长在 App 里看到谁还没学完，再一键提醒。"""
+    return {"items": await store.pending()}
+
+
+@admin_router.post("/remind")
+async def admin_remind(
+    payload: Dict[str, Any] = Body(default_factory=dict),
+    identity: SessionIdentity = Depends(_require_training_manager),
+    store: CourseStore = Depends(_courses),
+):
+    """一键提醒未完成的人（票 10）。同一门课每人每天最多一条。"""
+    ids = payload.get("employee_ids") or []
+    if not isinstance(ids, list):
+        ids = _split_list(ids)
+    course_id = int(payload.get("course_id") or 0)
+    message = str(payload.get("message") or "").strip()[:100]
+    course_title = ""
+    if course_id:
+        try:
+            course_title = str((await store.course_detail(course_id)).get("title") or "")
+        except TrainingError:
+            course_title = ""
+    if message:
+        body = message
+    elif course_title:
+        body = f"「{course_title}」还没学完，抽空打开「我的学习」"
+    else:
+        body = "还有培训没学完，抽空打开「我的学习」"
+    sent = await _notify_training(
+        ids,
+        kind="training_reminder",
+        title="店长提醒你完成培训",
+        body=body,
+        payload={"route": "/workbench/staff/training"},
+        dedupe_key=f"training:remind:{course_id}:{today().isoformat()}",
+    )
+    return {"sent": sent}
 
 
 @admin_router.get("/stats/summary")

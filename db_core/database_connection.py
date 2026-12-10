@@ -27,6 +27,7 @@ from db_core.schema import (
     ATTENDANCE_TABLES,
     HYGIENE_TABLES,
     OVERTIME_TABLES,
+    PREP_CATEGORY_TABLES,
     RECIPE_TABLES,
     SCHEDULING_TABLES,
     TEACHING_TABLES,
@@ -99,6 +100,7 @@ class DatabaseConnection:
                 + list(PURCHASE_TABLES)
                 + list(TEACHING_TABLES)
                 + list(TRAINING_TABLES)
+                + list(PREP_CATEGORY_TABLES)
             )
             for table in tables:
                 self._table_views[table] = TableView(table, self)

@@ -239,6 +239,35 @@ class ReportStore(StoreBase):
             row["progress"] = _pct(_int(row["done_chapters"]), _int(row["total_chapters"]))
         return rows
 
+    async def pending(self) -> List[Dict[str, Any]]:
+        """未学完的报名（店长「未完成名单」与一键提醒的数据源）。
+
+        与 overdue() 的差别：这里不限「已过期」，只要 status=\'active\' 就算没学完；
+        按到期时间排（没设到期的排最后），同到期按姓名。
+        """
+        rows = await self._all(
+            "SELECT en.id AS enrollment_id, en.employee_id, e.name AS employee_name,"
+            " en.course_id, v.title AS course_title, en.assigned_at, en.due_at,"
+            " (SELECT COUNT(*) FROM training_chapter_progress p"
+            "   WHERE p.enrollment_id = en.id AND p.status = 'completed') AS done_chapters,"
+            " (SELECT COUNT(*) FROM training_chapters ch WHERE ch.version_id = en.version_id) AS total_chapters"
+            " FROM training_enrollments en"
+            " JOIN hygiene_employees e ON e.id = en.employee_id"
+            " JOIN training_courses c ON c.id = en.course_id"
+            " JOIN training_course_versions v ON v.id = en.version_id"
+            " WHERE en.status = 'active' AND e.disabled = 0"
+            " ORDER BY en.due_at ASC NULLS LAST, e.name"
+        )
+        moment = now()
+        for row in rows:
+            due = stamp(row.get("due_at"))
+            row["progress"] = _pct(
+                _int(row["done_chapters"]), _int(row["total_chapters"])
+            )
+            row["days_left"] = (due.date() - today()).days if due else None
+            row["overdue"] = bool(due and due < moment)
+        return rows
+
     async def archive_people(self) -> List[Dict[str, Any]]:
         rows = await self._all(
             "SELECT e.id, e.name, e.job_title, e.job_rank, e.created_at, e.hire_date,"

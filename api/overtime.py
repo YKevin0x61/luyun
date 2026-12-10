@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel
 
 from api.workbench_boundary import (
@@ -39,6 +39,8 @@ from services.overtime.ledger import (
     OvertimeError,
     OvertimeLedger,
 )
+from services.app_notifications.service import notify as notify_app
+from services.idempotency import idempotent_write
 from services.realtime.workbench import nudge_overtime as _overtime_nudge
 from services.wecom_request_notice import (
     notify_overtime_decision,
@@ -169,6 +171,65 @@ def _who(actor: WorkbenchActor) -> dict:
     return {"id": actor.employee_id, "name": actor.name}
 
 
+async def _notify_entry_decision(entry: dict, *, approved: bool, reason: str = "") -> None:
+    """把加班 / 补钟登记的裁决落到员工收件箱（ADR 0173）。
+
+    nudge 只叫得醒在线的人，离线的人要有一行落库的；文案里带日期与时长，员工不用
+    点进去才知道是哪一笔。驳回必须带理由 —— 那是他唯一能看到为什么的地方。
+    """
+    employee_id = entry.get("employee_id")
+    if employee_id is None:
+        return
+    label = "加班" if int(entry.get("half_hours") or 0) > 0 else "补钟"
+    when = str(entry.get("entry_date") or "")
+    if approved:
+        title = "加班登记批了" if label == "加班" else "补钟登记批了"
+        body = f"{when} 的 {entry.get('hours', 0)} 小时{label}已批准"
+        dedupe = f"overtime:{entry.get('id')}:approved"
+    else:
+        title = "加班登记被驳回" if label == "加班" else "补钟登记被驳回"
+        body = f"{when} 的{label}没批"
+        if reason:
+            body = f"{body}：{reason}"
+        dedupe = f"overtime:{entry.get('id')}:rejected"
+    await notify_app(
+        employee_ids=[int(employee_id)],
+        kind="overtime_decided",
+        title=title,
+        body=body,
+        payload={"route": "/workbench/staff/overtime"},
+        dedupe_key=dedupe,
+    )
+
+
+async def _notify_deduction_decision(
+    deduction: dict, *, approved: bool, reason: str = ""
+) -> None:
+    """抵扣单的裁决（同 `_notify_entry_decision`，文案换成本人看得懂的“几天”）。"""
+    employee_id = deduction.get("employee_id")
+    if employee_id is None:
+        return
+    days = deduction.get("days")
+    if approved:
+        title = "抵扣单批了"
+        body = f"{days} 天的补钟抵扣已批准"
+        dedupe = f"overtime:deduction:{deduction.get('id')}:approved"
+    else:
+        title = "抵扣单被驳回"
+        body = f"{days} 天的抵扣没批"
+        if reason:
+            body = f"{body}：{reason}"
+        dedupe = f"overtime:deduction:{deduction.get('id')}:rejected"
+    await notify_app(
+        employee_ids=[int(employee_id)],
+        kind="overtime_decided",
+        title=title,
+        body=body,
+        payload={"route": "/workbench/staff/overtime"},
+        dedupe_key=dedupe,
+    )
+
+
 # 店长那一面的动作门：员工会话 + 「人事管理」能力。管理端 cookie 在这 8 条上是 401
 # （店长没有管理端账号，`docs/adr/0103` / 0134 的裁定）；能力每次请求现读，收回与
 # 开通一样下一次请求生效。
@@ -212,8 +273,10 @@ async def my_entries(
 
 
 @router.post("/me")
+@idempotent_write(identity="actor")
 async def submit_entry(
     payload: EntryRequest,
+    request: Request,
     db=Depends(get_db),
     actor: WorkbenchActor = Depends(staff_actor),
 ) -> dict:
@@ -492,6 +555,7 @@ async def admin_approve(
     """批准一笔待审批的登记。状态谓词在服务层的写锁里：重复点只有第一次算数。"""
     entry = await _decide_http(db, actor, BOOK_ENTRY, entry_id, ACTION_APPROVE)
     await _overtime_nudge("entry_approved", entry["employee_id"])
+    await _notify_entry_decision(entry, approved=True)
     # 群里也知会一声「批了」：店长勾了「加班/补钟申请」订阅，就该同时看到「谁提了」
     # 与「批没批」（2026-11-02 的审批结果通知）。
     await notify_overtime_decision(db, entry, approved=True)
@@ -511,6 +575,7 @@ async def admin_reject(
     )
     # 驳回的理由就在这条登记上：员工端重读一次才看得到为什么。
     await _overtime_nudge("entry_rejected", entry["employee_id"])
+    await _notify_entry_decision(entry, approved=False, reason=payload.reason)
     # 群里也带上那句理由 —— 「没批」不写为什么，员工只能来问人。
     await notify_overtime_decision(db, entry, approved=False, note=payload.reason)
     return {"entry": entry}
@@ -620,14 +685,17 @@ async def review_backfill(
 
 
 @router.post("/review/{entry_id}/approve")
+@idempotent_write(identity="actor")
 async def review_approve(
     entry_id: int,
+    request: Request,
     db=Depends(get_db),
     actor: WorkbenchActor = Depends(_overtime_review),
 ) -> dict:
     """批准一笔待审批的登记。状态谓词在服务层的写锁里：重复点只有第一次算数。"""
     entry = await _decide_http(db, actor, BOOK_ENTRY, entry_id, ACTION_APPROVE)
     await _overtime_nudge("entry_approved", entry["employee_id"])
+    await _notify_entry_decision(entry, approved=True)
     # 群里也知会一声「批了」：店长勾了「加班/补钟申请」订阅，就该同时看到「谁提了」
     # 与「批没批」（2026-11-02 的审批结果通知）。
     await notify_overtime_decision(db, entry, approved=True)
@@ -635,9 +703,11 @@ async def review_approve(
 
 
 @router.post("/review/{entry_id}/reject")
+@idempotent_write(identity="actor")
 async def review_reject(
     entry_id: int,
     payload: RejectRequest,
+    request: Request,
     db=Depends(get_db),
     actor: WorkbenchActor = Depends(_overtime_review),
 ) -> dict:
@@ -646,6 +716,7 @@ async def review_reject(
         db, actor, BOOK_ENTRY, entry_id, ACTION_REJECT, payload.reason
     )
     await _overtime_nudge("entry_rejected", entry["employee_id"])
+    await _notify_entry_decision(entry, approved=False, reason=payload.reason)
     # 群里也带上那句理由 —— 「没批」不写为什么，员工只能来问人。
     await notify_overtime_decision(db, entry, approved=False, note=payload.reason)
     return {"entry": entry}
@@ -688,6 +759,7 @@ async def admin_approve_deduction(
         db, actor, BOOK_DEDUCTION, deduction_id, ACTION_APPROVE
     )
     await _overtime_nudge("deduction_approved", deduction["employee_id"])
+    await _notify_deduction_decision(deduction, approved=True)
     await notify_overtime_deduction_decision(db, deduction, approved=True)
     return {"deduction": deduction}
 
@@ -704,6 +776,9 @@ async def admin_reject_deduction(
         db, actor, BOOK_DEDUCTION, deduction_id, ACTION_REJECT, payload.reason
     )
     await _overtime_nudge("deduction_rejected", deduction["employee_id"])
+    await _notify_deduction_decision(
+        deduction, approved=False, reason=payload.reason
+    )
     await notify_overtime_deduction_decision(
         db, deduction, approved=False, note=payload.reason
     )
@@ -749,6 +824,7 @@ async def review_approve_deduction(
         db, actor, BOOK_DEDUCTION, deduction_id, ACTION_APPROVE
     )
     await _overtime_nudge("deduction_approved", deduction["employee_id"])
+    await _notify_deduction_decision(deduction, approved=True)
     await notify_overtime_deduction_decision(db, deduction, approved=True)
     return {"deduction": deduction}
 
@@ -764,6 +840,9 @@ async def review_reject_deduction(
         db, actor, BOOK_DEDUCTION, deduction_id, ACTION_REJECT, payload.reason
     )
     await _overtime_nudge("deduction_rejected", deduction["employee_id"])
+    await _notify_deduction_decision(
+        deduction, approved=False, reason=payload.reason
+    )
     await notify_overtime_deduction_decision(
         db, deduction, approved=False, note=payload.reason
     )

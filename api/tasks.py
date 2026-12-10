@@ -38,6 +38,7 @@ from fastapi import (
     Form,
     HTTPException,
     Query,
+    Request,
     Response,
     UploadFile,
 )
@@ -47,6 +48,7 @@ from config import settings
 from database import get_db
 from services.hygiene.captures import FileCaptureStore
 from services.hygiene.images import sniff_image_content_type
+from services.idempotency import idempotent_write
 from services.identity.capabilities import CAP_TASK
 from services.identity.session import SessionIdentity
 from services.realtime.hub import realtime_hub
@@ -336,8 +338,10 @@ async def list_task_definitions(
 
 
 @router.post("/definitions")
+@idempotent_write(identity="identity")
 async def publish_task_definition(
     payload: TaskDefinitionIn,
+    request: Request,
     identity: SessionIdentity = Depends(_require_task_manager),
     db=Depends(get_db),
 ) -> dict:
@@ -429,9 +433,11 @@ async def read_task_instance(
 
 
 @router.post("/instances/{instance_id}/submit")
+@idempotent_write(identity="employee")
 async def submit_task_instance(
     instance_id: int,
     payload: TaskSubmitIn,
+    request: Request,
     employee: SessionIdentity = Depends(require_staff_session),
     db=Depends(get_db),
 ) -> dict:
@@ -447,8 +453,10 @@ async def submit_task_instance(
 
 
 @router.post("/instances/{instance_id}/accept")
+@idempotent_write(identity="identity")
 async def accept_task_instance(
     instance_id: int,
+    request: Request,
     identity: SessionIdentity = Depends(_require_task_manager),
     db=Depends(get_db),
 ) -> dict:
@@ -462,9 +470,11 @@ async def accept_task_instance(
 
 
 @router.post("/instances/{instance_id}/reject")
+@idempotent_write(identity="identity")
 async def reject_task_instance(
     instance_id: int,
     payload: TaskRejectIn,
+    request: Request,
     identity: SessionIdentity = Depends(_require_task_manager),
     db=Depends(get_db),
 ) -> dict:

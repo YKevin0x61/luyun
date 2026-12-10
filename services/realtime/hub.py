@@ -16,7 +16,7 @@ seq / 跳号重订阅 / snapshot 缓存——客户端收到 nudge 后自行复�
 选主，开 `--workers > 1` 仍会重复采集 / 重复推送（见 deploy/README.md）。
 
 **员工连接按归属隔离**（`auth == "staff"`，身份在建连鉴权时确定，见
-`api/security.py` 的 `identify_ws`）：只订卫生、排班、加班与任务四个主题，且只收
+`api/security.py` 的 `identify_ws`）：只订卫生、排班、加班、任务与通知五个主题，且只收
 scope 里没有 employee_id 的全店级事件 + scope 里 employee_id 是自己的那条；
 subscribe 消息里客户端自报的 filters 一律作废。管理端连接不受这两条限制。
 """
@@ -42,11 +42,12 @@ VALID_TOPICS = {
     "scheduling",
     "overtime",
     "tasks",
+    "notifications",
 }
 
 _VALID_ACTIONS = {"subscribe", "unsubscribe", "ping"}
 
-# 员工（staff）会话只允许订阅卫生、排班、加班与任务四个主题。nudge 不带数据，但 orders/tables/logs/admin
+# 员工（staff）会话只允许订阅卫生、排班、加班、任务与通知五个主题。nudge 不带数据，但 orders/tables/logs/admin
 # 的**时序**本身就是门店经营信息（几点来了几单、什么时候在改档口），而员工端没有任何页面
 # 需要它们。管理员会话不受限制。
 #
@@ -59,7 +60,9 @@ _VALID_ACTIONS = {"subscribe", "unsubscribe", "ping"}
 # `tasks` 是工作台任务的 nudge：发布 / 提交 / 验收 / 改派都发。带 employee_id 的
 # 只推给当事人，全店级（不带 id）的推给所有员工 —— ADR 0131 已裁定这层可接受
 # （任务本身不加密，员工端页面本来也只渲染跟自己有关的那些）。
-STAFF_ALLOWED_TOPICS = frozenset({"hygiene", "scheduling", "overtime", "tasks"})
+# `notifications` 是站内通知落库后的叫醒（ADR 0173）：nudge 仍不带内容，只带
+# 收件人的 employee_id，客户端收到后调 `/api/app/notifications/unread-count`。
+STAFF_ALLOWED_TOPICS = frozenset({"hygiene", "scheduling", "overtime", "tasks", "notifications"})
 
 
 def allowed_topics(auth: str):

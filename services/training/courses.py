@@ -1134,6 +1134,7 @@ class CourseStore(StoreBase):
             raise TrainingError("invalid", "课程还没发布，不能指派")
         created = 0
         skipped = 0
+        created_ids: List[int] = []
         for employee_id in employee_ids:
             employee_id = _int(employee_id)
             if not employee_id:
@@ -1155,7 +1156,15 @@ class CourseStore(StoreBase):
                 actor=actor, due_at=due_at,
             )
             created += 1
-        return {"created": created, "skipped": skipped}
+            created_ids.append(employee_id)
+        # employee_ids 给通知层用（票 10）：店长一端只说「派了」，谁真的新报名
+        # 只有服务层知道；返回给路由层发站内通知，不让通知层再猜一遍。
+        return {
+            "created": created,
+            "skipped": skipped,
+            "employee_ids": created_ids,
+            "course": {"id": int(course_id), "title": course.get("title") or ""},
+        }
 
     async def refresh_video_progress(self, enrollment_id: int) -> None:
         """把教学视频的「看完了」桥接成培训章节完成。

@@ -25,6 +25,7 @@ from config import settings
 from database import CHINA_TZ
 # 写口只有一份实现；这个名字继续从这里转出（services/identity/__init__.py 与
 # 各域 service 都还按老位置导入）。
+from db_core.errors import is_integrity_violation
 from db_core.write_gate import serialized_write
 from services.identity.capabilities import dump_caps, is_manager, parse_caps
 from services.identity.profile import (
@@ -470,8 +471,14 @@ class EmployeeAccounts:
         row = await self._fetch_employee(cur.lastrowid)
         return self._employee_from_row(row)
 
-    @serialized_write
-    async def login(self, phone: str, password: str, remember: bool = False) -> Optional[dict]:
+    async def _verify_credentials(self, phone: str, password: str) -> Optional[dict]:
+        """手机号 + 密码校验，返回**含 password_hash** 的员工行（尚未投影）。
+
+        调用方必须已持有写锁（本类里只有 @serialized_write 的两个入口会调它）。
+        批准 / 离职判断与 legacy 哈希升级都在这里：cookie 登录与 App 令牌登录必须
+        用同一张嘴说「这人能不能登」，否则两个入口的准入条件迟早会漂。
+        重哈希的 UPDATE 不在这里提交 —— 由调用方决定事务边界。
+        """
         try:
             normalized = self._normalize_phone(phone)
         except EmployeeAccountsError:
@@ -502,6 +509,50 @@ class EmployeeAccounts:
                     "UPDATE hygiene_employees SET password_hash = ?, updated_at = ? WHERE id = ?",
                     (upgraded, self._now_iso(), int(mapping["id"])),
                 )
+        return mapping
+
+    @serialized_write
+    async def authenticate(self, phone: str, password: str) -> Optional[dict]:
+        """只校验凭证、不建 cookie 会话 —— App 令牌登录（ADR 0172）的入口。
+
+        与 :meth:`login` 共用 _verify_credentials：同一套密码校验、批准 / 离职
+        判断与 legacy 哈希升级。区别只在于不往 hygiene_staff_sessions 写行，
+        否则 App 用户会凭空多出一条网页会话（还会占掉 permanent 档的名额）。
+        """
+        mapping = await self._verify_credentials(phone, password)
+        if mapping is None:
+            return None
+        # 重哈希可能已经写了行；成功登录统一提交一次。
+        await self._conn.commit()
+        return self._employee_from_row(mapping)
+
+    async def get_employee_identity(self, employee_id: int) -> Optional[dict]:
+        """员工本人投影（与 login 返回的 employee 同形）；查不到 / 未批准 / 已离职 → None。
+
+        App 令牌只证明「这个 employee_id 登过」，每次带 Bearer 的请求还要回答
+        「这个人现在还能不能用」—— 离职、撤批准之后令牌必须立刻失效，不能等
+        60 天 refresh 到期。与 get_staff_session 的拦截条件同一口径。
+        """
+        row = await self._fetch_employee(int(employee_id))
+        if row is None:
+            return None
+        mapping = dict(row)
+        if not _as_bool(mapping["approved"]) or resigned_today(
+            mapping.get("resigned_at"), self._today().isoformat()
+        ):
+            return None
+        employee = self._employee_from_row(mapping)
+        # 业务层补充（卫生是「今天的班次 / 工作区」）跟 cookie 那条路一样要带上：员工端
+        # 同一个页面既可能拿 cookie 打开，也可能拿 App 令牌打开，两条路给出的 employee
+        # 必须同形，否则卫生清单在 App 里会静默空掉（班次缺失 = 今天没有日常可交）。
+        employee.update(await self._session_extras(employee))
+        return employee
+
+    @serialized_write
+    async def login(self, phone: str, password: str, remember: bool = False) -> Optional[dict]:
+        mapping = await self._verify_credentials(phone, password)
+        if mapping is None:
+            return None
         session_id = secrets.token_urlsafe(32)
         now_dt = self._now_dt()
         # 勾了「记住密码，自动登录」的会话是永久档（SESSION_REMEMBER_DAYS=0），否则
@@ -527,6 +578,49 @@ class EmployeeAccounts:
         await self._conn.commit()
         employee = self._employee_from_row(mapping)
         return {"session_id": session_id, "employee": employee}
+
+    @serialized_write
+    async def issue_session(self, employee_id: int, remember: bool = False) -> Optional[dict]:
+        """给**已经用别的途径验证过身份**的调用方发一条新的员工会话。
+
+        目前唯一的调用方是扫码登录（ADR 0173）：手机那边已经用员工会话确认过
+        「我是谁」，展示端需要的只是同一身份的另一条会话。
+
+        这里**不做密码校验**，所以必须自己再确认一次档案仍然可用 —— 离职或未
+        审批的档案不能凭一张票换到会话（`get_staff_session` 下次验票时也会挡，
+        但那张会话不该被造出来）。
+        """
+        row = await self._fetch_employee(employee_id)
+        if row is None:
+            return None
+        mapping = dict(row)
+        if not _as_bool(mapping["approved"]):
+            return None
+        if resigned_today(mapping.get("resigned_at"), self._today().isoformat()):
+            return None
+        session_id = secrets.token_urlsafe(32)
+        now_dt = self._now_dt()
+        # 有效期口径与 `login` 逐字相同：勾了「保持登录」才进永久 / N 天档。
+        if remember and remember_session_forever():
+            expires_iso = FOREVER_EXPIRES_AT
+        elif remember:
+            expires_iso = (
+                now_dt + timedelta(days=int(settings.SESSION_REMEMBER_DAYS))
+            ).isoformat()
+        else:
+            expires_iso = (
+                now_dt + timedelta(hours=int(settings.SESSION_TTL_HOURS))
+            ).isoformat()
+        now = now_dt.isoformat()
+        await self._conn.execute(
+            """INSERT INTO hygiene_staff_sessions
+               (session_id, employee_id, expires_at, created_at, last_seen_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            (hash_session_id(session_id), mapping["id"], expires_iso, now, now),
+        )
+        await self._conn.commit()
+        logger.info("扫码登录为员工签发会话 employee_id=%s", mapping["id"])
+        return {"session_id": session_id, "employee": self._employee_from_row(mapping)}
 
     @serialized_write
     async def approve(self, employee_id: int) -> dict:

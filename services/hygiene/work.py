@@ -21,6 +21,7 @@ from db_core.errors import is_integrity_violation
 # 写口只有一份实现（db_core/write_gate.py）；这个名字继续从本模块转出，
 # 20 多个既有 import 方与测试不用改。
 from db_core.write_gate import serialized_write, write_unit
+from services.app_notifications.service import notify as notify_app
 from services.business_day import shift_business_date, workbench_day_range
 from services.hygiene.accounts import (
     PERMISSION_ADMIN,
@@ -3955,6 +3956,58 @@ class HygieneWork:
         row = await cur.fetchone()
         return None if row is None else dict(row)
 
+    async def _notify_zone_fix(
+        self,
+        *,
+        zone_id: int,
+        zone_name: str,
+        ticket_id: int,
+        body_text: str,
+        duration_seconds: int,
+        opener_id: Optional[int],
+    ) -> None:
+        """把整改单落到这个区今天当班人的收件箱（ADR 0173）。
+
+        收件人来自排班上游：`staff_assignments` 那天在这个区、有班次的人（与派工表单
+        「当天在某工作区当班」同一份判据，见 services/tasks/service.py 的 _pool_members）。
+        开单人自己不再提醒一次。区里今天没人排班就静默跳过 —— 整改单本身已经开出来了，
+        通知只是提醒，不能反过来让开单失败；查人失败也一样只记日志。
+        """
+        day = self.business_date()
+        sql = (
+            "SELECT DISTINCT e.id FROM hygiene_employees e"
+            " JOIN staff_assignments sa ON sa.employee_id = e.id"
+            "  AND sa.business_date = ? AND sa.shift_id IS NOT NULL AND sa.zone_id = ?"
+            " WHERE e.approved = 1 AND e.disabled = 0"
+            "  AND (e.resigned_at IS NULL OR e.resigned_at = ''"
+            "       OR substr(e.resigned_at, 1, 10) >= ?)"
+        )
+        try:
+            cur = await self._conn.execute(sql, (day, int(zone_id), day))
+            rows = await cur.fetchall()
+        except Exception:
+            logger.warning(
+                "hygiene fix notify lookup failed ticket=%s zone=%s",
+                ticket_id,
+                zone_id,
+                exc_info=True,
+            )
+            return
+        employee_ids = [int(row["id"]) for row in rows]
+        if opener_id is not None:
+            employee_ids = [value for value in employee_ids if value != int(opener_id)]
+        if not employee_ids:
+            return
+        minutes = max(1, int(duration_seconds) // 60)
+        await notify_app(
+            employee_ids=employee_ids,
+            kind="hygiene_fix",
+            title=f"{zone_name}有卫生整改单",
+            body=f"{minutes} 分钟内整改：{body_text}",
+            payload={"route": "/workbench/staff/clean", "params": {"ticket_id": int(ticket_id)}},
+            dedupe_key=f"hygiene_fix:{int(ticket_id)}",
+        )
+
     @serialized_write
     async def open_fix(
         self,
@@ -4037,6 +4090,14 @@ class HygieneWork:
         text = self._fix_open_text(zone_name, cleaned_type, cleaned_body, duration_seconds)
         if self._notifier is not None:
             await self._notifier.notify_group_text(text)
+        await self._notify_zone_fix(
+            zone_id=int(zone_id),
+            zone_name=str(zone_name),
+            ticket_id=ticket_id,
+            body_text=cleaned_body,
+            duration_seconds=duration_seconds,
+            opener_id=opener_id,
+        )
         logger.info(
             "hygiene fix opened id=%s zone=%s type=%s",
             ticket_id,

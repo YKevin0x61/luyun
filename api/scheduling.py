@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, List, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from api.workbench_boundary import (
@@ -19,7 +19,10 @@ from api.workbench_boundary import (
     staff_actor,
 )
 from database import CHINA_TZ, get_db
+from services.app_notifications.service import notify as notify_app
+from services.idempotency import idempotent_write
 from services.auth_service import get_admin_username
+from services.business_day import current_workbench_date
 from services.realtime.hub import realtime_hub
 from services.realtime.workbench import nudge_scheduling as _scheduling_nudge
 from services.scheduling import MAX_CYCLE_DAYS, MAX_REQUEST_NOTE, MAX_SHIFT_NAME
@@ -28,6 +31,7 @@ from services.scheduling.store import (
     HALF_REST_NEEDS_SHIFT,
     HALF_REST_NEEDS_SHIFT_MESSAGE,
     KIND_LEAVE,
+    KIND_SWAP,
     MAX_BATCH_CELLS,
     SchedulingError,
     SchedulingStore,
@@ -419,6 +423,32 @@ class DemandDayRequest(BaseModel):
 _schedule_edit = require_action("schedule_edit")
 
 
+async def _notify_staff_schedule(
+    employee_id: Optional[int],
+    *,
+    kind: str,
+    title: str,
+    body: str,
+    dedupe_key: str,
+) -> None:
+    """给一个员工落一条站内通知（ADR 0173）。
+
+    排班这边的 nudge 已经是一人一条了，但 nudge 只在**当时在线**才收得到；员工下班
+    手机放桌上、第二天才打开是常态，所以「跟我有关的决定」还得落一行。收件人是申请人
+    或换班对方，永远不是管理端账号（employee_id 为空时什么都不做）。
+    """
+    if not employee_id:
+        return
+    await notify_app(
+        employee_ids=[int(employee_id)],
+        kind=kind,
+        title=title,
+        body=body,
+        payload={"route": "/workbench/staff/today"},
+        dedupe_key=dedupe_key,
+    )
+
+
 @router.get("/me")
 async def my_days(
     db=Depends(get_db),
@@ -537,8 +567,10 @@ async def my_requests(
 
 
 @router.post("/me/requests")
+@idempotent_write(identity="actor")
 async def submit_leave(
     payload: LeaveRequest,
+    request: Request,
     db=Depends(get_db),
     actor: WorkbenchActor = Depends(staff_actor),
 ) -> dict:
@@ -603,8 +635,10 @@ async def my_colleagues(
 
 
 @router.post("/me/swaps")
+@idempotent_write(identity="actor")
 async def submit_swap(
     payload: SwapRequest,
+    request: Request,
     db=Depends(get_db),
     actor: WorkbenchActor = Depends(staff_actor),
 ) -> dict:
@@ -623,6 +657,13 @@ async def submit_swap(
     # **对方**要马上知道有人找他换班 —— 这条最需要实时：他不开页面就永远不知道，
     # 申请人也就一直等（票 09 的整条链路卡在这儿）。一人一条，各收各的。
     await _scheduling_nudge("swap_submitted", actor.employee_id, payload.peer_employee_id)
+    await _notify_staff_schedule(
+        payload.peer_employee_id,
+        kind="swap_requested",
+        title="有人找你换班",
+        body=f"{actor.name} 想跟你换 {payload.business_date} 那天的班，打开「今天」页回应",
+        dedupe_key=f"swap:{request['id']}:requested",
+    )
     return {
         "employee": {"id": actor.employee_id, "name": actor.name},
         "request": request,
@@ -647,6 +688,13 @@ async def accept_swap(
         raise _SCHEDULING_ERRORS.http(exc) from exc
     # 申请人要知道对方回话了（他那边没有别的途径看到）；同意之后这条接着进店长待办。
     await _scheduling_nudge("swap_answered", result.get("employee_id"), actor.employee_id)
+    await _notify_staff_schedule(
+        result.get("employee_id"),
+        kind="swap_answered",
+        title="换班对方同意了",
+        body=f"{actor.name} 同意跟你换班，接下来等店长批",
+        dedupe_key=f"swap:{request_id}:peer_agreed",
+    )
     return result
 
 
@@ -664,6 +712,13 @@ async def reject_swap(
         raise _SCHEDULING_ERRORS.http(exc) from exc
     # 同上：拒绝了也要让申请人知道（这件事到此为止，别让他一直等）。
     await _scheduling_nudge("swap_answered", result.get("employee_id"), actor.employee_id)
+    await _notify_staff_schedule(
+        result.get("employee_id"),
+        kind="swap_answered",
+        title="换班对方拒绝了",
+        body=f"{actor.name} 拒绝跟你换班，这件事到此为止",
+        dedupe_key=f"swap:{request_id}:peer_declined",
+    )
     return result
 
 
@@ -929,6 +984,14 @@ class WeeklySchedulePushRequest(BaseModel):
     )
 
 
+class WeekPublishRequest(BaseModel):
+    """App 店长「发布排班」：把这一周的班落成站内通知，不推企业微信。"""
+
+    week_start: Optional[str] = Field(
+        None, description="这一周里的任意一天（YYYY-MM-DD）：按所在周的周一归一"
+    )
+
+
 def _manual_week_start(value: Optional[str]) -> str:
     """请求里的日期 → 那一周的周一；格式坏是 400（不静默当本周）。"""
     raw = str(value or "").strip()
@@ -947,6 +1010,58 @@ def _week_end(week_start: str) -> str:
 def _week_short(day: str) -> str:
     value = date.fromisoformat(day)
     return f"{value.month}/{value.day}"
+
+
+@router.post("/week/publish")
+async def publish_week(
+    payload: Optional[WeekPublishRequest] = None,
+    db=Depends(get_db),
+    _actor: WorkbenchActor = Depends(_schedule_edit),
+) -> dict:
+    """发布这一周的排班（票 14，App 店长周表页）。
+
+    跟 `/weekly-schedule/push` 是两件事：那条是企业微信群推送，这条只发**站内通知**，
+    给这一周至少上一天班的人。重复发布同一周靠 `dedupe_key` 不重复打扰；返回里的
+    `notified` 是这次真正新增的条数，`recipients` 是本周有班的人（确认框按它报数）。
+    """
+    week_start = _manual_week_start(payload.week_start if payload else None)
+    store = SchedulingStore(db)
+    try:
+        await store.expand()
+        grid = await store.week_grid(week_start)
+    except SchedulingError as exc:
+        raise _SCHEDULING_ERRORS.http(exc) from exc
+
+    recipients = []
+    for employee in grid.get("employees") or []:
+        cells = employee.get("cells") or {}
+        if any(cell.get("shift_id") for cell in cells.values()):
+            recipients.append({"id": int(employee["id"]), "name": employee.get("name") or ""})
+
+    start = grid.get("start") or week_start
+    end = grid.get("end") or _week_end(week_start)
+    title = "排班发布了"
+    body = f"{_week_short(start)}–{_week_short(end)} 的班已经排好，打开「今天」看哪天上班。"
+    notified: List[int] = []
+    for person in recipients:
+        inserted = await notify_app(
+            employee_ids=[person["id"]],
+            kind="schedule_published",
+            title=title,
+            body=body,
+            payload={"route": "/workbench/staff/today", "week_start": start},
+            dedupe_key=f"schedule:publish:{start}:{person['id']}",
+        )
+        if inserted:
+            notified.append(person["id"])
+    if notified:
+        await _scheduling_nudge("week_published", *notified)
+    return {
+        "week_start": start,
+        "week_end": end,
+        "notified": len(notified),
+        "recipients": recipients,
+    }
 
 
 async def _push_operator(actor: WorkbenchActor) -> dict:
@@ -1189,6 +1304,13 @@ async def set_rule(
         raise _SCHEDULING_ERRORS.http(exc) from exc
     # 店长改了排班：当事人手机上的「今天」页该跟着变 —— 票 10 验收 4 在人机两侧都成立。
     await _scheduling_nudge("rule_changed", employee_id)
+    await _notify_staff_schedule(
+        employee_id,
+        kind="schedule_changed",
+        title="排班规则更新了",
+        body="店长给你重新配了轮转规则，打开「今天」页看未来几天的安排",
+        dedupe_key=f"schedule:rule:{current_workbench_date()}",
+    )
     return result
 
 
@@ -1205,6 +1327,13 @@ async def clear_rule(
     except SchedulingError as exc:  # pragma: no cover - 现在不会抛，留个一致的出口
         raise _SCHEDULING_ERRORS.http(exc) from exc
     await _scheduling_nudge("rule_cleared", employee_id)
+    await _notify_staff_schedule(
+        employee_id,
+        kind="schedule_changed",
+        title="排班规则取消了",
+        body="店长拿掉了你的轮转规则，之后的班以周表为准",
+        dedupe_key=f"schedule:rule-cleared:{current_workbench_date()}",
+    )
     return {"employee_id": employee_id, "rule": None}
 
 
@@ -1279,6 +1408,13 @@ async def set_override(
         raise _SCHEDULING_ERRORS.http(exc) from exc
     # 被临时调走（或被改成休）的人手机上的「今天」页要跟着变 —— 票 10 验收 6 的同一件事。
     await _scheduling_nudge("override_set", employee_id)
+    await _notify_staff_schedule(
+        employee_id,
+        kind="schedule_changed",
+        title="排班有变动",
+        body=f"{business_date} 那天的安排调过了，打开「今天」页看最新班次",
+        dedupe_key=f"schedule:{business_date}",
+    )
     return result
 
 
@@ -1302,6 +1438,13 @@ async def clear_override(
         # 日期格式不对、管理员没应用 0007 都会走到这里 —— 跟 PUT 那条一样的出口。
         raise _SCHEDULING_ERRORS.http(exc) from exc
     await _scheduling_nudge("override_cleared", employee_id)
+    await _notify_staff_schedule(
+        employee_id,
+        kind="schedule_changed",
+        title="排班有变动",
+        body=f"{business_date} 那天撤掉了临时调整，回到原来的班次",
+        dedupe_key=f"schedule:{business_date}:cleared",
+    )
     return result
 
 
@@ -1366,6 +1509,28 @@ async def approve_request(
     await _scheduling_nudge(
         "request_approved", result.get("employee_id"), result.get("peer_employee_id")
     )
+    # 站内通知：员工离线时也要看得到「批了 / 对调了」（ADR 0173）。
+    if result.get("kind") == KIND_SWAP:
+        swap_day = str(result.get("start_date") or "")
+        for recipient in (result.get("employee_id"), result.get("peer_employee_id")):
+            await _notify_staff_schedule(
+                recipient,
+                kind="swap_decided",
+                title="换班批了",
+                body=f"{swap_day} 那天两个人的班已经对调",
+                dedupe_key=f"swap:{request_id}:approved:{recipient}",
+            )
+    else:
+        first_day = str(result.get("start_date") or "")
+        last_day = str(result.get("end_date") or first_day)
+        span = first_day if first_day == last_day else f"{first_day} 至 {last_day}"
+        await _notify_staff_schedule(
+            result.get("employee_id"),
+            kind="leave_decided",
+            title="请假批了",
+            body=f"{span} 的请假已批准",
+            dedupe_key=f"leave:{request_id}:approved",
+        )
     # 群里也知会一声「批了」。换班走同一条路但换班不是「请假被批」，只推请假那一条
     # （2026-11-02 的审批结果通知）。
     if result.get("kind") == KIND_LEAVE:
@@ -1404,6 +1569,15 @@ async def reject_request(
         raise _SCHEDULING_ERRORS.http(exc) from exc
     # 驳回也要让申请人知道（他提的那条有结果了）。
     await _scheduling_nudge("request_rejected", result.get("employee_id"))
+    # 站内通知：驳回不可逆，员工更该在手机上看到结果与原因。
+    reject_title = "换班被驳回" if result.get("kind") == KIND_SWAP else "请假被驳回"
+    await _notify_staff_schedule(
+        result.get("employee_id"),
+        kind="swap_decided" if result.get("kind") == KIND_SWAP else "leave_decided",
+        title=reject_title,
+        body=f"原因：{reason}" if reason else "打开「今天」页看这条申请的记录",
+        dedupe_key=f"request:{request_id}:rejected",
+    )
     # 群里也说一声，把店长写的那句原因带上 —— 员工看到「没批」却不知道为什么，
     # 只会来问人，下一笔还会照原样提上来。
     if result.get("kind") == KIND_LEAVE:

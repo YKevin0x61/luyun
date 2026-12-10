@@ -35,6 +35,7 @@ from typing import Any, Optional
 import asyncpg
 
 from database import CHINA_TZ
+from services.app_notifications.service import notify as notify_app
 from services.business_day import current_workbench_date
 from services.identity.capabilities import is_manager, parse_caps
 from services.tasks.notify import enqueue_work_task_push
@@ -713,6 +714,13 @@ class TaskService:
                 "definition_id": definition_id,
                 "instance": await self._serialize_instance(row),
             }
+            await self._notify_assigned(
+                instance_id,
+                title=str(data["title"]),
+                deadline_hhmm=str(data["deadline_hhmm"]),
+                photo_count=int(data["photo_count"]),
+                members=members,
+            )
             warning = await self._push_once(
                 definition_id=definition_id,
                 period_date=str(data["due_date"]),
@@ -734,10 +742,56 @@ class TaskService:
             "definition_id": definition_id,
             "definition": await self._definition_payload(definition_id),
         }
+        # 只给「今天这一期」发站内通知；回补出来的过去期不叫人（与群推送同口径）。
+        today_instance = await self._row(
+            "SELECT id FROM work_task_instances"
+            " WHERE definition_id = ? AND period_date = ? AND status = 'todo'",
+            (definition_id, self._today()),
+        )
+        if today_instance is not None:
+            await self._notify_assigned(
+                int(today_instance["id"]),
+                title=str(data["title"]),
+                deadline_hhmm=str(data["deadline_hhmm"]),
+                photo_count=int(data["photo_count"]),
+                members=members,
+            )
         warning = await self._push_definition_today(definition_id)
         if warning:
             result["warning"] = warning
         return result
+
+    # ── 站内通知（App 票 03 / ADR 0173） ─────────────────────────────────────
+    async def _notify_assigned(
+        self,
+        instance_id: int,
+        *,
+        title: str,
+        deadline_hhmm: str,
+        photo_count: int,
+        members: list,
+    ) -> None:
+        """「派活了」落到收件箱。
+
+        小组任务收件人是快照进实例的成员；池任务收件人是发布时按当期排班解析
+        出来的这批人 —— 池成员在提交时会重算，但「派活了」这一刻该提醒谁，
+        用发布时解析的名单才说得过去。写库失败只记日志（notify 自己吞），
+        不影响发布。
+        """
+        employee_ids = [int(member["id"]) for member in members if member.get("id")]
+        if not employee_ids:
+            return
+        await notify_app(
+            employee_ids=employee_ids,
+            kind="task_assigned",
+            title=f"新任务：{title}",
+            body=f"{deadline_hhmm} 前交，需要 {photo_count} 张完成照",
+            payload={
+                "route": "/workbench/staff/tasks",
+                "params": {"instance_id": int(instance_id)},
+            },
+            dedupe_key=f"task_instance:{int(instance_id)}:assigned",
+        )
 
     # ── 企微群推送（票 09） ──────────────────────────────────────────────────
     async def _assignee_text(
@@ -1382,8 +1436,16 @@ class TaskService:
                 item.get("status") == "pending"
                 and item.get("pending_submitter_id") == employee_id
             )
+        # 「已完成」单独一档（票 07）：pass 过的不再出现在 todo 里，员工要能回看
+        # 自己做过的活。按更新时间倒序 —— 刚验完的排最前，比按截止时间更符合直觉。
+        done_rows = await self._list_rows(
+            "i.status = 'passed'", tuple(), order="i.updated_at DESC", limit=200
+        )
+        done_rows = [row for row in done_rows if await self._is_assigned(row, employee_id)]
+        done_items = await self._serialize_many(done_rows[:MINE_LIMIT])
         groups = {
             "todo": todo_items,
+            "done": done_items,
             "review": await self._serialize_many(review_rows),
             "published": await self._serialize_many(published_rows),
         }
@@ -1391,6 +1453,7 @@ class TaskService:
             "groups": groups,
             "counts": {
                 "todo": sum(1 for item in todo_items if item.get("status") == "todo"),
+                "done": len(done_items),
                 "review": len(review_rows),
                 "published": len(published_rows),
             },
@@ -1540,6 +1603,20 @@ class TaskService:
             await self._rollback_quietly()
             raise
 
+        creator_id = row.get("created_by_employee_id")
+        if creator_id is not None and int(creator_id) != employee_id:
+            await notify_app(
+                employee_ids=[int(creator_id)],
+                kind="task_submitted",
+                title="有任务等你验收",
+                body=f"{employee_name or '员工'} 交了「{row['title']}」",
+                payload={
+                    "route": "/workbench/staff/tasks",
+                    "params": {"instance_id": int(instance_id)},
+                },
+                dedupe_key=f"task_instance:{instance_id}:submitted:{employee_id}",
+            )
+
         fresh = await self._instance_row(instance_id)
         return {"instance": await self._serialize_instance(fresh)}
 
@@ -1620,6 +1697,18 @@ class TaskService:
         except Exception:
             await self._rollback_quietly()
             raise
+
+        await notify_app(
+            employee_ids=[submitter_id],
+            kind="task_reviewed",
+            title=f"「{row['title']}」{'验收通过' if accept else '被驳回'}",
+            body="照片验收通过，辛苦了" if accept else f"驳回原因：{reason_text}",
+            payload={
+                "route": "/workbench/staff/tasks",
+                "params": {"instance_id": int(instance_id)},
+            },
+            dedupe_key=f"task_instance:{instance_id}:reviewed:{submission_id}",
+        )
 
         fresh = await self._instance_row(instance_id)
         return {"instance": await self._serialize_instance(fresh)}

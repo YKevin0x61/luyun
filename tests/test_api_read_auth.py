@@ -116,6 +116,8 @@ GUARD_CALLABLES = {
     "require_staff_identity",
     "require_standard_cache_session",
     "require_any_identity_session",
+    "require_app_session",
+    "require_stream_access",
 }
 
 
@@ -333,8 +335,11 @@ def test_healthz_probe_reports_db_and_disk_without_credentials(api):
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["db"] == "healthy"
-    assert body["status"] == "ok"
     assert "level" in body["disk"]
+    # status 是「DB 健康 + 磁盘水位」的聚合：探针契约不假设构建机磁盘一定宽裕，
+    # 但降级必须由磁盘水位解释，不能是 DB 或别的原因。
+    expected = "ok" if body["disk"]["level"] == "ok" else "degraded"
+    assert body["status"] == expected
 
 
 def test_login_endpoints_work_without_credentials(api):

@@ -50,6 +50,15 @@ async def nudge_scheduling(reason: str, *employee_ids: Optional[int]) -> None:
     await _fanout("scheduling", {"reason": reason}, employee_ids)
 
 
+async def nudge_notifications(*employee_ids: Optional[int]) -> None:
+    """站内通知落库后叫当事人来拉一次（ADR 0173）。
+
+    一人一条：scope 带自己的 employee_id，hub 的 `_staff_owns_scope` 只把本人
+    那条推给员工连接。通知不在 scope 里带内容——内容在库里，客户端收到后拉列表。
+    """
+    await _fanout("notifications", {"reason": "created"}, employee_ids)
+
+
 async def nudge_overtime(reason: str, *employee_ids: Optional[int]) -> None:
     """加班台账动了，叫相关的人自己来拉一次（一笔登记通常只牵一个人）。"""
     await _fanout("overtime", {"reason": reason}, employee_ids)

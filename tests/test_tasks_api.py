@@ -773,6 +773,36 @@ def test_staff_submits_group_task_and_second_member_sees_claimed(tasks_http):
     assert mine["counts"]["todo"] == 0
 
 
+def test_reviewed_task_moves_to_my_done_group(tasks_http):
+    """票 07：验收通过的活从「待我做」移到「已完成」，员工能回看自己做过的。"""
+    client, _db, accounts = tasks_http
+    _admin_cookie(client)
+    employee = _employee_id(accounts, "13800138024", "张三")
+    data = _publish(client, _payload(assignee={"kind": "group", "employee_ids": [employee]}))
+    instance_id = data["instance"]["id"]
+
+    _staff_cookie(client, accounts, "13800138024")
+    photo = _upload_photo(client)
+    assert client.post(
+        f"/api/tasks/instances/{instance_id}/submit", json={"capture_ids": [photo]}
+    ).status_code == 200
+    mine = client.get("/api/tasks/mine").json()
+    assert instance_id in [row["id"] for row in mine["groups"]["todo"]]
+    assert mine["groups"]["done"] == []
+    assert mine["counts"]["done"] == 0
+
+    _admin_cookie(client)
+    accepted = client.post(f"/api/tasks/instances/{instance_id}/accept")
+    assert accepted.status_code == 200, accepted.text
+
+    _staff_cookie(client, accounts, "13800138024")
+    mine = client.get("/api/tasks/mine").json()
+    assert instance_id not in [row["id"] for row in mine["groups"]["todo"]]
+    done = next(row for row in mine["groups"]["done"] if row["id"] == instance_id)
+    assert done["status"] == "passed"
+    assert mine["counts"]["done"] == 1
+
+
 def test_pool_task_first_submit_wins(tasks_http):
     client, db, accounts = tasks_http
     _admin_cookie(client)

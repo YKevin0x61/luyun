@@ -447,7 +447,12 @@ class ExamStore(StoreBase):
                 ),
             )
         await self._commit()
-        return {"assignment_id": assignment_id, "employees": len(employees), "exam": exam}
+        return {
+            "assignment_id": assignment_id,
+            "employees": len(employees),
+            "employee_ids": [int(row["id"]) for row in employees],
+            "exam": exam,
+        }
 
     async def remove_assignment(self, exam_id: int, assignment_id: int) -> None:
         await self._execute(
@@ -490,7 +495,7 @@ class ExamStore(StoreBase):
     async def task_detail(self, employee_id: int, task_id: int) -> Dict[str, Any]:
         task = await self._one(
             "SELECT t.*, e.title AS exam_title, e.description, e.pass_score, e.duration_minutes,"
-            " e.max_attempts, e.rules, e.status AS exam_status"
+            " e.max_attempts, e.rules, e.retry_gap_minutes, e.status AS exam_status"
             " FROM training_exam_tasks t JOIN training_exams e ON e.id = t.exam_id"
             " WHERE t.id = ? AND t.employee_id = ?",
             (int(task_id), int(employee_id)),
@@ -708,6 +713,29 @@ class ExamStore(StoreBase):
             (used, task_status, score, int(attempt["task_id"])),
         )
         await self._commit()
+        # 站内通知（票 10）：结果只推给考生本人。去重键带 attempt_id —— 同一场
+        # 考试可以补考，第二次的结果也值得再说一声。通知是旁路，失败不影响交卷。
+        try:
+            from services.app_notifications.service import notify as notify_app
+
+            passed_label = "通过" if passed else "没通过"
+            await notify_app(
+                employee_ids=[int(employee_id)],
+                kind="exam_result",
+                title=f"《{exam.get('title') or '考试'}》{passed_label}",
+                body=(
+                    f"得分 {percent} 分，及格线 {_int(exam.get('pass_score'), 80)} 分"
+                ),
+                payload={
+                    "route": "/workbench/staff/training/exam",
+                    "params": {"attempt_id": int(attempt_id)},
+                },
+                dedupe_key=(
+                    f"training:exam:{int(exam['id'])}:attempt:{int(attempt_id)}"
+                ),
+            )
+        except Exception:  # 通知写不进去不该让交卷失败
+            pass
         if task.get("enrollment_id"):
             from .courses import CourseStore
 

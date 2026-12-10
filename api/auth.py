@@ -5,8 +5,6 @@
 from __future__ import annotations
 
 import logging
-import time
-from collections import defaultdict
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -14,16 +12,19 @@ from pydantic import BaseModel, field_validator, model_validator
 
 from api.security import require_session, verify_admin_token
 from config import settings
-from services import auth_service
+from services import app_auth, auth_service
+from services.identity import login_limits
 from services.identity.accounts import PERSISTENT_SESSION_COOKIE_SECONDS
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
-_fail_attempts: Dict[str, List[float]] = defaultdict(list)
-_RATE_LIMIT_WINDOW = 60
-_RATE_LIMIT_MAX = 5
+# 超管登录限流与员工登录、App 令牌登录共用一套桶（services/identity/login_limits.py）。
+# 桶对象由那边持有，这里只是别名；测试清桶、其它入口计数都落在同一张表上。
+_fail_attempts: Dict[str, List[float]] = login_limits.admin_failures
+_RATE_LIMIT_WINDOW = login_limits.ADMIN_WINDOW_SECONDS
+_RATE_LIMIT_MAX = login_limits.ADMIN_MAX_PER_IP
 
 
 def _password_error_detail(code: str) -> str:
@@ -85,19 +86,21 @@ def _client_ip(request: Request) -> str:
 
 
 def _check_rate_limit(ip: str) -> None:
-    now = time.time()
-    recent = [ts for ts in _fail_attempts[ip] if now - ts < _RATE_LIMIT_WINDOW]
-    _fail_attempts[ip] = recent
-    if len(recent) >= _RATE_LIMIT_MAX:
+    if login_limits.check(
+        _fail_attempts,
+        [ip],
+        [_RATE_LIMIT_MAX],
+        window_seconds=_RATE_LIMIT_WINDOW,
+    ):
         raise HTTPException(status_code=429, detail="请求过于频繁，请稍后再试")
 
 
 def _record_failure(ip: str) -> None:
-    _fail_attempts[ip].append(time.time())
+    login_limits.record(_fail_attempts, [ip])
 
 
 def _clear_failures(ip: str) -> None:
-    _fail_attempts.pop(ip, None)
+    login_limits.clear(_fail_attempts, [ip])
 
 
 def _set_session_cookie(response: Response, session_id: str, persistent: bool) -> None:
@@ -206,7 +209,12 @@ async def auth_logout(
     response: Response,
     session_id: str = Depends(require_session),
 ) -> Dict[str, bool]:
-    await auth_service.delete_session(session_id)
+    if session_id.startswith("app:"):
+        # 这道门也放 App 超管令牌：logout 要撤的正是那条 app_sessions 行，
+        # delete_session 只认浏览器 cookie 会话，拿 "app:<id>" 直接删是空操作。
+        await app_auth.revoke_session(app_auth.SUBJECT_ADMIN, 1, session_id[4:])
+    else:
+        await auth_service.delete_session(session_id)
     _clear_session_cookie(response)
     return {"success": True}
 
@@ -223,7 +231,10 @@ async def auth_change_password(
         if code == "invalid_password":
             raise HTTPException(status_code=401, detail="旧密码错误") from exc
         raise HTTPException(status_code=400, detail=_password_error_detail(code)) from exc
-    logger.info("Password changed via API")
+    # 改密码 = 所有 App 设备重新登录：旧令牌在 refresh 前还有效，不撤就等于白改。
+    # 当前浏览器 cookie 会话不受影响（它不走 app_sessions）。
+    revoked = await app_auth.revoke_all(app_auth.SUBJECT_ADMIN, 1)
+    logger.info("Password changed via API; revoked %s app session(s)", revoked)
     return {"success": True}
 
 
