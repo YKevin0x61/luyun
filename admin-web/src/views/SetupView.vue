@@ -317,7 +317,7 @@ onMounted(() => {
 .setup-page {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background:
-    radial-gradient(circle at 12% 0%, rgba(99, 102, 241, 0.14), transparent 30%),
+    radial-gradient(circle at 12% 0%, rgba(242, 106, 69, 0.14), transparent 30%),
     radial-gradient(circle at 88% 10%, rgba(6, 182, 212, 0.08), transparent 28%),
     var(--bg);
   color: var(--text);
@@ -399,8 +399,8 @@ label { display: block; font-size: var(--fs-12); color: var(--text-dim); margin-
 .setup-nav .nav-item :deep(svg) { opacity: 0.8; }
 .setup-nav .nav-item:hover { color: var(--text); background: var(--card2); }
 .setup-nav .nav-item.active {
-  color: var(--accent); background: rgba(99, 102, 241, 0.12);
-  border-color: rgba(99, 102, 241, 0.35);
+  color: var(--accent); background: rgba(242, 106, 69, 0.12);
+  border-color: rgba(242, 106, 69, 0.35);
 }
 .setup-nav .nav-item.active :deep(svg) { opacity: 1; }
 .setup-content { flex: 1 1 auto; min-width: 0; }

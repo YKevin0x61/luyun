@@ -24,9 +24,11 @@
 // 页名与组名都从 `utils/workbenchNav.js` 那张表来（不在这里写第二份）：
 // 组由当前路径判（`workbenchGroupOf`），组里的页由页面清单派生（`workbenchPagesOf`）。
 // 调用方可以传 `items` 覆盖那份名单（卫生壳传自己那份带图标的 `HYGIENE_ADMIN_NAV`）。
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import ConfirmDialog from '../admin/ConfirmDialog.vue'
+// 扫码器（jsQR）按需加载：不扫的人不必为这 30KB 付首屏。
+const QrScannerDialog = defineAsyncComponent(() => import('../login/QrScannerDialog.vue'))
 import SvgIcon from '../SvgIcon.vue'
 import WorkbenchIdentitySwitcher from './WorkbenchIdentitySwitcher.vue'
 import { useWorkbenchLogout } from '../../composables/useWorkbenchLogout'
@@ -110,6 +112,8 @@ const canSwitch = computed(() => pages.value.length > 1)
 
 const pagesOpen = ref(false)
 const moreOpen = ref(false)
+// 「扫一扫」：手机扫电脑上的登录二维码（ADR 0173）。放 ⋮ 里，页头只占 56px。
+const scanOpen = ref(false)
 
 function closeAll() {
   pagesOpen.value = false
@@ -128,6 +132,11 @@ function toggleMore() {
   const next = !moreOpen.value
   closeAll()
   moreOpen.value = next
+}
+
+function onScan() {
+  closeAll()
+  scanOpen.value = true
 }
 
 function onExit() {
@@ -178,7 +187,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       type="button"
       aria-haspopup="true"
       :aria-expanded="String(moreOpen)"
-      aria-label="更多：退出 / 回管理后台"
+      aria-label="更多：扫一扫 / 退出 / 回管理后台"
       @click="toggleMore"
     >
       <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
@@ -208,6 +217,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
     <!-- 退出 / 回后台：原来顶栏那两颗按钮，收到这儿。 -->
     <div v-if="moreOpen" class="wmh-panel wmh-more-menu" role="menu">
+      <button class="wmh-item wmh-item-btn" type="button" role="menuitem" @click="onScan">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 9V6.5A2.5 2.5 0 0 1 6.5 4H9M15 4h2.5A2.5 2.5 0 0 1 20 6.5V9M20 15v2.5a2.5 2.5 0 0 1-2.5 2.5H15M9 20H6.5A2.5 2.5 0 0 1 4 17.5V15" />
+          <path d="M4 12h16" />
+        </svg>
+        <span class="wmh-item-name">扫一扫</span>
+      </button>
       <button class="wmh-item wmh-item-btn" type="button" role="menuitem" @click="onToggleTheme">
         <svg v-if="isDark" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
           <circle cx="12" cy="12" r="4.1" />
@@ -231,6 +247,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
     <!-- 点浮层外面关掉：一层遮罩而不是 document 监听 —— 手机上它同时把内容压暗，
          一眼能看出"现在点的是浮层"。 -->
     <div v-if="pagesOpen || moreOpen" class="wmh-backdrop" @click="closeAll"></div>
+
+    <QrScannerDialog v-if="scanOpen" @close="scanOpen = false" />
 
     <ConfirmDialog
       v-if="confirmOpen"

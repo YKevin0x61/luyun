@@ -97,5 +97,11 @@ export default defineConfig({
     // Node 22+ 的全局 `localStorage` 是未启用的实验性访问器（取出来是 undefined），
     // jsdom 那份搬不上 globalThis —— 垫片把 window 的 storage 显式装回去（见文件头）。
     setupFiles: ['./src/test/setupDomStorage.js'],
+    // 挂整页的用例（今天页能力卡 / 我的成绩 / 健康证提示 / 登录守卫）要装
+    // vue-router + pinia + 一堆子组件，机器一忙，默认 5s 会被卡到假红：单独跑
+    // 1s 内过、全量并行时 6–7s。放宽到 15s 只影响「等多久算超时」，断言失败
+    // 仍然照红；顺带把 hook 也放宽，避免 beforeEach 里挂页面被算到 hook 头上。
+    testTimeout: 15000,
+    hookTimeout: 15000,
   },
 })

@@ -42,7 +42,7 @@ defineEmits(['apply', 'dismiss'])
   justify-content: space-between;
   gap: 18px;
   padding: 14px 16px;
-  border: 1px solid rgba(99, 102, 241, 0.5);
+  border: 1px solid rgba(242, 106, 69, 0.5);
   border-radius: 10px;
   background: #161c2e;
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.38);

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -53,6 +52,15 @@ function compact(text) {
 }
 
 const AUTH_STATUS = { logged_in: true, username: 'admin' }
+/** 扫码登录开关（运行期）的默认响应：部署配置开着、没人拨过、生效 = 开。 */
+const QR_SETTINGS = {
+  enabled: true,
+  deploy_enabled: true,
+  runtime_enabled: null,
+  ttl_seconds: 120,
+  claim_window_seconds: 60,
+  updated_at: '2026-10-01T10:00:00+08:00',
+}
 const TOKENS = {
   tokens: [
     {
@@ -79,7 +87,11 @@ function setupApi({
   genToken = { api_token: 'luyun_demo_token' },
   genTokenError = null,
   revokeError = null,
+  qrSettings = QR_SETTINGS,
+  qrSaveError = null,
 } = {}) {
+  // 开关保存成功后返回的是新状态，所以这里也留一份可变副本。
+  const qr = { ...QR_SETTINGS, ...qrSettings }
   // 撤销之后列表要跟着变（真接口就是这么返回的）：这里拿一份可变副本，
   // DELETE 成功就把那一行标成已撤销，否则"撤完按钮还在"会把用例测成假的。
   const tokenList = tokens.tokens.map((token) => ({ ...token }))
@@ -89,6 +101,8 @@ function setupApi({
         return authStatus
       case '/api/auth/tokens':
         return { tokens: tokenList }
+      case '/api/login-qr/settings':
+        return { ...qr }
       default:
         throw new Error(`未预期的 GET ${path}`)
     }
@@ -104,7 +118,13 @@ function setupApi({
     }
     throw new Error(`未预期的 POST ${path}`)
   })
-  api.put.mockImplementation(async (path) => {
+  api.put.mockImplementation(async (path, body) => {
+    if (path === '/api/login-qr/settings') {
+      if (qrSaveError) throw qrSaveError
+      qr.enabled = !!body?.enabled
+      qr.runtime_enabled = qr.enabled
+      return { ...qr }
+    }
     throw new Error(`未预期的 PUT ${path}`)
   })
   api.delete.mockImplementation(async (path) => {
@@ -189,6 +209,7 @@ describe('默认态：说明性文字 ≤ 80 字，Token「仅显示一次」保
     expect(notes, `默认态可见说明：${notes.join(' | ')}`).toEqual([
       '已登录为admin。',
       '至少8位字符。',
+      '手机扫码授权电脑登录；关闭后登录页不再显示入口。',
       '生成后仅显示一次，请立即复制保存；撤销后调用方立即失效。',
     ])
     expect(notes.join('').length).toBeLessThanOrEqual(80)
@@ -378,7 +399,59 @@ describe('390px：Token 表格只裁信息列，操作入口不丢', () => {
   })
 })
 
-describe('契约：本票只动展示层', () => {
+describe('扫码登录开关（登录方式）', () => {
+  it('默认开着：勾选、可拨，说明就写在开关旁边', async () => {
+    const { wrapper } = await mountSection()
+    const panel = fieldsetByLegend(wrapper, '登录方式')
+    const box = panel.get('#qrLoginSwitch')
+    expect(box.element.checked).toBe(true)
+    expect(box.attributes('disabled')).toBeUndefined()
+    expect(panel.text()).toContain('手机扫码授权电脑登录；关闭后登录页不再显示入口。')
+    wrapper.unmount()
+  })
+
+  it('拨成关：PUT 只带一个布尔，成功结论留在开关旁', async () => {
+    const { wrapper } = await mountSection()
+    const panel = fieldsetByLegend(wrapper, '登录方式')
+    await panel.get('#qrLoginSwitch').setValue(false)
+    await flushPromises()
+
+    expect(api.put).toHaveBeenCalledWith('/api/login-qr/settings', { enabled: false })
+    expect(panel.get('.alert.feedback').text()).toBe('扫码登录已关闭')
+    expect(panel.get('#qrLoginSwitch').element.checked).toBe(false)
+    // 反馈只在登录方式这一块，页头那条（退出登录）不受影响。
+    expect(wrapper.find('.settings-section > .alert').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('部署配置已关（QR_LOGIN_ENABLED=false）：开关置灰，并说清去哪儿改', async () => {
+    const { wrapper } = await mountSection({
+      qrSettings: { enabled: false, deploy_enabled: false },
+    })
+    const panel = fieldsetByLegend(wrapper, '登录方式')
+    const box = panel.get('#qrLoginSwitch')
+    expect(box.element.checked).toBe(false)
+    expect(box.attributes('disabled')).toBeDefined()
+    expect(panel.get('.hint.is-warn').text()).toContain('QR_LOGIN_ENABLED=false')
+    // 硬闸关着时后端会 409；界面连拨都不该拨 —— 一次请求都不发。
+    expect(api.put).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('保存失败：原因留在开关旁，勾选弹回原位（不留假状态）', async () => {
+    const { wrapper } = await mountSection({ qrSaveError: new Error('网关超时') })
+    const panel = fieldsetByLegend(wrapper, '登录方式')
+    const box = panel.get('#qrLoginSwitch')
+    await box.setValue(false)
+    await flushPromises()
+
+    expect(panel.get('.alert.feedback').text()).toBe('保存失败：网关超时')
+    expect(box.element.checked).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('契约：分节不直连 api，弹窗注册与两步确认通道不变', () => {
   it('分节不自己发请求，弹窗注册与两步确认通道不变', () => {
     expect(source).toMatch(/\(\{ showAlert, clearAlert/)
     expect(source).not.toMatch(/\bapi\.(get|post|put|patch|delete)\(/)
@@ -388,28 +461,16 @@ describe('契约：本票只动展示层', () => {
     expect(source.match(/<style(?! scoped)/)).toBeNull()
   })
 
-  it('useAccountSettings 一字未改（git diff HEAD 为空）', () => {
-    // 本票只重排展示：composable 不在改动范围内。只有"根本没有 git / 不是仓库"
-    // （预打包源码树）才跳过；CI 是 git 检出，会真跑这一条。
-    let repo
-    try {
-      repo = execFileSync('git', ['-C', here, 'rev-parse', '--show-toplevel'], {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }).trim()
-    } catch {
-      return
-    }
-    const paths = ['admin-web/src/composables/useAccountSettings.js']
-    // 先证明 pathspec 真的命中仓库里的文件：`git diff` 对不匹配的 pathspec **静默**返回空，
-    // 少了这一步，路径写错时这条断言会「看起来通过」。
-    const tracked = execFileSync('git', ['-C', repo, 'ls-files', '--error-unmatch', '--', ...paths], {
-      encoding: 'utf8',
-    })
-    expect(tracked.trim().split('\n')).toEqual(paths)
-    const diff = execFileSync('git', ['-C', repo, 'diff', 'HEAD', '--', ...paths], {
-      encoding: 'utf8',
-    })
-    expect(diff.trim()).toBe('')
+  it('扫码开关的读写也在 composable 里（本节不直连 api）', () => {
+    // 反馈由本节认领，请求 / 状态 / 文案与登录密码、API Token 同一套：
+    // 端点只出现在 composable，改一天要换地址时只有一个地方要动。
+    const composable = readFileSync(
+      join(SETTINGS_DIR, '../../composables/useAccountSettings.js'),
+      'utf8',
+    )
+    expect(composable).toContain("api.get('/api/login-qr/settings')")
+    expect(composable).toContain("api.put('/api/login-qr/settings'")
+    expect(composable).toContain('setLoginQrEnabled')
+    expect(source).not.toMatch(/\bapi\.(get|post|put|patch|delete)\(/)
   })
 })

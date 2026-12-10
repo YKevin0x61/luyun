@@ -65,6 +65,59 @@ export function useAccountSettings({ showAlert, clearAlert, router }) {
     }
   }
 
+  // ── 扫码登录总开关（设置页）────────────────────────────────────────────
+  /** 三个字段都由后端给：`enabled` 是**生效值**，`deployEnabled` 是部署配置那道硬闸
+   *  （`QR_LOGIN_ENABLED`），`updatedAt` 供界面说明"什么时候改的"。
+   *  这里拨的是运行期开关（`app_settings` 一行 JSON），与部署配置不是一回事：
+   *  部署配置关着时后端会 409 拒绝，控件据 `deployEnabled` 置灰。 */
+  const loginQr = reactive({
+    enabled: true,
+    deployEnabled: true,
+    loaded: false,
+    loading: false,
+    saving: false,
+    error: '',
+    updatedAt: '',
+  })
+
+  function applyLoginQr(data) {
+    loginQr.enabled = data?.enabled !== false
+    loginQr.deployEnabled = data?.deploy_enabled !== false
+    loginQr.updatedAt = data?.updated_at || ''
+    loginQr.loaded = true
+    loginQr.error = ''
+  }
+
+  async function loadLoginQrSettings() {
+    loginQr.loading = true
+    loginQr.error = ''
+    try {
+      applyLoginQr(await api.get('/api/login-qr/settings'))
+    } catch (err) {
+      // 读不到就只说读不到，不把开关预设成"关"：写不写由后端判，前端猜错了
+      // 反而会让人以为功能被自己关掉了。
+      loginQr.error = err.message || '加载失败'
+    } finally {
+      loginQr.loading = false
+    }
+  }
+
+  /** 拨开关。返回是否保存成功 —— 失败时调用方要把 checkbox 拨回原位。 */
+  async function setLoginQrEnabled(enabled) {
+    clearAlert()
+    loginQr.saving = true
+    try {
+      applyLoginQr(await api.put('/api/login-qr/settings', { enabled }))
+      showAlert('success', enabled ? '扫码登录已开启' : '扫码登录已关闭')
+      return true
+    } catch (err) {
+      showAlert('error', '保存失败：' + err.message)
+      return false
+    } finally {
+      loginQr.saving = false
+    }
+  }
+
   const tokenLabel = ref('')
   const tokens = ref([])
   const tokensLoading = ref(false)
@@ -143,6 +196,9 @@ export function useAccountSettings({ showAlert, clearAlert, router }) {
     changingPwd,
     changePwdBtnLabel,
     onChangePassword,
+    loginQr,
+    loadLoginQrSettings,
+    setLoginQrEnabled,
     tokenLabel,
     tokens,
     tokensLoading,

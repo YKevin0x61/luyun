@@ -46,6 +46,7 @@ const alert = reactive(createAlertBar()) // 登录会话：退出登录（按钮
 const passwordAlert = reactive(createAlertBar()) // 登录密码：更新
 const tokenAlert = reactive(createAlertBar()) // API Token：生成 / 复制
 const revokeAlert = reactive(createAlertBar()) // 撤销：落在被撤的那一行
+const qrAlert = reactive(createAlertBar()) // 登录方式：扫码登录开关
 
 /** 撤销的反馈要认领到**哪一行**：撤销按钮在行尾，撤完按钮位就换成这条结论。 */
 const revokePrefix = ref('')
@@ -55,6 +56,7 @@ const ALERT_BARS = {
   password: passwordAlert,
   token: tokenAlert,
   revoke: revokeAlert,
+  qr: qrAlert,
 }
 const alertTimers = new Map()
 
@@ -111,6 +113,9 @@ const {
   changingPwd,
   changePwdBtnLabel,
   onChangePassword,
+  loginQr,
+  loadLoginQrSettings,
+  setLoginQrEnabled,
   tokenLabel,
   tokens,
   tokensLoading,
@@ -164,6 +169,15 @@ function generateToken() {
 function revokeRow(prefix) {
   revokePrefix.value = prefix
   return runSpotted('revoke', () => revokeToken(prefix))
+}
+
+/** 扫码登录开关（运行期）：反馈落在开关旁边那一条。 */
+async function toggleQrLogin(event) {
+  const desired = event.target.checked
+  const ok = await runSpotted('qr', () => setLoginQrEnabled(desired))
+  // 保存失败时 `loginQr.enabled` 没变、Vue 不会再渲染，勾选要自己拨回去 ——
+  // 不能留一个「看着已经关掉、其实后端没关」的开关。
+  if (!ok) event.target.checked = !desired
 }
 
 const loggingOut = ref(false)
@@ -235,6 +249,7 @@ watch(
     if (!on) return
     loadSessionInfo()
     loadTokenList()
+    loadLoginQrSettings()
   },
   { immediate: true },
 )
@@ -283,6 +298,31 @@ watch(
           <button type="submit" class="btn btn-primary" :disabled="changingPwd">{{ changePwdBtnLabel }}</button>
         </div>
       </form>
+    </fieldset>
+
+    <fieldset>
+      <legend>登录方式</legend>
+      <div class="switch-row">
+        <label class="switch">
+          <input
+            id="qrLoginSwitch"
+            type="checkbox"
+            role="switch"
+            :checked="loginQr.enabled"
+            :disabled="!loginQr.deployEnabled || loginQr.saving"
+            @change="toggleQrLogin"
+          >
+          <i aria-hidden="true" />
+          <span>扫码登录</span>
+        </label>
+        <span class="hint switch-hint">手机扫码授权电脑登录；关闭后登录页不再显示入口。</span>
+      </div>
+      <!-- 开关是这一块唯一的动作，结果就贴着它。 -->
+      <div v-if="qrAlert.show" class="alert show feedback" :class="qrAlert.type">{{ qrAlert.message }}</div>
+      <div v-if="!loginQr.deployEnabled" class="hint is-warn">
+        部署配置已关闭扫码登录（QR_LOGIN_ENABLED=false），在这里拨不开：需要在服务器环境变量里改并重启服务。
+      </div>
+      <div v-else-if="loginQr.error" class="hint is-error">开关状态读取失败：{{ loginQr.error }}</div>
     </fieldset>
 
     <fieldset>
@@ -378,6 +418,30 @@ label { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 
 .hint.is-warn { color: var(--yellow); opacity: 1; }
 .hint.is-error { color: #fca5a5; opacity: 1; }
 .section-lead { margin: 0 0 12px; }
+
+/* 扫码登录开关：原生 checkbox 视觉隐藏，轨道画在后面的 <i> 上 ——
+   键盘 Tab 与屏幕阅读器照旧走那个 checkbox，只换外观。 */
+.switch-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.switch {
+  position: relative; display: inline-flex; align-items: center; gap: 10px;
+  margin: 0; font-size: var(--fs-13); font-weight: 600; color: var(--text); cursor: pointer;
+}
+.switch input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.switch i {
+  position: relative; width: 38px; height: 22px; border-radius: 999px;
+  background: var(--card2); border: 1px solid var(--border);
+  transition: background 0.15s, border-color 0.15s;
+}
+.switch i::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--text-dim); transition: transform 0.15s, background 0.15s;
+}
+.switch input:checked + i { background: color-mix(in srgb, var(--green) 26%, transparent); border-color: color-mix(in srgb, var(--green) 60%, transparent); }
+.switch input:checked + i::after { transform: translateX(16px); background: var(--green); }
+.switch input:focus-visible + i { outline: 2px solid color-mix(in srgb, var(--green) 70%, transparent); outline-offset: 2px; }
+.switch input:disabled + i { opacity: 0.45; }
+.switch:has(input:disabled) { cursor: not-allowed; color: var(--text-dim); }
+.switch-hint { margin: 0; }
 
 .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 8px; flex-wrap: wrap; }
 /* 备份 / 更新面板里的操作区一律左对齐，和上方表单对齐。 */

@@ -2261,8 +2261,8 @@ onMounted(async () => {
    确认"改的是这一张"。2.4 秒后自己退掉，不跟卡片本身的选中边框混成一种状态。 */
 .wp-job-card.is-saved { animation: wp-job-flash 2.4s ease-out; }
 @keyframes wp-job-flash {
-  from { box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.6); }
-  to { box-shadow: 0 0 0 3px rgba(99, 102, 241, 0); }
+  from { box-shadow: 0 0 0 3px rgba(242, 106, 69, 0.6); }
+  to { box-shadow: 0 0 0 3px rgba(242, 106, 69, 0); }
 }
 @media (prefers-reduced-motion: reduce) {
   .wp-job-card.is-saved { animation: none; border-color: var(--accent); }
@@ -2279,7 +2279,7 @@ onMounted(async () => {
   min-width: 44px;
   min-height: 44px;
 }
-:deep(.data-table.wp-matrix td.wp-matrix-cell:hover) { background: rgba(99, 102, 241, 0.1); }
+:deep(.data-table.wp-matrix td.wp-matrix-cell:hover) { background: rgba(242, 106, 69, 0.1); }
 
 /* ══ U2 · 窄屏的宽表与矩阵 ═════════════════════════════════════════════════
    两个方向：

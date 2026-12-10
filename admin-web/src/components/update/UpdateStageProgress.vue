@@ -93,8 +93,8 @@ function formatAt(value) {
 .stage.is-done .stage__label { color: var(--green); }
 
 .stage.is-active {
-  border-color: rgba(99, 102, 241, 0.5);
-  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(242, 106, 69, 0.5);
+  background: rgba(242, 106, 69, 0.14);
 }
 .stage.is-active .stage__symbol,
 .stage.is-active .stage__label { color: var(--text); font-weight: 700; }
