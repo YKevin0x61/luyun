@@ -2230,6 +2230,88 @@ async def api_root():
         "status": "running"
     }
 
+
+# ---- dist 根级静态文件兜底（2026-12-11 线上事故） ----
+# 背景：admin-web/public/ 根下的文件由 Vite 原样复制到 admin-web/dist/，但这里
+# 过去只给 recipe.css / training.css / hygiene-admin.css 三条根级 CSS 手写了路由。
+# 0.9.10 新增 teaching.css 时漏了路由，线上直接 404；Workbox 预缓存安装是整批的，
+# 一条非 2xx 就抛 bad-precaching-response，新 Service Worker 永远装不上，旧 worker
+# 继续 active 并把 /login 导航回旧 index.html —— 手机端因此长期停在旧 UI，且因为
+# 没有 waiting worker，连「新版本已准备好」都不弹。
+#
+# 根级静态文件不该再靠「构建产物」和「手写路由清单」两份东西人工同步：dist 根下
+# 真实存在、扩展名在白名单内的文件就服务。路由注册在所有页面路由和 mount 之后，
+# 所以 /login、/kds、/assets 等先注册的仍然优先；只匹配单段路径，不会吞 /api/...
+# 或目录挂载。白名单刻意不含 .html / .json / .map，避免把兜底变成任意文件读取。
+SPA_ROOT_STATIC_SUFFIXES = frozenset(
+    {
+        ".css",
+        ".js",
+        ".mjs",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".svg",
+        ".ico",
+        ".webmanifest",
+        ".txt",
+        ".woff",
+        ".woff2",
+        ".ttf",
+    }
+)
+
+
+def _spa_root_static_path(filename: str) -> Optional[str]:
+    """把 dist 根下的文件名解析成可服务的真实路径；不合格返回 None。"""
+    if not filename or os.path.basename(filename) != filename:
+        return None
+    if os.path.splitext(filename)[1].lower() not in SPA_ROOT_STATIC_SUFFIXES:
+        return None
+    base = os.path.realpath(spa_dir)
+    target = os.path.realpath(os.path.join(base, filename))
+    if os.path.dirname(target) != base or not os.path.isfile(target):
+        return None
+    return target
+
+
+async def spa_root_static(filename: str):
+    """服务 admin-web/dist 根下构建产物；缺失或类型不在白名单一律 404。"""
+    target = _spa_root_static_path(filename)
+    if target is None:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return FileResponse(target)
+
+
+# 自定义 matches：**不参与 trailing-slash 的 307**。
+# 普通 /{filename} 路由会让 /staff/ 先做一次「补斜杠」匹配，把原本该 404 的旧地址
+# 变成 307（tests/test_auth.py::test_old_staff_paths_are_gone 钉住旧地址必须 404）。
+# 这里只在「单段路径 + 文件真实存在」时返回匹配；/staff/ 与 /staff 都直接落到 404。
+from fastapi.routing import APIRoute
+from starlette.routing import Match
+
+
+class _SpaRootStaticRoute(APIRoute):
+    def matches(self, scope):
+        if scope["type"] != "http":
+            return Match.NONE, {}
+        path = scope.get("path", "")
+        if path.endswith("/") or path.count("/") != 1:
+            return Match.NONE, {}
+        if _spa_root_static_path(path[1:]) is None:
+            return Match.NONE, {}
+        return super().matches(scope)
+
+
+app.router.add_api_route(
+    "/{filename}",
+    endpoint=spa_root_static,
+    methods=["GET"],
+    include_in_schema=False,
+    route_class_override=_SpaRootStaticRoute,
+)
+
+
 if __name__ == "__main__":
     # 启动服务器
     uvicorn.run(
