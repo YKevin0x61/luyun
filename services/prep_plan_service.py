@@ -38,6 +38,7 @@ from services.business_day import REVIEW_CLOCK, is_primary_clock
 from services.dish_normalize import normalize_dish_name
 from services.prep_item_identity import Key, item_key, keys_for, rule_usage, total_for
 from services.prep_plan_forecast import (
+    FORECAST_HORIZONS,
     FORECAST_QUANTILE,
     POSITION_STATION_MAP,
     order_datetime,
@@ -117,7 +118,7 @@ def _snapshot_horizon(row, basis: Optional[dict] = None) -> int:
     end = _parse_stamp(row["window_end"])
     if start and end:
         hours = int(round((end - start).total_seconds() / 3600))
-        if hours in (2, 24, 48, 72, 168):
+        if hours in FORECAST_HORIZONS:
             return hours
     return 24
 
@@ -294,7 +295,7 @@ class PrepPlanService:
 
         时间跨度是每个备货品自己的属性（`prep_items.horizon_hours`）：每个品按
         自己的跨度算参考值、写自己的窗口。`horizon_hours` 只是没有该属性时的
-        全局回落值（2 / 24 / 48 / 72 / 168，默认 24），页面不再传它。
+        全局回落值（2 / 14 / 24 / 48 / 72 / 168，默认 24），页面不再传它。
         """
         # 先校验回落跨度：非法值仍在查库之前报错（既有行为）。
         horizon = resolve_horizon_hours(horizon_hours)

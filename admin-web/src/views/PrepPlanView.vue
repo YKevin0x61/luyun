@@ -15,6 +15,7 @@ import {
   NO_HISTORY_TEXT,
   PREP_PLAN_TITLE,
   STALE_FALLBACK_TEXT,
+  STALE_GATE_TEXT,
   basisHint,
   horizonLabel,
 } from '../utils/prepPlanCopy'
@@ -27,7 +28,7 @@ import { workbenchDocumentTitle } from '../utils/workbenchCopy'
  * 备货计划（ADR 0117 重建）。
  *
  * 这一页只回答一个问题：**从现在起，这个档口还要做多少、还要买多少。**
- * 每个备货品按自己在「备货品」页里设置的时间跨度（2 / 24 / 48 / 72 小时 / 7 天）算，
+ * 每个备货品按自己在「备货品」页里设置的时间跨度（2 / 14 / 24 / 48 / 72 小时 / 7 天）算，
  * 窗口都从「现在」起算；同一份清单里可以混着不同跨度，所以页头不再写单一终点。
  * 没有「先点刷新」的空态，没有信心 / 裕度 / 风险读数。
  */
@@ -151,7 +152,7 @@ function isMultiSlice(basis) {
   return Array.isArray(basis?.slices) && basis.slices.length > 1
 }
 
-/** 这一品用的档位标签（p55 / p60），柱形图虚线与说明共用。 */
+/** 这一品用的档位标签（p55 / p61），柱形图虚线与说明共用。 */
 function quantileTag(entry) {
   const pct = Math.round(Number(entry.basis?.quantile ?? 0.5) * 100)
   return `p${pct}`
@@ -223,7 +224,7 @@ function cancelEdit() {
 
 /**
  * 展开后的公式说明：候选日归一化 → 分位档 → 整店水位，几段都写出来。
- * ADR 0128 起分位按品分档（大品 p60 / 其余 p55，ADR 0147 起），basis.quantile 存的是这一品实际用的档。
+ * ADR 0128 起分位按品分档（大品 p61 / 其余 p55，ADR 0147 起，2026-12-11 校准到 p61 见 ADR 0174），basis.quantile 存的是这一品实际用的档。
  */
 function basisFormula(entry) {
   const basis = entry.basis || {}
@@ -244,6 +245,7 @@ function basisFormula(entry) {
     parts.push(`这 ${days} 天先按各自当天的整店水位折回标准日，再取同样钟点里偏保守的那档（${tier}）`)
   }
   if (basis.fallback_applied) parts.push(STALE_FALLBACK_TEXT)
+  if (basis.gate_applied) parts.push(STALE_GATE_TEXT)
   if (Math.abs(factor - 1) >= 0.05) parts.push(`× 整店水位 ${factor.toFixed(2)}`)
   return parts.join(' ')
 }
@@ -721,7 +723,7 @@ watch(activeStation, () => {
   white-space: nowrap;
 }
 
-/* 大品标记：只标「这一档取的是 p60」，不参与排版权重 —— 它解释数字为什么偏高，
+/* 大品标记：只标「这一档取的是 p61」，不参与排版权重 —— 它解释数字为什么偏高，
    让人不用点开就知道哪几项是重点。 */
 .pp-major {
   flex: 0 0 auto;

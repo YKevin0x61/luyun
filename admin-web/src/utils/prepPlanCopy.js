@@ -20,9 +20,10 @@ export const PICK_STATION_HINT = '选了只看得到这个岗位的备货项，�
 
 // 时间跨度是**备货品自己的属性**，不再是页面级筛选：每个品按自己的跨度算参考值。
 // 窗口一律从「现在」起算，所以 48 小时是滚动的 48 小时（不是两个整天）；
-// 2 小时是打烊前补做的短窗口：只有一段，段长就是 2 小时，不按 24 小时取量。
+// 2 / 14 小时是短窗口：只有一段，段长就是跨度本身，不按 24 小时取量。
 export const HORIZON_OPTIONS = [
   { hours: 2, label: '2 小时' },
+  { hours: 14, label: '14 小时' },
   { hours: 24, label: '24 小时' },
   { hours: 48, label: '48 小时' },
   { hours: 72, label: '72 小时' },
@@ -44,13 +45,14 @@ export const BASIS_HINT = basisHint()
 export const LOADING_TEXT = '正在按每个品的时间跨度算…'
 
 export const FORMULA_HINT =
-  '候选日先按各自当天水位折回标准日，大品取 p60、其余取 p55，都不加安全量——24 小时保质，多做出来就是报废。'
+  '候选日先按各自当天水位折回标准日，大品取 p61、其余取 p55；占点单量不到 1%、近两天没卖动的长尾品直接记 0。都不加安全量——24 小时保质，多做出来就是报废。'
 export const MAJOR_TAG = '大品'
 export const MISSING_RULE_TEXT = '没有配方系数，算不出建议量'
 // 配方条目还在、菜也还在卖，但一条明细量都算不出来（系数被存成 0 / 明细被清空）。
 // 这种「静默 0」会真的少备一天货，必须显式喊出来而不是显示 0。
 export const BROKEN_RULE_TEXT = '配方接不上这个菜，参考值算不出来，请人工确认'
 export const STALE_FALLBACK_TEXT = '（候选日都没量，按近两周平均补的）'
+export const STALE_GATE_TEXT = '（占点单量不到 1%、近两天没卖动，按滞销记 0）'
 export const NO_HISTORY_TEXT = '近 8 周没有可比的同星期几'
 export const RECIPE_FIX_LINK = '配方系数不对？去数据管理改'
 export const KIND_FLIP_TO_BOUGHT = '这个其实是原料'

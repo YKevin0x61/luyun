@@ -16,7 +16,7 @@ from api.security import verify_admin_token
 from services.dish_catalog import get_dish_catalog
 from services.prep_rule_groups import group_key, group_rows, pick_main_name
 from services.prep_plan_service import POSITION_STATION_MAP
-from services.prep_plan_forecast import FORECAST_HORIZONS
+from services.prep_plan_forecast import FORECAST_HORIZON_SUPPORT, FORECAST_HORIZONS
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/semi-rules", tags=["半成品规则"])
@@ -267,7 +267,8 @@ async def create_prep_item(body: PrepItemCreate, db: DatabaseManager = Depends(g
         raise HTTPException(status_code=400, detail="kind 只能是 made / bought")
     if body.horizon_hours not in FORECAST_HORIZONS:
         raise HTTPException(
-            status_code=400, detail="时间跨度只支持 2 / 24 / 48 / 72 / 168 小时"
+            status_code=400,
+            detail=f"时间跨度只支持 {FORECAST_HORIZON_SUPPORT} 小时",
         )
     existing = await db.prep_item_find(name)
     if existing:
@@ -501,7 +502,8 @@ async def update_prep_item(
     if body.horizon_hours is not None:
         if body.horizon_hours not in FORECAST_HORIZONS:
             raise HTTPException(
-                status_code=400, detail="时间跨度只支持 2 / 24 / 48 / 72 / 168 小时"
+                status_code=400,
+                detail=f"时间跨度只支持 {FORECAST_HORIZON_SUPPORT} 小时",
             )
         patch["horizon_hours"] = body.horizon_hours
     if body.active is not None:

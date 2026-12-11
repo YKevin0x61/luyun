@@ -122,7 +122,7 @@ class ForecastConfigTests(unittest.TestCase):
     def test_defaults(self):
         cfg = forecast_config(None)
         self.assertEqual(cfg["quantile"], 0.55)
-        self.assertEqual(cfg["quantile_major"], 0.60)
+        self.assertEqual(cfg["quantile_major"], 0.61)
         self.assertEqual(cfg["major_share"], 0.02)
         self.assertEqual(cfg["window_weeks"], 8)
         # 8 周 = 56 天，水位要 7 + 21 = 28 天，取大者再加 1 天余量
@@ -208,17 +208,18 @@ class HorizonResolverTests(unittest.TestCase):
         self.assertEqual(resolve_horizon_hours(None), 24)
         self.assertEqual(resolve_horizon_hours(""), 24)
         self.assertEqual(resolve_horizon_hours("2"), 2)
+        self.assertEqual(resolve_horizon_hours(14), 14)
         self.assertEqual(resolve_horizon_hours("48"), 48)
         self.assertEqual(resolve_horizon_hours(168), 168)
 
     def test_rejects_other_values(self):
-        for value in (30, "abc", 0, -24):
+        for value in (12, 30, "abc", 0, -24):
             with self.assertRaises(ValueError):
                 resolve_horizon_hours(value)
 
 
 class MajorQuantileTests(unittest.TestCase):
-    def test_major_item_uses_p60_and_minor_uses_p55(self):
+    def test_major_item_uses_p61_and_minor_uses_p55(self):
         # 8 个周四：前 4 周 10 份、后 4 周 20 份；另有一条「烧卖」的订单行把
         # 总配料订单行数抬到 9，主力判据（≥ 2%）只让虾饺馅算主力。
         orders = _thursday_orders("虾饺皇", [10, 10, 10, 10, 20, 20, 20, 20])
@@ -234,8 +235,8 @@ class MajorQuantileTests(unittest.TestCase):
         minor = _entry(payload, "烧卖馅")
 
         self.assertTrue(major["basis"]["is_major"])
-        self.assertEqual(major["basis"]["quantile"], 0.60)
-        # p60：pos = 0.6 * 7 = 4.2 → 落在两个 20 之间
+        self.assertEqual(major["basis"]["quantile"], 0.61)
+        # p61：pos = 0.61 * 7 = 4.27 → 落在两个 20 之间
         self.assertEqual(major["basis"]["quantile_qty"], 20.0)
         self.assertEqual(major["basis"]["demand_qty"], 20.0)
         self.assertEqual(
@@ -253,7 +254,7 @@ class MajorQuantileTests(unittest.TestCase):
         self.assertEqual(minor["basis"]["demand_qty"], 5.0)
 
         self.assertEqual(payload["forecast"]["quantile"], 0.55)
-        self.assertEqual(payload["forecast"]["quantile_major"], 0.60)
+        self.assertEqual(payload["forecast"]["quantile_major"], 0.61)
         self.assertEqual(payload["forecast"]["major_share"], 0.5)
         self.assertEqual(payload["forecast"]["window_weeks"], 8)
         self.assertEqual(payload["forecast"]["store_factor"], 1.0)
@@ -280,6 +281,60 @@ class MajorQuantileTests(unittest.TestCase):
         # p55：pos = 0.55 * 7 = 3.85 → 10 + (20 - 10) * 0.85
         self.assertEqual(entry["basis"]["quantile_qty"], 18.5)
         self.assertEqual(entry["basis"]["demand_qty"], 19.0)
+
+
+class StaleGateTests(unittest.TestCase):
+    """长尾滞销闸门（ADR 0174）：近两天零销量且占比 <1% 的品直接归零。"""
+
+    def _long_tail_orders(self):
+        """8 周每周四卖一次；1000 行陪衬配方把这一品的订单行占比压到 1% 以下。"""
+        orders = _pad_volume(_thursday_orders("虾饺皇", [10] * 8))
+        orders += [
+            _order(_clock(NOW - timedelta(days=85), 9), "陪衬菜", 1)
+            for _ in range(1000)
+        ]
+        return orders
+
+    def test_long_tail_item_with_two_quiet_days_is_zeroed(self):
+        orders = self._long_tail_orders()
+        payload = _reference(
+            orders,
+            [_item("虾饺馅")],
+            {"虾饺皇": [_rule("虾饺馅")], "陪衬菜": [_rule("陪衬料")]},
+        )
+        entry = _entry(payload, "虾饺馅")
+        self.assertLess(entry["basis"]["line_share"], 0.01)
+        self.assertTrue(entry["basis"]["gate_applied"])
+        self.assertEqual(entry["basis"]["demand_qty"], 0.0)
+
+    def test_long_tail_item_with_sale_yesterday_is_kept(self):
+        orders = self._long_tail_orders()
+        orders.append(_order(_clock(NOW - timedelta(days=1), 9), "虾饺皇", 10))
+        payload = _reference(
+            orders,
+            [_item("虾饺馅")],
+            {"虾饺皇": [_rule("虾饺馅")], "陪衬菜": [_rule("陪衬料")]},
+        )
+        entry = _entry(payload, "虾饺馅")
+        self.assertFalse(entry["basis"]["gate_applied"])
+        self.assertGreater(entry["basis"]["demand_qty"], 0.0)
+
+    def test_major_item_with_two_quiet_days_is_not_gated(self):
+        # 100 行陪衬把占比抬到 1% 以上，闸门只砍长尾，不砍主力。
+        orders = _pad_volume(_thursday_orders("虾饺皇", [10] * 8))
+        orders += [
+            _order(_clock(NOW - timedelta(days=85), 9), "陪衬菜", 1)
+            for _ in range(100)
+        ]
+        payload = _reference(
+            orders,
+            [_item("虾饺馅")],
+            {"虾饺皇": [_rule("虾饺馅")], "陪衬菜": [_rule("陪衬料")]},
+        )
+        entry = _entry(payload, "虾饺馅")
+        self.assertGreaterEqual(entry["basis"]["line_share"], 0.01)
+        self.assertFalse(entry["basis"]["gate_applied"])
+        self.assertEqual(entry["basis"]["demand_qty"], 10.0)
 
 
 class NormalizationTests(unittest.TestCase):
@@ -381,6 +436,32 @@ class HorizonSliceTests(unittest.TestCase):
         self.assertEqual(entry["basis"]["quantile_qty"], 10.0)
         self.assertEqual(entry["basis"]["demand_qty"], 10.0)
         self.assertEqual([row["qty"] for row in entry["basis"]["weekdays"]], [10.0] * 8)
+
+    def test_14_hours_is_one_short_slice(self):
+        """14 小时也只切一段：不能把当天 23:30 的晚间销量算进早上开始的短窗口。"""
+        orders = []
+        for day in CANDIDATES:
+            orders.append(_order(_clock(day, 9), "虾饺皇", 10))  # 9:00–23:00 内
+            orders.append(
+                _order(_clock(day, 23, 30), "虾饺皇", 20)  # 14 小时外、当天 24 小时内
+            )
+        orders = _pad_volume(orders)
+        payload = _reference(
+            orders, [_item("虾饺馅")], {"虾饺皇": [_rule("虾饺馅")]}, horizon=14
+        )
+        entry = _entry(payload, "虾饺馅")
+
+        self.assertEqual(payload["window"]["horizon_hours"], 14)
+        self.assertEqual(
+            payload["window"]["end"], (NOW + timedelta(hours=14)).isoformat()
+        )
+        self.assertEqual(len(entry["basis"]["slices"]), 1)
+        self.assertEqual(
+            entry["basis"]["slices"][0]["end"],
+            (NOW + timedelta(hours=14)).isoformat(),
+        )
+        self.assertEqual(entry["basis"]["quantile_qty"], 10.0)
+        self.assertEqual(entry["basis"]["demand_qty"], 10.0)
 
     def test_48_hours_is_two_slices(self):
         orders = []

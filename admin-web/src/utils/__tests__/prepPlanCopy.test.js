@@ -62,9 +62,10 @@ describe('prep-plan copy', () => {
 
 
 describe('时间跨度文案', () => {
-  it('五个选项按 2 / 24 / 48 / 72 / 168 排，长跨度用「7 天」而不是「168 小时」', () => {
+  it('六个选项按 2 / 14 / 24 / 48 / 72 / 168 排，长跨度用「7 天」而不是「168 小时」', () => {
     expect(copy.HORIZON_OPTIONS.map((row) => [row.hours, row.label])).toEqual([
       [2, '2 小时'],
+      [14, '14 小时'],
       [24, '24 小时'],
       [48, '48 小时'],
       [72, '72 小时'],
@@ -74,6 +75,7 @@ describe('时间跨度文案', () => {
 
   it('每行小标直接用该品自己的跨度，缺值回落 24 小时', () => {
     expect(copy.horizonLabel(2)).toBe('2 小时')
+    expect(copy.horizonLabel(14)).toBe('14 小时')
     expect(copy.horizonLabel(24)).toBe('24 小时')
     expect(copy.horizonLabel(168)).toBe('7 天')
     expect(copy.horizonLabel(undefined)).toBe('24 小时')

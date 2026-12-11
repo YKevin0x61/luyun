@@ -10,13 +10,14 @@
     基准量 = 近 8 周同星期几、在同样钟点窗口内的实际用量分位
     实际用量 = 卖出菜品数量 × 配方系数（semi_finished_rules）
     候选值 = 候选日实际用量 ÷ 候选日自己的整店水位（折回标准日，ADR 0147）
-    分位   = 主力品（占全部配料订单行 ≥ 2%）取 p60，其余取 p55
+    分位   = 主力品（占全部配料订单行 ≥ 2%）取 p61，其余取 p55
+    闸门   = 占点单量不足 1% 的长尾品，若昨天、前天整天都没卖动，直接归 0
     建议量 = 基准量 × 今天的整店水位系数
 
 整店水位 = 近 7 天 / 前 21 天的点单量比（限幅，只用 now 之前的数据）。**不加安全
 缓冲、也不扣库存**：24 小时保质下多做出来的就是报废。近 7 天卖出过的品保底 1 个
 单位；候选日全是 0 但近 14 天有量时退回两周均值。跨度超过 24 小时按「每 24 小时
-一段」分别算再相加，24 小时那档与回测口径逐字一致；不足 24 小时（2 小时）就是
+一段」分别算再相加，24 小时那档与回测口径逐字一致；不足 24 小时（2 / 14 小时）就是
 一段短窗口，段长跟着跨度走，不拿整 24 小时的量充数。
 
 调用方 `services/prep_plan_service.py` 负责读设置、查订单、装配配方，以及把结果落库。
@@ -55,8 +56,19 @@ HISTORY_DAYS = 8
 # 3:1 代价口径下 loss 14023 → 13352，验证段（11/01–11/15）2336 → 2049。
 # 主力品仍比小品保守一档，但不再用 p70：归一化已经把候选日的水位差修掉，p70 的
 # 高分位只剩「多备」的副作用。
+#
+# 2026-12-11 再校准（ADR 0174）：主力品 p60 → p61，并给长尾品加「滞销闸门」。
+# 62 天回放（9/15–11/15、3572 品-天）与复盘表（10/27–12/9）联合复核，p61 在
+# 两个窗口的多出率都低于 p60/p70；闸门把「占点单量 <1% 且近两天零销量」的长尾品
+# 直接归零，砍掉的是停售/极偶发品的尾部分位。合计：62 天 缺货 7.67% / 多出 28.00%
+# / loss3 13060.6，复盘 缺货 9.26% / 多出 20.16% / loss3 9104.8；对照现行 p60/p55
+# 无闸门 62 天 缺货 7.71% / 多出 28.63% / loss3 13255.4。
 FORECAST_QUANTILE = 0.55          # 非主力品：需求分位
-FORECAST_QUANTILE_MAJOR = 0.60    # 主力品：需求分位（归一化后从 p70 下调）
+FORECAST_QUANTILE_MAJOR = 0.61    # 主力品：需求分位（2026-12-11 复核 0.60→0.61）
+# 滞销闸门（ADR 0174）：占点单量不足 1% 的品，若昨天、前天整日都没卖动，直接归 0。
+# 只看整店有营业数据的日子——闭店/采集断档不算滞销，避免把断档误当停售。
+GATE_SHARE_MAX = 0.01
+GATE_DAYS = 2
 MAJOR_ITEM_LINE_SHARE = 0.02      # 主力品判据：占全部配料订单行 ≥ 2%
 FORECAST_WINDOW_WEEKS = 8         # 同星期几取近 8 周（分位在 4 个样本上估不稳）
 STORE_FACTOR_SHORT_DAYS = 7    # 整店水位：近 7 天 …
@@ -68,8 +80,10 @@ STORE_FACTOR_MAX = 1.30
 FORECAST_HORIZON_HOURS = 24
 # 页面可选的时间跨度（小时）。24 是回测口径，其余是同一套算法的自然延伸：
 # 窗口拉长到整段，窗口里每个自然日都要算进去（周末备货会看 48 / 72 小时或整周）；
-# 2 小时是打烊前补做的短窗口，只有一段、段长就是 2 小时（不是 24 小时的一段）。
-FORECAST_HORIZONS = (2, 24, 48, 72, 168)
+# 2 / 14 小时是短窗口，只有一段、段长就是跨度本身（不是 24 小时的一段）。
+FORECAST_HORIZONS = (2, 14, 24, 48, 72, 168)
+# 报错文案与白名单同源，避免加了档位却忘了改提示。
+FORECAST_HORIZON_SUPPORT = " / ".join(str(hours) for hours in FORECAST_HORIZONS)
 # 偶发品下限：近 7 天卖出过的品，建议量至少 1 个单位，否则分位会让长尾品静默消失
 SPARSE_FLOOR_DAYS = 7
 SPARSE_FLOOR_QTY = 1.0
@@ -125,8 +139,8 @@ def forecast_config(raw: Optional[dict]) -> dict:
 def _quantile(values: List[float], q: float) -> float:
     """经验分位（线性插值）。
 
-    ADR 0128 起按品分档取分位（主力品 p60 / 其余 p55；主力档 2026-11-16 从 p70
-    下调，见 ADR 0147），不加任何安全缓冲。
+    ADR 0128 起按品分档取分位（主力品 p61 / 其余 p55；主力档 2026-11-16 从 p70
+    下调到 p60，2026-12-11 再校准到 p61，见 ADR 0147 / 0174），不加任何安全缓冲。
     24 小时保质下多做出来的就是报废，缓冲的代价是真金白银。
     """
     if not values:
@@ -152,9 +166,9 @@ def resolve_horizon_hours(value) -> int:
     try:
         hours = int(value)
     except (TypeError, ValueError):
-        raise ValueError("时间跨度只支持 2 / 24 / 48 / 72 / 168 小时") from None
+        raise ValueError(f"时间跨度只支持 {FORECAST_HORIZON_SUPPORT} 小时") from None
     if hours not in FORECAST_HORIZONS:
-        raise ValueError("时间跨度只支持 2 / 24 / 48 / 72 / 168 小时")
+        raise ValueError(f"时间跨度只支持 {FORECAST_HORIZON_SUPPORT} 小时")
     return hours
 
 
@@ -285,8 +299,8 @@ def compute_reference(
     `_load_rules` 的返回；`items` 是 `_load_items` 的返回；`close_time` 只用来判
     「现在是否已过打烊」（`window.after_close`），窗口本身仍从 `now` 起算。
 
-    时间跨度是**每个备货品自己的属性**（`items[*].horizon_hours`，2 / 24 / 48 /
-    72 / 168，缺省回落到参数 `horizon_hours` 或 24）：每个品按自己的跨度算参考值、
+    时间跨度是**每个备货品自己的属性**（`items[*].horizon_hours`，2 / 14 /
+    24 / 48 / 72 / 168，缺省回落到参数 `horizon_hours` 或 24）：每个品按自己的跨度算参考值、
     切段和同星期几柱形图。返回的顶层 `window` 取所有品里最长的那个，供旧客户端
     和 `prep_plan_days` 用；每个 entry 另有自己的 `window`。
     """
@@ -483,8 +497,8 @@ def compute_reference(
             else default_horizon
         )
         # 参考值按 24 小时切段：48 小时 = 2 段、7 天 = 7 段，各段自己算完再相加。
-        # 24 小时就是 1 段——那是回测过的口径（ADR 0122）。不足 24 小时（2 小时）
-        # 只有 1 段，段长等于跨度本身。
+        # 24 小时就是 1 段——那是回测过的口径（ADR 0122）。不足 24 小时（2 / 14
+        # 小时）只有 1 段，段长等于跨度本身。
         item_slice_count = max(1, math.ceil(item_horizon / 24))
         item_slice_hours = item_horizon if item_horizon < 24 else 24
         values = [
@@ -556,6 +570,25 @@ def compute_reference(
             ):
                 demand_qty = SPARSE_FLOOR_QTY
                 floor_applied = True
+
+        # 滞销闸门（ADR 0174）：长尾品的历史分位会把「偶尔卖一次」放大成天天备货。
+        # 只认「整店有营业数据但这一品昨天、前天都没卖动」；闭店/断档的日子不算，
+        # 否则一次采集故障就会把所有品归零。闸门放在保底之后，最后生效。
+        gate_applied = False
+        if (
+            status == "ok"
+            and demand_qty > 0
+            and line_share < GATE_SHARE_MAX
+            and all(
+                day in days_with_orders and day_total_qty(day, item_keys) <= 0
+                for day in (
+                    today - timedelta(days=offset)
+                    for offset in range(1, GATE_DAYS + 1)
+                )
+            )
+        ):
+            demand_qty = 0.0
+            gate_applied = True
 
         # ADR 0121：不登记产量，也不维护在库量。页面给的就是「今天参考值」，
         # 师傅拿它减掉自己看到的实物库存，决定还要备多少。
@@ -632,6 +665,8 @@ def compute_reference(
                     "demand_qty": demand_qty,
                     "floor_applied": floor_applied,
                     "fallback_applied": fallback_applied,
+                    # 长尾滞销闸门是否命中（ADR 0174）：命中时 demand_qty 为 0
+                    "gate_applied": gate_applied,
                 },
                 "history": [
                     {

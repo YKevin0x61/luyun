@@ -268,11 +268,12 @@ def test_hours_query_is_ignored_for_old_clients(admin_client):
 def test_item_horizon_patch_rejects_unsupported_values(admin_client):
     client, db = admin_client
     item_id = _seed(db)
-    resp = client.patch(
-        f"/api/semi-rules/prep-items/{item_id}", json={"horizon_hours": 30}
-    )
-    assert resp.status_code == 400
-    assert "2 / 24 / 48 / 72 / 168" in resp.json()["detail"]
+    for hours in (12, 30):
+        resp = client.patch(
+            f"/api/semi-rules/prep-items/{item_id}", json={"horizon_hours": hours}
+        )
+        assert resp.status_code == 400
+        assert "2 / 14 / 24 / 48 / 72 / 168" in resp.json()["detail"]
 
     ok = client.patch(
         f"/api/semi-rules/prep-items/{item_id}", json={"horizon_hours": 48}
@@ -283,6 +284,24 @@ def test_item_horizon_patch_rejects_unsupported_values(admin_client):
     body = client.get("/api/prep-plan/today").json()
     entry = [row for row in body["entries"] if row["item_name"] == "虾饺馅"][0]
     assert entry["horizon_hours"] == 48
+
+
+def test_14_hour_horizon_is_accepted(admin_client):
+    """14 小时是短窗口：能存进属性，当天清单的窗口就是这段长度。"""
+    client, db = admin_client
+    item_id = _seed(db)
+    resp = client.patch(
+        f"/api/semi-rules/prep-items/{item_id}", json={"horizon_hours": 14}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["item"]["horizon_hours"] == 14
+
+    body = client.get("/api/prep-plan/today").json()
+    entry = [row for row in body["entries"] if row["item_name"] == "虾饺馅"][0]
+    assert entry["horizon_hours"] == 14
+    start = datetime.fromisoformat(entry["window"]["start"])
+    end = datetime.fromisoformat(entry["window"]["end"])
+    assert end - start == timedelta(hours=14)
 
 
 def _category_names(client, include_inactive=False):
