@@ -46,7 +46,7 @@ function submitAdd() {
 }
 
 function requestDrop(columnName) {
-  if (!window.confirm(`确认删除字段「${columnName}」？此操作会重建表，不可撤销。`)) return
+  if (!window.confirm(`确认删除字段「${columnName}」？该字段的数据会一并删除，不可撤销。删除前会在同库自动建一份整表备份（bak_ 开头）。`)) return
   emit('drop', columnName)
 }
 </script>
@@ -78,7 +78,7 @@ function requestDrop(columnName) {
             默认: {{ col.dflt_value == null ? '无' : col.dflt_value }}
           </span>
           <button
-            v-if="!isAutoColumn(col.name) && col.name.toLowerCase() !== 'rowid'"
+            v-if="!isAutoColumn(col.name) && col.name.toLowerCase() !== 'rowid' && col.name.toLowerCase() !== 'tenant_id'"
             class="btn btn-sm btn-danger"
             @click="requestDrop(col.name)"
           >删除</button>

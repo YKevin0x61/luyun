@@ -297,3 +297,54 @@ def test_station_endpoint_docs_describe_the_business_day():
     assert "默认当前营业日（06:00 起）" in speed_src, speed_src
     assert "营业日" in stats_src, stats_src
     assert "营业日" in counts_src, counts_src
+
+
+# ── live_slot：当前落在哪个 5 分钟槽（前端据此裁掉「还没发生」的槽位）────────
+
+
+@pytest.mark.parametrize(
+    "now, expected",
+    [
+        (datetime(2026, 5, 2, 6, 59, tzinfo=CHINA_TZ), -1),  # 还没进第一个槽（07:00）
+        (datetime(2026, 5, 2, 7, 0, tzinfo=CHINA_TZ), 0),  # 第一个槽的左端
+        (datetime(2026, 5, 2, 7, 4, tzinfo=CHINA_TZ), 0),  # 槽内
+        (datetime(2026, 5, 2, 7, 5, tzinfo=CHINA_TZ), 1),  # 下一个槽
+        (datetime(2026, 5, 2, 10, 58, tzinfo=CHINA_TZ), 47),
+        (datetime(2026, 5, 2, 21, 0, tzinfo=CHINA_TZ), 168),  # 最后一个槽
+        (datetime(2026, 5, 2, 23, 30, tzinfo=CHINA_TZ), 168),  # 超出 21:00，夹到末槽
+    ],
+)
+def test_station_speed_live_slot_follows_the_clock(db, now, expected):
+    """目标日就是今天：live_slot = (当前分钟 - 07:00) // 5，夹在 [0, 168]。"""
+    target = datetime(2026, 5, 2, 6, 0, tzinfo=CHINA_TZ)
+
+    result = _run(db.aggregate_station_speed(target, now=now))
+
+    assert result["live_slot"] == expected, result["live_slot"]
+    assert len(result["slots"]) == 169, "槽位总数不因 live_slot 改变"
+
+
+def test_station_speed_live_slot_is_unknown_for_historical_days(db):
+    """回看历史营业日：整段都已发生，live_slot = -1（不裁剪）。"""
+    target = datetime(2026, 5, 1, 6, 0, tzinfo=CHINA_TZ)
+
+    result = _run(
+        db.aggregate_station_speed(target, now=datetime(2026, 5, 2, 10, 0, tzinfo=CHINA_TZ))
+    )
+
+    assert result["live_slot"] == -1, result["live_slot"]
+
+
+def test_station_speed_endpoint_exposes_live_slot(db, monkeypatch):
+    """`/station-speed` 把 live_slot 透传给前端（前端不再自己猜时区与当前槽）。"""
+    import db_core.aggregation as agg
+    from api import orders as api_orders
+
+    moment = datetime(2026, 5, 2, 10, 58, tzinfo=CHINA_TZ)
+    _freeze(monkeypatch, agg, moment)
+    _freeze(monkeypatch, api_orders, moment)
+
+    data = _run(api_orders.get_station_speed(date=None, db=db))
+
+    assert data["date"] == "2026-05-02", data["date"]
+    assert data["live_slot"] == 47, data.get("live_slot")

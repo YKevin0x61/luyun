@@ -10,8 +10,8 @@
 `/api/logs/*` 读、并随备份离开机器。
 
 已核：三张含脱敏列的表都在 `AUTH_PHYSICAL_TABLES` 里，被 `_reject_read_only_table_write`
-挡在写路径外，所以**没能**复现明文口令哈希落日志；能复现的是 `app_settings`、
-`wecom_push_webhooks` 这类**可写**表的全部字段值。因此本文件钉两条：
+挡在写路径外，所以**没能**复现明文口令哈希落日志；能复现的是 `report_dishes`、
+`prep_items` 这类**可写**表的全部字段值。因此本文件钉两条：
 
 1. 脱敏列的更新绝不能把原值写进日志（`_redacted_values_for_log` 的直测 + `update_row`
    走真实 HTTP 路径的 `caplog` 断言）；
@@ -19,7 +19,7 @@
    脱敏不是把日志删掉。
 
 第 1 条没法用真实表跑（那三张表本来就被挡在写路径外，正是它们没出事的原因），所以
-直测脱敏函数，再用 `app_settings` 的 HTTP 路径证明日志确实还带着普通字段值。
+直测脱敏函数，再用 `report_dishes` 的 HTTP 路径证明日志确实还带着普通字段值。
 """
 
 from __future__ import annotations
@@ -99,25 +99,25 @@ def admin_client(tmp_path):
 def test_update_row_still_logs_plain_values(admin_client, caplog):
     """普通可写表：日志仍要能看出改了什么（脱敏不是删日志）。"""
     client, db = admin_client
-    conn = db.table("wecom_push_webhooks").conn
+    conn = db.table("report_dishes").conn
 
     async def seed():
         async with conn.cursor() as cursor:
             await cursor.execute(
-                """INSERT INTO wecom_push_webhooks
-                   (name, webhook_url_encrypted, webhook_url_masked, enabled, notes, created_at, updated_at)
-                   VALUES ('日志脱敏用例', 'enc', 'masked', 1, '', '2026-01-01', '2026-01-01')"""
+                """INSERT INTO report_dishes
+                   (dish_name, display_order, notes, created_at)
+                   VALUES ('日志脱敏用例', 0, '', '2026-01-01')"""
             )
         await conn.commit()
 
     _run(seed())
     row_id = client.get(
-        "/api/admin/tables/wecom_push_webhooks/rows?page=1&page_size=10"
+        "/api/admin/tables/report_dishes/rows?page=1&page_size=10"
     ).json()["rows"][0]["rowid"]
 
     with caplog.at_level(logging.WARNING, logger=admin_module.logger.name):
         response = client.put(
-            f"/api/admin/tables/wecom_push_webhooks/rows/{row_id}",
+            f"/api/admin/tables/report_dishes/rows/{row_id}",
             json={"values": {"notes": "看板备注"}},
         )
 

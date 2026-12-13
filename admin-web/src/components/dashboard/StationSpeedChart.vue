@@ -3,7 +3,15 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { api } from '../../api/client'
 import { useNudgePull } from '../../composables/useNudgePull'
 import { useStationsStore } from '../../stores/stations'
-import { mergeStationSpeedSeries, summarizeMergedSpeed, topMergedSpeedSlots } from '../../utils/stationSpeed'
+import {
+  buildLegendSelected,
+  clipToLive,
+  focusedSpeedZoom,
+  mergeStationSpeedSeries,
+  resolveLiveIndex,
+  summarizeMergedSpeed,
+  topMergedSpeedSlots,
+} from '../../utils/stationSpeed'
 import SvgIcon from '../SvgIcon.vue'
 
 // 与旧 public/index.html 一致的具名常量（原 STATION_SPEED_WARNING_THRESHOLD/COLORS，L1506-1520）。
@@ -21,13 +29,18 @@ const MERGED_SERIES_COLOR = STATION_SPEED_COLORS[0]
 // 合计视图的对照线：昨天 / 上周同日 / 上月同日。后端 aggregate_station_speed 已按这三个
 // 日期各查一遍（compare_dates），这里只把每个口径的档口数据合并成整店曲线、按虚线画出来。
 // 只出现在合计视图 —— 分档口视图不叠（6 个档口各 3 条会把图挤成一团，2026-11-19 定的口径）。
-// 三条参考线与主线同线型（同宽、solid、smooth），只有颜色不同：灰=昨天、蓝=上周、黄=上月。
-// 颜色取自 CSS 变量，不新增裸色值。
+// 三条参考线与主线**不同线型**：灰=昨天、蓝=上周、黄=上月。四条线同线型时，交叉点只能
+// 看见最后画的那条（z 高的合计线），07:00–11:00 那种密集尖峰区根本追不到某一条；虚线节奏
+// 是颜色之外的第二层编码，两线重合也能看出「这里叠了两条」。
 const MERGED_LINE_WIDTH = 3
+const COMPARE_LINE_WIDTH = 2
+// 尖峰锚点：单/5分钟 达到这个值才落一个 4px 圆点，否则整条线会变成一串点。
+const PEAK_SYMBOL_THRESHOLD = 25
+const PEAK_SYMBOL_SIZE = 4
 const COMPARE_SERIES = [
-  { type: 'yesterday', label: '昨天', color: '--text-dim' },
-  { type: 'last_week', label: '上周', color: '--blue' },
-  { type: 'last_month', label: '上月', color: '--yellow' },
+  { type: 'yesterday', label: '昨天', color: '--text-dim', dash: [5, 3] },
+  { type: 'last_week', label: '上周', color: '--blue', dash: [2, 2] },
+  { type: 'last_month', label: '上月', color: '--yellow', dash: [8, 3, 2, 3] },
 ]
 
 /** 从主题变量取色：一条参考线不值得新增裸色值（设计护栏按文件记账 hex 出现次数）。 */
@@ -51,6 +64,12 @@ let chartInstance = null
 let echartsLib = null
 let resizeTimer = null
 let renderSeq = 0
+// 用户手动拖过缩放块后记住视窗（dataZoom 的 start/end 百分比）：每次 nudge 重绘都会
+// 重新 setOption，不记住的话拖到某段尖峰后过 30 秒就被抢回默认视窗。
+let userZoom = null
+// 用户点过图例后记住选择：合计视图默认把「上月」对比线关掉（早高峰它和上周最容易叠成
+// 一条），但用户点开之后，nudge 重绘不能又把它关回去。
+let userLegendSelected = null
 const stationsStore = useStationsStore()
 
 function stationSpeedColor(stationId, index) {
@@ -120,7 +139,24 @@ async function renderChart() {
     const stats = buildStationStats(result)
     speedResult.value = result
     stationStats.value = stats
-    if (!chartInstance) chartInstance = echarts.init(chartRef.value, null, { renderer: 'canvas' })
+    if (!chartInstance) {
+      chartInstance = echarts.init(chartRef.value, null, { renderer: 'canvas' })
+      // 用户拖过缩放块就记住：否则每次 nudge 重绘（30s / 有新单）都会把视窗抢回默认。
+      chartInstance.on('datazoom', () => {
+        if (!mergedMode.value) return
+        const zoom = chartInstance.getOption().dataZoom?.[0]
+        if (zoom && Number.isFinite(zoom.start)) userZoom = { start: zoom.start, end: zoom.end }
+      })
+      // 「还原」回到该口径的默认视窗，不再套用用户拖出来的窗口。
+      chartInstance.on('restore', () => {
+        userZoom = null
+      })
+      // 合计视图的对比线开关由用户决定：不记住的话，下次 nudge 重绘会把点开的上月线关回去。
+      chartInstance.on('legendselectchanged', (event) => {
+        if (!mergedMode.value) return
+        userLegendSelected = { ...event.selected }
+      })
+    }
     paintChart(result, stats)
     loadError.value = ''
   } catch (e) {
@@ -136,40 +172,50 @@ function paintChart(result, stats = buildStationStats(result)) {
   if (!chartInstance) return
   const sortedStations = stats.map((s) => s.stationId)
   const isMobile = isMobileViewport()
+    // 顶部多留 12px：峰值标注（markPoint）与自动密排的 x 轴标签都要落在绘图区外沿。
     const gridCfg = isMobile
-      ? { top: 22, left: 32, right: 8, bottom: 56 }
-      : { top: 36, left: 50, right: 20, bottom: 82 }
+      ? { top: 34, left: 32, right: 8, bottom: 56 }
+      : { top: 48, left: 50, right: 20, bottom: 82 }
     const axisFont = isMobile ? 9 : 11
     const legendFont = isMobile ? 9 : 11
+    // 「今天走到哪一格」：两个视图共用一个裁剪点（后端 live_slot 优先，旧接口退回最后出单槽）。
+    const liveIndex = resolveLiveIndex(result)
 
     const chartSeries = []
     const legendData = []
+    // 合计视图默认关掉的那条对比线（上月）：早高峰四条线叠得最密，先看三条。
+    let defaultOffLegendName = ''
     if (mergedMode.value) {
       // 合计口径：各档口今日进单按槽位求和，只画一条线。求和线性可加，口径直接继承后端。
       const merged = mergeStationSpeedSeries(result)
       legendData.push(MERGED_SERIES_NAME)
-      // 今日还没收档时，拿「今天到此刻」去比「昨天全天」是不公平的：对比线只画到今日最后
-      // 一个出单槽位（再留两槽尾巴），同一时间窗内对比。今天没开单时退回画满全天。
-      const todayEnd = merged.data.reduce((end, value, index) => (value > 0 ? index : end), -1)
-      const compareEnd = todayEnd >= 0 ? Math.min(todayEnd + 2, merged.data.length - 1) : merged.data.length - 1
+      // 今日还没收档时，拿「今天到此刻」去比「昨天全天」是不公平的：所有线都裁到 liveIndex，
+      // 同一时间窗内对比，右侧也不会留下一条「今天还没发生」的假 0 线。
+      const mainData = clipToLive(merged.data, liveIndex)
       // 先铺对比线、后压今日线：今日线带面积填充，画在上面才不会把历史参考线盖掉。
-      COMPARE_SERIES.forEach(({ type, label, color }) => {
+      COMPARE_SERIES.forEach(({ type, label, color, dash }) => {
         const compare = mergeStationSpeedSeries(result, type)
         // 该对比日零单量时后端不会给系列；合并结果全 0 就跳过，不留一条贴地的死线。
         if (!compare.data.some((value) => value > 0)) return
         const date = result.compare_dates?.[type] || ''
         const name = date ? `${label} ${date.slice(5)}` : label
         const lineColor = themeColor(color, MERGED_SERIES_COLOR)
+        // 上月拉得最远、对当天走势的参考价值最低，默认置灰，用户点图例再打开。
+        if (type === 'last_month') defaultOffLegendName = name
         legendData.push(name)
         chartSeries.push({
           id: `station-merged-${type}`,
           name,
           type: 'line',
-          smooth: true,
-          data: compare.data.slice(0, compareEnd + 1),
-          lineStyle: { width: MERGED_LINE_WIDTH, color: lineColor },
-          itemStyle: { color: lineColor },
+          // 0.2 张力 + monotone：单槽尖峰不再被贝塞尔过冲顶高，峰顶像素就是数据值。
+          smooth: 0.2,
+          smoothMonotone: 'x',
+          data: clipToLive(compare.data, liveIndex),
+          lineStyle: { width: COMPARE_LINE_WIDTH, color: lineColor, type: dash },
+          itemStyle: { color: lineColor, opacity: 0.85 },
           showSymbol: false,
+          // 悬停任一条时其余淡出，交叉最密处也能逐条读。
+          emphasis: { focus: 'series' },
           z: 1,
         })
       })
@@ -177,12 +223,25 @@ function paintChart(result, stats = buildStationStats(result)) {
         id: 'station-merged',
         name: MERGED_SERIES_NAME,
         type: 'line',
-        smooth: true,
-        data: merged.data,
+        smooth: 0.2,
+        smoothMonotone: 'x',
+        data: mainData,
         lineStyle: { width: MERGED_LINE_WIDTH },
         itemStyle: { color: MERGED_SERIES_COLOR },
-        showSymbol: false,
-        areaStyle: { color: MERGED_SERIES_COLOR, opacity: 0.1 },
+        showSymbol: true,
+        symbol: 'circle',
+        // 只在尖峰落锚点：四条线挤在一起时，圆点让视线能顺着找回自己那条。
+        symbolSize: (value) => (Number(value) >= PEAK_SYMBOL_THRESHOLD ? PEAK_SYMBOL_SIZE : 0),
+        areaStyle: { color: MERGED_SERIES_COLOR, opacity: 0.05 },
+        emphasis: { focus: 'series' },
+        // 峰值直接标在图上：不悬停也要能读出今天最高是多少。
+        markPoint: {
+          symbol: 'circle',
+          symbolSize: 8,
+          data: [{ type: 'max', name: '峰值' }],
+          label: { show: true, position: 'top', fontSize: axisFont, formatter: (param) => `${param.value} 单` },
+          itemStyle: { color: MERGED_SERIES_COLOR, borderColor: 'transparent' },
+        },
         z: 3,
       })
     } else {
@@ -196,8 +255,9 @@ function paintChart(result, stats = buildStationStats(result)) {
           id: `station-${stationId}`,
           name,
           type: 'line',
-          smooth: true,
-          data: seriesItem.data,
+          smooth: 0.2,
+          smoothMonotone: 'x',
+          data: clipToLive(seriesItem.data, liveIndex),
           lineStyle: { width: 2.5 },
           itemStyle: { color },
           showSymbol: false,
@@ -241,18 +301,23 @@ function paintChart(result, stats = buildStationStats(result)) {
         backgroundColor: 'transparent',
         tooltip: {
           trigger: 'axis',
-          axisPointer: { type: 'line' },
+          // 5 分钟一格，整列高亮比一条细线更能说明「这一列就是这一格」。
+          axisPointer: { type: 'shadow' },
           formatter(params) {
             const timeLabel = result.slots?.[params[0]?.dataIndex] || ''
             // 合计是主角，固定排第一行；对比线跟在后面（分档口视图没有合计系列，顺序不变）。
-            const ordered = [...params].sort(
-              (a, b) => (a.seriesName === MERGED_SERIES_NAME ? 0 : 1) - (b.seriesName === MERGED_SERIES_NAME ? 0 : 1),
-            )
+            // 警戒区那条是 markArea 的占位系列，没有数值，不该出现在读数里。
+            const ordered = [...params]
+              .filter((param) => param.seriesId !== 'warning-area')
+              .sort(
+                (a, b) => (a.seriesName === MERGED_SERIES_NAME ? 0 : 1) - (b.seriesName === MERGED_SERIES_NAME ? 0 : 1),
+              )
             let html = `<b>${timeLabel}</b><br/>`
             ordered.forEach((param) => {
-              if (param.value > 0) {
-                html += `<span style="display:inline-block;margin-right:5px;border-radius:50%;width:10px;height:10px;background:${param.color};"></span>${param.seriesName}: <b>${param.value}</b> 单<br/>`
-              }
+              // 没发生（null）与真 0（有槽位没单）是两回事：前者 —，后者 0 单。
+              // 以前只输出 value > 0 的行，行数随槽位跳动，读数得先数行。
+              const valueText = param.value == null ? '—' : `${param.value} 单`
+              html += `<span style="display:inline-block;margin-right:5px;border-radius:50%;width:10px;height:10px;background:${param.color};"></span>${param.seriesName}: <b>${valueText}</b><br/>`
             })
             return html || timeLabel
           },
@@ -271,6 +336,8 @@ function paintChart(result, stats = buildStationStats(result)) {
             },
         legend: {
           data: legendData,
+          // 上月线默认不画（图例项保留、置灰），点一下打开；用户点过就按他的选择。
+          selected: buildLegendSelected(legendData, defaultOffLegendName, userLegendSelected),
           bottom: isMobile ? 4 : 24,
           type: isMobile ? 'scroll' : 'plain',
           pageIconColor: '#9ca3af',
@@ -284,9 +351,11 @@ function paintChart(result, stats = buildStationStats(result)) {
         grid: gridCfg,
         xAxis: {
           type: 'category',
-          data: (result.slots || []).map((label, index) => (index % 12 === 0 ? label : '')),
+          // 传完整 slots：标签密度交给 interval:'auto' + hideOverlap，放大后自己变密。
+          // 以前「先按 index%12 置空、再叠 interval:11」是双重稀疏，缩放后仍只有几个标签。
+          data: result.slots || [],
           axisLine: { lineStyle: { color: '#374151' } },
-          axisLabel: { color: '#9ca3af', fontSize: axisFont, interval: isMobile ? 'auto' : 11 },
+          axisLabel: { color: '#9ca3af', fontSize: axisFont, interval: 'auto', hideOverlap: true },
           splitLine: { show: false },
         },
         yAxis: {
@@ -301,30 +370,46 @@ function paintChart(result, stats = buildStationStats(result)) {
             return mergedMode.value ? Math.ceil(base / 10) * 10 : base
           },
         },
-        dataZoom: isMobile
-          ? [{ type: 'inside', xAxisIndex: 0, filterMode: 'none' }]
-          : [
-              { type: 'inside', xAxisIndex: 0, filterMode: 'none' },
-              {
-                type: 'slider',
-                xAxisIndex: 0,
-                height: 18,
-                bottom: 0,
-                borderColor: '#374151',
-                fillerColor: 'rgba(99,102,241,0.18)',
-                textStyle: { color: '#9ca3af' },
-              },
-            ],
+        dataZoom: buildDataZoom(result, liveIndex, isMobile),
         series: chartSeries,
       },
       { notMerge: false, replaceMerge: ['series'], lazyUpdate: true },
     )
 }
 
+/**
+ * 缩放视窗：用户拖过就用他拖的，否则聚焦「首个出单槽位 → 当前槽位」。
+ *
+ * 不缩放时要显式给 0/100：省略 start/end 会让 echarts 保留上一次的窗口，
+ * 切回「全时段」就回不去了。
+ */
+function buildDataZoom(result, liveIndex, isMobile) {
+  const window = userZoom || focusedSpeedZoom(result, liveIndex)
+  const range = window ? { start: window.start, end: window.end } : { start: 0, end: 100 }
+  const inside = { type: 'inside', xAxisIndex: 0, filterMode: 'none', ...range }
+  if (isMobile) return [inside]
+  return [
+    inside,
+    {
+      type: 'slider',
+      xAxisIndex: 0,
+      height: 18,
+      bottom: 0,
+      borderColor: '#374151',
+      fillerColor: 'rgba(99,102,241,0.18)',
+      textStyle: { color: '#9ca3af' },
+      ...range,
+    },
+  ]
+}
+
 /** 切换统计口径：数据已经拿到，只重绘，不重新请求。 */
 function setMergedMode(next) {
   if (mergedMode.value === next) return
   mergedMode.value = next
+  // 两种视图的有单区间不同，切换即回到该视图自己的默认视窗与默认图例。
+  userZoom = null
+  userLegendSelected = null
   if (speedResult.value) paintChart(speedResult.value)
 }
 

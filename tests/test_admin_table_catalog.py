@@ -20,7 +20,7 @@ from api.admin import router as admin_router
 from api.security import verify_admin_token
 from config import settings
 from database import DatabaseManager, get_db
-from db_core.schema import WECOM_SUBSCRIPTION_TABLES
+from db_core.schema import WECOM_PUSH_TABLES, WECOM_SUBSCRIPTION_TABLES
 
 
 def _make_app(seed=None) -> FastAPI:
@@ -85,9 +85,12 @@ def test_catalog_includes_physical_tables_and_groups(admin_client):
 
     meta = body["table_meta"]
     assert meta["orders"]["read_only"] is False
+    assert meta["orders"]["exportable"] is True
     assert meta["dish_stations"]["read_only"] is True
     assert meta["sop_recipes"]["read_only"] is True
+    assert meta["sop_recipes"]["exportable"] is True, "只读业务表仍可单表导出"
     assert meta["hygiene_zones"]["read_only"] is True
+    assert meta["logs"]["exportable"] is False
     assert meta["logs"]["route"] == "/logs"
     assert meta["admin_user"]["redacted_columns"] == ["password_hash"]
 
@@ -172,6 +175,17 @@ def test_push_subscription_tables_are_browsable_but_read_only(admin_client):
         "wecom_push_audit",
     )
 
+    # 口径（2026-12-13）：整个推送域只读，包含任务 / 日志 / 回调三张旧表。
+    assert WECOM_PUSH_TABLES == (
+        "wecom_push_webhooks",
+        "wecom_push_jobs",
+        "wecom_push_logs",
+    ) + WECOM_SUBSCRIPTION_TABLES
+    for table in WECOM_PUSH_TABLES:
+        assert meta[table]["read_only"] is True, table
+        assert meta[table]["exportable"] is False, table
+        assert "企微推送" in (meta[table].get("read_only_reason") or ""), table
+
     rejected = client.post(
         "/api/admin/tables/wecom_push_subscriptions/rows",
         json={"values": {"topic_id": "sales_report", "target_channel_id": 1}},
@@ -184,6 +198,14 @@ def test_push_subscription_tables_are_browsable_but_read_only(admin_client):
         json={"values": {"action": "update", "object_type": "wecom_push_webhooks"}},
     )
     assert rejected_audit.status_code == 403
+
+    for table in ("wecom_push_jobs", "wecom_push_logs", "wecom_push_webhooks"):
+        rejected = client.post(
+            f"/api/admin/tables/{table}/rows",
+            json={"values": {"id": 1}},
+        )
+        assert rejected.status_code == 403, table
+        assert "企微推送" in rejected.json()["detail"], table
 
 
 def test_read_only_physical_tables_can_be_browsed(tmp_path):
@@ -401,5 +423,3 @@ def test_unmigrated_table_answers_with_migration_hint(admin_client, monkeypatch,
     detail = response.json()["detail"]
     assert "数据库迁移" in detail
     assert "does not exist" not in detail
-
-

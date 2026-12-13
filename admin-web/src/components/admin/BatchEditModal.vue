@@ -1,7 +1,12 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useStationsStore } from '../../stores/stations'
-import { getColumnLabel, isTimestampColumn } from '../../utils/adminLabels'
+import {
+  getColumnLabel,
+  isIntegerColumnType,
+  isNumericColumnType,
+  isTimestampColumn,
+} from '../../utils/adminLabels'
 import SvgIcon from '../SvgIcon.vue'
 import LuyunCheckbox from '../ui/LuyunCheckbox.vue'
 import LuyunNumberInput from '../ui/LuyunNumberInput.vue'
@@ -21,11 +26,14 @@ const selectedColumn = ref('')
 const textValue = ref('')
 const toggleValue = ref(true)
 const stationValue = ref('')
+const error = ref('')
+const invalid = ref(false)
 
 const editableColumns = computed(() =>
   props.schema.filter((col) => {
     const name = String(col.name || '').toLowerCase()
-    return name !== 'rowid' && !col.pk && !isTimestampColumn(col.name)
+    // tenant_id 是租户隔离边界，后端 update/batch_update 都会 403，这里直接不给选。
+    return name !== 'rowid' && name !== 'tenant_id' && !col.pk && !isTimestampColumn(col.name)
   }),
 )
 
@@ -39,11 +47,6 @@ const stationChoices = computed(() =>
   stationsStore.list.map((station) => ({ value: station.id, label: station.name })),
 )
 
-function isNumericType(type) {
-  const t = String(type || '').toUpperCase()
-  return t === 'INTEGER' || t === 'REAL'
-}
-
 function isStationField(name) {
   const lower = String(name || '').toLowerCase()
   return lower === 'station' || lower === 'station_id'
@@ -51,7 +54,7 @@ function isStationField(name) {
 
 function isToggleField(name, type) {
   const lower = String(name || '').toLowerCase()
-  return isNumericType(type) && (lower === 'enabled' || lower === 'active')
+  return isNumericColumnType(type) && (lower === 'enabled' || lower === 'active')
 }
 
 const inputMode = computed(() => {
@@ -59,7 +62,7 @@ const inputMode = computed(() => {
   if (!col) return 'text'
   if (isStationField(col.name)) return 'station'
   if (isToggleField(col.name, col.type)) return 'toggle'
-  if (isNumericType(col.type)) return 'number'
+  if (isNumericColumnType(col.type)) return 'number'
   return 'text'
 })
 
@@ -71,6 +74,8 @@ watch(
     if (isToggleField(col.name, col.type)) toggleValue.value = true
     else if (isStationField(col.name)) stationValue.value = ''
     else textValue.value = ''
+    error.value = ''
+    invalid.value = false
   },
 )
 
@@ -87,9 +92,12 @@ function buildValue() {
   const raw = textValue.value
   const v = typeof raw === 'string' ? raw.trim() : raw
   if (v === '' || v === null || v === undefined) return null
-  if (isNumericType(col.type)) {
-    const parsed = String(col.type).toUpperCase() === 'INTEGER' ? parseInt(v, 10) : parseFloat(v)
-    return Number.isNaN(parsed) ? 0 : parsed
+  if (isNumericColumnType(col.type)) {
+    const parsed = Number(v)
+    if (!Number.isFinite(parsed) || (isIntegerColumnType(col.type) && !Number.isInteger(parsed))) {
+      return null
+    }
+    return parsed
   }
   return v
 }
@@ -108,7 +116,28 @@ function previewValue() {
 }
 
 function submit() {
+  error.value = ''
   if (!selectedColumn.value) return
+  const col = currentColumn.value
+  if (invalid.value) {
+    error.value = '数字格式不正确，请先修正后再提交'
+    return
+  }
+  const raw = textValue.value
+  const v = typeof raw === 'string' ? raw.trim() : raw
+  const isEmpty = v === '' || v === null || v === undefined
+  if (isEmpty && col.notnull && col.dflt_value == null) {
+    error.value = `「${getColumnLabel(props.table, col.name)}」非空，不能批量置空`
+    return
+  }
+  if (inputMode.value === 'number' && !isEmpty) {
+    const parsed = Number(v)
+    const integer = isIntegerColumnType(col.type)
+    if (!Number.isFinite(parsed) || (integer && !Number.isInteger(parsed))) {
+      error.value = `「${getColumnLabel(props.table, col.name)}」必须是${integer ? '整数' : '数字'}`
+      return
+    }
+  }
   emit('submit', { column: selectedColumn.value, value: buildValue() })
 }
 </script>
@@ -157,9 +186,10 @@ function submit() {
         <LuyunNumberInput
           v-else-if="inputMode === 'number'"
           v-model="textValue"
-          :decimal="String(currentColumn.type).toUpperCase() === 'REAL'"
-          :step="String(currentColumn.type).toUpperCase() === 'REAL' ? 0.1 : 1"
+          :decimal="!isIntegerColumnType(currentColumn.type)"
+          :step="isIntegerColumnType(currentColumn.type) ? 1 : 0.1"
           :placeholder="`输入${getColumnLabel(table, currentColumn.name)}`"
+          @invalid="invalid = $event"
         />
 
         <input
@@ -175,6 +205,8 @@ function submit() {
         预览：{{ getColumnLabel(table, selectedColumn) }} → {{ previewValue() }}
       </p>
 
+      <p v-if="error" role="alert" class="batch-edit-error">{{ error }}</p>
+
       <div class="modal-footer">
         <button class="btn" @click="emit('close')">取消</button>
         <button class="btn btn-primary" :disabled="!selectedColumn" @click="submit">确认修改</button>
@@ -182,3 +214,10 @@ function submit() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.batch-edit-error {
+  color: var(--red);
+  margin: 8px 0 0;
+}
+</style>

@@ -13,7 +13,7 @@ const props = defineProps({
   decimal: { type: Boolean, default: false },
 })
 
-const emit = defineEmits(['enter'])
+const emit = defineEmits(['enter', 'invalid'])
 
 const model = defineModel({ type: [Number, String], default: '' })
 
@@ -58,13 +58,26 @@ function stepBy(delta) {
 
 function onInput(event) {
   const raw = event.target.value
-  if (raw === '' || raw === '-') {
+  // 只接受能完整解析的输入：以前 '12a' 会被 parseInt 吞成 12、'1,5' 吞成 1，
+  // 表单看起来保存成功，实际值已经悄悄变了。非法输入保留在输入框里并把
+  // invalid 抛给表单，由表单决定是否允许提交。
+  const pattern = props.decimal ? /^-?(?:\d+)?(?:\.\d*)?$/ : /^-?\d*$/
+  if (raw !== '' && !pattern.test(raw)) {
+    emit('invalid', true)
+    return
+  }
+  if (raw === '' || raw === '-' || raw === '.' || raw === '-.') {
     model.value = raw
+    emit('invalid', false)
     return
   }
   const n = parseValue(raw)
-  if (n === null) return
+  if (n === null) {
+    emit('invalid', true)
+    return
+  }
   model.value = n
+  emit('invalid', false)
 }
 
 function onBlur() {

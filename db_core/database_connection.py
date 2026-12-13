@@ -136,6 +136,16 @@ class DatabaseConnection:
         ``is_closed()``），不是「这个对象在不在」。"""
         return self._pg is not None and self._pg.alive()
 
+    async def row_key_column(self, table: str) -> str:
+        """该表的行标识列（``rowid`` 方言重写的依据，实现见 PgConnection）。
+
+        admin 表浏览器拿到的是这个持有者对象，不是内层驱动连接，所以在这里
+        透传；还没连上时按 ``id`` 兜底（与驱动层一致）。
+        """
+        if self._pg is None:
+            return "id"
+        return await self._pg.row_key_column(table)
+
     def migrations_complete(self) -> bool:
         """连接是否已建立（PG 分支启动期不改结构，所以这只意味着「连上了」）。"""
         return self._migrations_complete

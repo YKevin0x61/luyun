@@ -2,7 +2,11 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  buildLegendSelected,
+  clipToLive,
+  focusedSpeedZoom,
   mergeStationSpeedSeries,
+  resolveLiveIndex,
   summarizeMergedSpeed,
   topMergedSpeedSlots,
 } from '../stationSpeed'
@@ -126,5 +130,113 @@ describe('合计速率：峰值时段', () => {
   it('边界：limit 收口，空数据返回空数组', () => {
     expect(topMergedSpeedSlots(RESULT, 1)).toHaveLength(1)
     expect(topMergedSpeedSlots(null)).toEqual([])
+  })
+})
+
+// 60 槽：第 30 槽有单、第 50 槽也有单（用来验证「不越过 liveIndex」）。
+const LONG_SLOTS = Array.from({ length: 60 }, (_, i) => `0${8 + Math.floor(i / 12)}:${String((i % 12) * 5).padStart(2, '0')}`)
+const LONG = {
+  slots: LONG_SLOTS,
+  live_slot: 30,
+  series: [
+    { type: 'today', data: LONG_SLOTS.map((_, i) => (i === 30 ? 5 : i === 50 ? 2 : 0)) },
+  ],
+}
+
+describe('当前槽位：live_slot 与未发生时段裁剪', () => {
+  it('后端给了 live_slot 就用它（即使后面还有数据）', () => {
+    expect(resolveLiveIndex(LONG)).toBe(30)
+  })
+
+  it('旧后端没有 live_slot 时退回最后一个出单槽位', () => {
+    const legacy = { slots: LONG_SLOTS, series: LONG.series }
+    expect(resolveLiveIndex(legacy)).toBe(50)
+  })
+
+  it('边界：live_slot 为 0 是合法值，不当成「没有」（0 是 07:00 那一格）', () => {
+    expect(resolveLiveIndex({ ...LONG, live_slot: 0 })).toBe(0)
+  })
+
+  it('边界：全天无单 / 空数据返回 -1', () => {
+    expect(resolveLiveIndex({ slots: ['07:00'], series: [] })).toBe(-1)
+    expect(resolveLiveIndex(null)).toBe(-1)
+  })
+
+  it('裁到 liveIndex（含本格），右侧不再有假 0 线', () => {
+    const clipped = clipToLive([3, 0, 7, 1], 1)
+    expect(clipped).toEqual([3, 0])
+  })
+
+  it('边界：liveIndex 为 -1 时不裁，且返回副本（不改入参）', () => {
+    const source = [1, 2, 3]
+    const clipped = clipToLive(source, -1)
+    expect(clipped).toEqual([1, 2, 3])
+    expect(clipped).not.toBe(source)
+  })
+
+  it('边界：liveIndex 超过数组长度时退化为全长，不越界', () => {
+    expect(clipToLive([1, 2], 99)).toEqual([1, 2])
+  })
+})
+
+describe('默认缩放视窗：聚焦有单区间', () => {
+  it('首个出单槽位前 2 格 ~ 当前槽位后 2 格，换算成百分比', () => {
+    const window = focusedSpeedZoom(LONG, 30)
+    expect(window.start).toBeCloseTo((28 / 59) * 100, 5)
+    expect(window.end).toBeCloseTo((32 / 59) * 100, 5)
+  })
+
+  it('有单区间够宽（达到全时段 70%）时不缩放，返回 null', () => {
+    // 第 1 槽到第 58 槽都有单：窗口 0..59，占满全时段。
+    const wide = {
+      slots: LONG_SLOTS,
+      live_slot: 58,
+      series: [{ type: 'today', data: LONG_SLOTS.map((_, i) => (i >= 1 && i <= 58 ? 1 : 0)) }],
+    }
+    expect(focusedSpeedZoom(wide, 58)).toBeNull()
+  })
+
+  it('边界：全天无单 / 空数据 / 单槽位都不缩放', () => {
+    const zero = { slots: LONG_SLOTS, live_slot: 10, series: [{ type: 'today', data: LONG_SLOTS.map(() => 0) }] }
+    expect(focusedSpeedZoom(zero, 10)).toBeNull()
+    expect(focusedSpeedZoom(null)).toBeNull()
+    expect(focusedSpeedZoom({ slots: ['07:00'], series: [{ type: 'today', data: [1] }] }, 0)).toBeNull()
+  })
+
+  it('边界：起始槽位就是 0 时窗口从头开始，百分比不为负', () => {
+    const head = {
+      slots: LONG_SLOTS,
+      live_slot: 4,
+      series: [{ type: 'today', data: LONG_SLOTS.map((_, i) => (i === 0 ? 3 : 0)) }],
+    }
+    expect(focusedSpeedZoom(head, 4)).toEqual({ start: 0, end: (6 / 59) * 100 })
+  })
+})
+
+describe('图例选中态：上月对比线默认关闭', () => {
+  const NAMES = ['合计', '昨天 12-11', '上周 12-05', '上月 11-12']
+  const LAST_MONTH = '上月 11-12'
+
+  it('默认只把上月置灰，其余项不写值（交给 echarts 默认显示）', () => {
+    expect(buildLegendSelected(NAMES, LAST_MONTH)).toEqual({ [LAST_MONTH]: false })
+  })
+
+  it('用户点开上月后按他的选择：下一次重绘不会再关回去', () => {
+    const userSelected = { 合计: true, '昨天 12-11': true, '上周 12-05': false, [LAST_MONTH]: true }
+    const selected = buildLegendSelected(NAMES, LAST_MONTH, userSelected)
+    expect(selected[LAST_MONTH]).toBe(true)
+    expect(selected['上周 12-05']).toBe(false)
+  })
+
+  it('图例里没有这一项时不留无关键（对比日零单量，后端不给系列）', () => {
+    expect(buildLegendSelected(['合计', '昨天 12-11'], LAST_MONTH)).toEqual({})
+    expect(buildLegendSelected(NAMES, '')).toEqual({})
+    expect(buildLegendSelected(null, LAST_MONTH)).toEqual({})
+  })
+
+  it('换日后图例名变了：旧记忆不会串到新名字上，上月仍默认关闭', () => {
+    const stale = { '昨天 12-11': false }
+    const nextDay = ['合计', '昨天 12-12', '上周 12-06', LAST_MONTH]
+    expect(buildLegendSelected(nextDay, LAST_MONTH, stale)).toEqual({ [LAST_MONTH]: false })
   })
 })

@@ -620,6 +620,24 @@ export function isTimestampColumn(name) {
   return TIMESTAMP_COLUMNS.includes(String(name || '').toLowerCase())
 }
 
+const INTEGER_COLUMN_TYPES = ['INTEGER', 'BIGINT', 'SMALLINT']
+const DECIMAL_COLUMN_TYPES = ['REAL', 'DOUBLE PRECISION', 'NUMERIC', 'DECIMAL', 'DOUBLE']
+
+function baseColumnType(type) {
+  return String(type || '').toUpperCase().split('(')[0].trim()
+}
+
+/** PG 的 data_type 是否为数值列（bigint/smallint/numeric/double precision 都算）。 */
+export function isNumericColumnType(type) {
+  const t = baseColumnType(type)
+  return INTEGER_COLUMN_TYPES.includes(t) || DECIMAL_COLUMN_TYPES.includes(t)
+}
+
+/** 数值列是否整数型（bigint/smallint 不接受小数）。 */
+export function isIntegerColumnType(type) {
+  return INTEGER_COLUMN_TYPES.includes(baseColumnType(type))
+}
+
 export function getTableLabel(name) {
   return TABLE_LABELS[name] || name
 }

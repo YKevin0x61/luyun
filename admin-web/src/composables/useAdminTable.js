@@ -17,6 +17,7 @@ export function useAdminTable() {
   const searchValue = ref('')
   const loading = ref(false)
   const error = ref('')
+  const exportingCsv = ref(false)
 
   // 内部列：orders 等表的 id 为自增主键、rowid 为 SQLite 内部行号，均不作为业务数据列展示。
   const INTERNAL_COLUMNS = new Set(['id', 'rowid'])
@@ -125,12 +126,42 @@ export function useAdminTable() {
   }
 
   async function updateRow(rowId, values) {
-    await api.put(`/api/admin/tables/${currentTable.value}/rows/${rowId}`, { values })
+    await api.put(`/api/admin/tables/${currentTable.value}/rows/${encodeURIComponent(rowId)}`, { values })
     await loadRows()
   }
 
+  /**
+   * 单表 CSV：带上**当前筛选与排序**，导出的就是用户正在看的那批行。
+   * 服务端限 1 万行并剔除敏感列；超限/无权限的 detail 直接落到 error 横幅。
+   */
+  async function exportCsv() {
+    if (!currentTable.value || exportingCsv.value) return
+    exportingCsv.value = true
+    error.value = ''
+    try {
+      const params = new URLSearchParams()
+      if (searchField.value && searchValue.value) {
+        params.set('search_field', searchField.value)
+        params.set('search_value', searchValue.value)
+      }
+      if (sortField.value) {
+        params.set('sort_field', sortField.value)
+        params.set('sort_dir', sortDir.value)
+      }
+      const query = params.toString()
+      await api.download(
+        `/api/admin/tables/${currentTable.value}/export.csv${query ? '?' + query : ''}`,
+        `${currentTable.value}.csv`,
+      )
+    } catch (e) {
+      error.value = e.message || '导出失败'
+    } finally {
+      exportingCsv.value = false
+    }
+  }
+
   async function deleteRow(rowId) {
-    await api.delete(`/api/admin/tables/${currentTable.value}/rows/${rowId}`)
+    await api.delete(`/api/admin/tables/${currentTable.value}/rows/${encodeURIComponent(rowId)}`)
     await loadRows()
   }
 
@@ -159,21 +190,22 @@ export function useAdminTable() {
   }
 
   async function dropColumn(columnName) {
-    await api.delete(`/api/admin/tables/${currentTable.value}/columns/${columnName}`)
+    const res = await api.delete(`/api/admin/tables/${currentTable.value}/columns/${encodeURIComponent(columnName)}`)
     await loadSchema()
     await loadRows()
+    return res
   }
 
   /** Stable row identity for Admin CRUD (SQLite rowid). */
   function rowKey(row) {
-    return row == null ? undefined : row.rowid
+    return row == null ? undefined : (row.rowid ?? row.id)
   }
 
   return {
     tables, tableGroups, tableMeta, currentTable, schema, columns, rows, total, page, pageSize, pages,
-    sortField, sortDir, searchField, searchValue, loading, error,
+    sortField, sortDir, searchField, searchValue, loading, error, exportingCsv,
     loadTables, loadRows, switchTable, sortBy, goToPage,
-    createRow, updateRow, deleteRow, deleteRows, updateRows, addColumn, dropColumn,
+    createRow, updateRow, deleteRow, deleteRows, updateRows, addColumn, dropColumn, exportCsv,
     rowKey,
   }
 }

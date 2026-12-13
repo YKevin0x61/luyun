@@ -227,8 +227,14 @@ class _AggregationMixin:
             logger.error(f"❌ 档口订单数聚合失败: {e}")
             raise RuntimeError(f"档口订单数聚合失败: {e}") from e
 
-    async def aggregate_station_speed(self, target: datetime) -> Dict[str, Any]:
-        """按 5 分钟粒度聚合档口进单速率，并附带昨日/上周/上月对比。"""
+    async def aggregate_station_speed(
+        self, target: datetime, now: Optional[datetime] = None
+    ) -> Dict[str, Any]:
+        """按 5 分钟粒度聚合档口进单速率，并附带昨日/上周/上月对比。
+
+        `now` 可注入，让返回值里的 `live_slot`（当前落在哪个 5 分钟槽，-1 表示不裁剪）
+        在测试里是确定的；不传就等于「此刻」。
+        """
         try:
             # speed 的取数窗口按目标日期所在**日历日**取：图表只渲染 07:00–21:00 的槽位，
             # 营业日窗口（06:00 起）在这段逐点等价，因此刻意不动（票 21 建议修法③）。
@@ -276,6 +282,16 @@ class _AggregationMixin:
             slots = list(range(slot_start, slot_end + 1, slot_step))
             slot_count = len(slots)
             slot_labels = [f"{minutes // 60:02d}:{minutes % 60:02d}" for minutes in slots]
+
+            # 当前落到哪个槽：只对「目标日就是今天」有意义。其余日期（回看历史）以及
+            # 今天 07:00 之前还没进第一个槽时给 -1，前端据此不裁剪——返回全是 0 的
+            # 槽位并不等于「这段时间没有进单」，只是还没发生，不能画成贴地平线。
+            now_beijing = ensure_beijing_datetime(now) if now is not None else datetime.now(CHINA_TZ)
+            live_slot = -1
+            if target_str == now_beijing.strftime("%Y-%m-%d"):
+                now_minute = now_beijing.hour * 60 + now_beijing.minute
+                if now_minute >= slot_start:
+                    live_slot = min((now_minute - slot_start) // slot_step, slot_count - 1)
 
             def build_series(date_str: str) -> Dict[str, List[int]]:
                 data_map: Dict[str, List[int]] = {}
@@ -335,6 +351,7 @@ class _AggregationMixin:
                 "date": target_str,
                 "compare_dates": compare_dates,
                 "slots": slot_labels,
+                "live_slot": live_slot,
                 "stations": all_stations,
                 "series": series,
             }
@@ -344,6 +361,7 @@ class _AggregationMixin:
                 "date": ensure_beijing_datetime(target).strftime("%Y-%m-%d"),
                 "compare_dates": {},
                 "slots": [],
+                "live_slot": -1,
                 "stations": [],
                 "series": [],
             }

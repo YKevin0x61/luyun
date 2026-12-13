@@ -234,8 +234,8 @@ describe('DataTable 时间列格式化', () => {
     })
     const cell = wrapper.find('td[data-col="下单时间"]')
 
-    expect(cell.text()).toBe('2026-11-20 16:00')
-    expect(cell.attributes('title')).toBe('2026-11-20 16:00')
+    expect(cell.text()).toBe('2026-11-20 16:00:00')
+    expect(cell.attributes('title')).toBe('2026-11-20 16:00:00')
     expect(cell.text()).not.toContain('T')
   })
 

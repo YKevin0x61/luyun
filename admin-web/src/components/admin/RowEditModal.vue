@@ -1,6 +1,12 @@
 <script setup>
-import { computed, reactive, watch } from 'vue'
-import { getColumnLabel, isAutoColumn, isTimestampColumn } from '../../utils/adminLabels'
+import { computed, reactive, ref, watch } from 'vue'
+import {
+  getColumnLabel,
+  isAutoColumn,
+  isIntegerColumnType,
+  isNumericColumnType,
+  isTimestampColumn,
+} from '../../utils/adminLabels'
 import SvgIcon from '../SvgIcon.vue'
 import LuyunNumberInput from '../ui/LuyunNumberInput.vue'
 
@@ -22,20 +28,38 @@ const visibleColumns = computed(() => {
   return props.schema.filter((col) => col.name.toLowerCase() !== 'rowid' && !isTimestampColumn(col.name))
 })
 
-function isNumericType(type) {
-  const t = String(type || '').toUpperCase()
-  return t === 'INTEGER' || t === 'REAL'
-}
-
 function isReadonly(col) {
-  return props.mode === 'edit' && !!col.pk
+  if (props.mode !== 'edit') return false
+  // tenant_id 是租户隔离边界，后端 update/batch_update 都会 403，编辑时只读展示。
+  return !!col.pk || String(col.name).toLowerCase() === 'tenant_id'
 }
 
 const form = reactive({})
+const error = ref('')
+const invalidColumns = new Set()
+
+function onNumericInvalid(name, invalid) {
+  if (invalid) invalidColumns.add(name)
+  else invalidColumns.delete(name)
+}
+
+function normalizeValue(value) {
+  if (value === null || value === undefined) return ''
+  return String(value).trim()
+}
+
+// 编辑时只提交真正改过的字段：整表回写会把并发修改覆盖掉，也会让
+// "没动过" 的列因为格式差异（12 vs "12"）被重写。
+function sameAsOriginal(name, value) {
+  return normalizeValue(props.initialValues?.[name]) === normalizeValue(value)
+}
+
 watch(
   [() => props.initialValues, () => props.schema, () => props.mode],
   () => {
     Object.keys(form).forEach((k) => delete form[k])
+    invalidColumns.clear()
+    error.value = ''
     for (const col of visibleColumns.value) {
       const v = props.initialValues?.[col.name]
       form[col.name] = v ?? ''
@@ -45,19 +69,50 @@ watch(
 )
 
 function submit() {
+  error.value = ''
+  if (invalidColumns.size) {
+    error.value = '有数字字段格式不正确，请先修正后再保存'
+    return
+  }
   const values = {}
+  const missing = []
   for (const col of visibleColumns.value) {
     if (isReadonly(col)) continue
     const raw = form[col.name]
     const v = typeof raw === 'string' ? raw.trim() : raw
     if (v === '' || v === null || v === undefined) {
+      if (props.mode === 'edit' && sameAsOriginal(col.name, '')) continue
+      // NOT NULL 且没有数据库默认值的列，留空必须当场拦下；直接提交 null
+      // 只会换来一句英文的 PG 约束报错。
+      const hasDefault = col.dflt_value !== null && col.dflt_value !== undefined
+      if (col.notnull && !hasDefault) {
+        missing.push(getColumnLabel(props.table, col.name))
+        continue
+      }
+      // 新增时留空交给数据库默认值；编辑时留空表示清空这一列。
+      if (props.mode === 'create') continue
       values[col.name] = null
-    } else if (isNumericType(col.type)) {
-      const parsed = String(col.type).toUpperCase() === 'INTEGER' ? parseInt(v, 10) : parseFloat(v)
-      values[col.name] = Number.isNaN(parsed) ? 0 : parsed
+    } else if (isNumericColumnType(col.type)) {
+      const integer = isIntegerColumnType(col.type)
+      const parsed = Number(v)
+      if (!Number.isFinite(parsed) || (integer && !Number.isInteger(parsed))) {
+        error.value = `「${getColumnLabel(props.table, col.name)}」必须是${integer ? '整数' : '数字'}`
+        return
+      }
+      if (props.mode === 'edit' && sameAsOriginal(col.name, parsed)) continue
+      values[col.name] = parsed
     } else {
+      if (props.mode === 'edit' && sameAsOriginal(col.name, v)) continue
       values[col.name] = v
     }
+  }
+  if (missing.length) {
+    error.value = `必填字段不能为空：${missing.join('、')}`
+    return
+  }
+  if (props.mode === 'edit' && !Object.keys(values).length) {
+    error.value = '没有需要保存的修改'
+    return
   }
   emit('submit', values)
 }
@@ -77,12 +132,13 @@ function submit() {
           <code style="color:var(--accent);margin-left:4px">{{ col.type }}</code>
         </label>
         <LuyunNumberInput
-          v-if="isNumericType(col.type)"
+          v-if="isNumericColumnType(col.type)"
           v-model="form[col.name]"
-          :decimal="String(col.type).toUpperCase() === 'REAL'"
-          :step="String(col.type).toUpperCase() === 'REAL' ? 0.1 : 1"
+          :decimal="!isIntegerColumnType(col.type)"
+          :step="isIntegerColumnType(col.type) ? 1 : 0.1"
           :readonly="isReadonly(col)"
           :placeholder="col.type"
+          @invalid="onNumericInvalid(col.name, $event)"
         />
         <input
           v-else
@@ -94,6 +150,7 @@ function submit() {
           :placeholder="col.type"
         />
       </div>
+      <div v-if="error" role="alert" class="row-edit-error">{{ error }}</div>
       <div class="modal-footer">
         <button class="btn" @click="emit('close')">取消</button>
         <button class="btn btn-primary" @click="submit">保存</button>
@@ -101,3 +158,11 @@ function submit() {
     </div>
   </div>
 </template>
+
+<style scoped>
+.row-edit-error {
+  color: var(--red);
+  font-size: var(--fs-12);
+  margin: 8px 0 0;
+}
+</style>

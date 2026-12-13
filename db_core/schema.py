@@ -122,6 +122,15 @@ WECOM_SUBSCRIPTION_TABLES = (
     "wecom_push_audit",
 )
 
+# 整个企微推送域（webhook 配置 / 任务 / 日志 + 订阅出站表）在 Admin 数据浏览器里
+# **一律只读**：推送内容、订阅关系和发送记录都有专用页面与校验，通用表格编辑
+# 不得绕过（2026-12-13 口径：整个推送域只读）。
+WECOM_PUSH_TABLES = (
+    "wecom_push_webhooks",
+    "wecom_push_jobs",
+    "wecom_push_logs",
+) + WECOM_SUBSCRIPTION_TABLES
+
 # 加班与补钟台账（迁移 0021 起，`.scratch/overtime-and-reminders/`）：员工申报的
 # 一笔加班 / 补钟；每个月的计费底薪快照（迁移 0022，票 03）；以及工龄奖的变更留痕
 # （迁移 0023，票 05）—— 最后一张是钱的台账，刻意不写进会被保留期清掉的 `logs` 表。
@@ -236,11 +245,15 @@ TRAINING_TABLES = (
 # remain the only supported write paths.
 ADMIN_READ_ONLY_TABLES = (
     "dish_stations",
+    # 客流小时行是采集侧派生的遥测数据（票 10）：没有人工修正的场景，后台只读。
+    "dining_traffic",
+    # 配置键由各专用页面校验后写入；通用表格编辑不得绕过（保留份数等会被改坏）。
+    "app_settings",
     *AUTH_PHYSICAL_TABLES,
     *RECIPE_TABLES,
     *HYGIENE_TABLES,
     *SCHEDULING_TABLES,
-    *WECOM_SUBSCRIPTION_TABLES,
+    *WECOM_PUSH_TABLES,
     *OVERTIME_TABLES,
     *ATTENDANCE_TABLES,
     *WASTAGE_TABLES,
@@ -292,11 +305,7 @@ TABLE_GROUPS = (
     ("training", "培训", TRAINING_TABLES),
     ("hygiene", "卫生管理", HYGIENE_TABLES),
     ("scheduling", "排班", SCHEDULING_TABLES),
-    ("wecom", "企微推送", (
-        "wecom_push_webhooks",
-        "wecom_push_jobs",
-        "wecom_push_logs",
-    ) + WECOM_SUBSCRIPTION_TABLES),
+    ("wecom", "企微推送", WECOM_PUSH_TABLES),
     ("hr", "人事考勤", OVERTIME_TABLES + ATTENDANCE_TABLES),
     ("wastage", "损耗", WASTAGE_TABLES),
     ("staff_meal", "员工餐", STAFF_MEAL_TABLES),

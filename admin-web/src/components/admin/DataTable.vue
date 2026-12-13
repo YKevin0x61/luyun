@@ -20,9 +20,9 @@ import TableIcon from './TableIcon.vue'
 
 const {
   tables, tableGroups, tableMeta, currentTable, schema, columns, rows, total, page, pageSize, pages,
-  sortField, sortDir, searchField, searchValue, loading, error,
+  sortField, sortDir, searchField, searchValue, loading, error, exportingCsv,
   loadTables, loadRows, switchTable, sortBy, goToPage, createRow, updateRow, deleteRow, deleteRows, updateRows,
-  addColumn, dropColumn, rowKey,
+  addColumn, dropColumn, exportCsv, rowKey,
 } = useAdminTable()
 
 const stations = useStationsStore()
@@ -32,6 +32,8 @@ const activeTableMeta = computed(() => tableMeta.value[currentTable.value] || {}
 const tableReadOnly = computed(() =>
   Boolean(activePlugin.value?.readOnly || activeTableMeta.value.read_only),
 )
+// 认证表 / 企微推送域整表不可导出；老后端没有这个字段时按可导出处理。
+const canExportCsv = computed(() => activeTableMeta.value.exportable !== false)
 const tableReadOnlyHint = computed(() => {
   if (activePlugin.value?.readOnly) {
     return '请用「快捷添加 / 批量分类」维护映射'
@@ -168,8 +170,10 @@ async function handleAddColumn(payload) {
 
 async function handleDropColumn(columnName) {
   try {
-    await dropColumn(columnName)
-    flashToast(`字段 ${columnName} 已删除`)
+    const res = await dropColumn(columnName)
+    flashToast(res?.backup_table
+      ? `字段 ${columnName} 已删除（备份表 ${res.backup_table}）`
+      : `字段 ${columnName} 已删除`)
   } catch (e) {
     window.alert(e.message || '删除字段失败')
   }
@@ -202,12 +206,17 @@ function closeModal() {
 }
 
 async function handleSubmit(values) {
-  if (modalMode.value === 'create') {
-    await createRow(values)
-  } else {
-    await updateRow(rowKey(editingRow.value), values)
+  try {
+    if (modalMode.value === 'create') {
+      await createRow(values)
+    } else {
+      await updateRow(rowKey(editingRow.value), values)
+    }
+    closeModal()
+  } catch (e) {
+    // 失败时保留弹窗和用户填的值，错误交给后端的中文提示。
+    flashToast(e.message || '保存失败', 'error')
   }
-  closeModal()
 }
 
 function handleDelete(row) {
@@ -311,7 +320,7 @@ const serialColumns = computed(() => new Set(
 // 接口原样返回 ISO 时间串（2026-11-20T16:00:00+08:00），一整列都是那个 T 和时区。
 // 这里只改**显示**：排序仍由后端按原值排，编辑弹窗仍提交 row 里的原值。
 const DATE_TIME_COLUMN_PATTERN = /(^|_)(date|time|at|day)($|_)/i
-const ISO_DATE_TIME_PATTERN = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?$/
+const ISO_DATE_TIME_PATTERN = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)(?:\.\d+)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?$/
 
 function isDateTimeColumn(col) {
   return DATE_TIME_COLUMN_PATTERN.test(String(col))
@@ -414,6 +423,13 @@ function formatCellText(col, val) {
           :after-quick-add="activePlugin.afterQuickAdd"
         />
         <button class="btn" style="margin-left:auto" @click="showDataQualityModal = true"><SvgIcon name="bar-chart" :size="13" /> 数据质量</button>
+        <button
+          v-if="canExportCsv"
+          class="btn"
+          :disabled="exportingCsv || !rows.length"
+          title="按当前筛选与排序导出，最多 1 万行；认证表与企微推送表不可导出"
+          @click="exportCsv"
+        ><SvgIcon name="download" :size="13" /> 导出 CSV</button>
         <button class="btn" @click="router.push('/settings?section=backup')"><SvgIcon name="database" :size="13" /> 备份 / 迁移</button>
         <button v-if="!tableReadOnly" class="btn" @click="showColumnModal = true"><SvgIcon name="clipboard" :size="13" /> 表结构</button>
         <button v-if="!tableReadOnly" class="btn btn-primary" @click="openCreate"><SvgIcon name="plus" :size="13" /> 新增记录</button>
@@ -492,8 +508,8 @@ function formatCellText(col, val) {
                 :data-col="getColumnLabel(currentTable, col)"
                 :title="formatCellText(col, row[col])"
               >
-                <span v-if="row[col] === null || row[col] === undefined" style="color:var(--text-dim)">NULL</span>
-                <span v-else-if="row[col] === ''" style="color:var(--text-dim)">—</span>
+                <span v-if="row[col] === null || row[col] === undefined" style="color:var(--text-dim)" title="数据库中的 NULL（没有值）">NULL</span>
+                <span v-else-if="row[col] === ''" style="color:var(--text-dim)" title="空字符串（有值，但长度为 0）">—</span>
                 <!-- 流水号这类复合长串单行省略，完整值在上面的 title 里。 -->
                 <span v-else-if="serialColumns.has(col)" class="dt-cell-ellipsis">{{ formatCellText(col, row[col]) }}</span>
                 <template v-else>{{ formatCellText(col, row[col]) }}</template>

@@ -18,6 +18,22 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+def _seed_report_dish(db, dish_name):
+    conn = db.table("report_dishes").conn
+
+    async def seed():
+        async with conn.cursor() as cursor:
+            await cursor.execute(
+                """INSERT INTO report_dishes
+                   (dish_name, display_order, notes, created_at)
+                   VALUES (?, 0, NULL, '2026-01-01')""",
+                (dish_name,),
+            )
+        await db.table("report_dishes").commit()
+
+    _run(seed())
+
+
 @pytest.fixture
 def admin_client(tmp_path):
     old_dir = settings.DATABASE_DIR
@@ -79,6 +95,37 @@ def test_batch_update_rejects_primary_key(admin_client):
         json={"row_ids": [1], "column": "id", "value": 999},
     )
     assert resp.status_code == 403
+
+
+def test_batch_update_rejects_tenant_id(admin_client):
+    client, db = admin_client
+    _seed_report_dish(db, "租户隔离菜")
+    rows = client.get("/api/admin/tables/report_dishes/rows?page=1&page_size=10").json()["rows"]
+    rid = next(row["rowid"] for row in rows if row.get("dish_name") == "租户隔离菜")
+
+    resp = client.post(
+        "/api/admin/tables/report_dishes/rows/batch-update",
+        json={"row_ids": [rid], "column": "tenant_id", "value": 2},
+    )
+    assert resp.status_code == 403
+    assert "租户" in resp.json()["detail"]
+
+    unchanged = client.get("/api/admin/tables/report_dishes/rows?page=1&page_size=10").json()["rows"]
+    assert next(row for row in unchanged if row["rowid"] == rid)["tenant_id"] == 1
+
+
+def test_update_row_rejects_tenant_id(admin_client):
+    client, db = admin_client
+    _seed_report_dish(db, "租户隔离单行菜")
+    rows = client.get("/api/admin/tables/report_dishes/rows?page=1&page_size=10").json()["rows"]
+    rid = next(row["rowid"] for row in rows if row.get("dish_name") == "租户隔离单行菜")
+
+    resp = client.put(
+        f"/api/admin/tables/report_dishes/rows/{rid}",
+        json={"values": {"tenant_id": 2}},
+    )
+    assert resp.status_code == 403
+    assert "租户" in resp.json()["detail"]
 
 
 def test_batch_update_rejects_unknown_column(admin_client):
