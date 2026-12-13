@@ -15,28 +15,30 @@
 - 管理后台 SPA（`admin-web/dist`，由反代或 FastAPI 托管）
 - KDS 看板构建产物（`public/kds/`，挂载在 `/kds`）
 
-生产交付与升级遵循 **ADR 0011**（详见 `docs/adr/0011-release-bundle-update.md`、
-`GLOSSARY.md`「部署与更新」；`docs/adr/0010-github-release-update-job.md` 已取代）：
+生产交付与升级遵循 **ADR 0175**（详见 `docs/adr/0175-local-release-bundle-import.md`、
+`GLOSSARY.md`「部署与更新」；ADR 0011 的 GitHub 通道仅 0.10.0 一次性桥接，
+`docs/adr/0010-github-release-update-job.md` 更早已取代）：
 
-> **ADR 引用只给路径、不给链接**：`docs/adr/` 里随发行包发布的只有 0011 / 0012 / 0013 / 0082
+> **ADR 引用只给路径、不给链接**：`docs/adr/` 里随发行包发布的只有 0011 / 0012 / 0013 / 0082 / 0175
 > （规则见 `.gitignore` 的 `docs/*` 段），0010 / 0084 / 0089 / 0090 等其余 ADR **只在本机仓库**——
 > 写成 markdown 链接，在发行包里就是死链。
 
 | 概念 | 含义 |
 |---|---|
-| **发行版 (Release)** | 正式 GitHub Release + **发行包**等附件 |
-| **发行包 (Release Bundle)** | `luyun-release-bundle.tar.gz`（+ `SHA256SUMS`）：应用树 + 预构建 Admin/KDS + 版本清单 |
+| **发行版 (Release)** | 发版机本地构建的版本（`release/<version>/`），不再以 GitHub Release 为权威 |
+| **发行包 (Release Bundle)** | `luyun-release-bundle-<version>.tar.gz`（+ `SHA256SUMS`）：应用树 + 预构建 Admin/KDS + 版本清单 |
 | **版本清单 (Release Manifest)** | 本机已装发行版身份；版本检测以此为准（不是 git tag） |
+| **本机发行包库 (Local Release Store)** | `<部署目录>/data/release_bundles/`：网页上传并校验通过的版本；保留最近 5 个 |
 | **运行实例 (Runtime Instance)** | 店内这台正在跑的单机部署 |
-| **版本检测 (Version Check)** | 对比本机版本清单与远端正式 Release，并给出**更新环境自检** |
-| **更新环境自检 (Update Preflight)** | 下载/校验/切换/重启条件的红绿灯；不满足则禁止应用更新 |
-| **应用更新 (Apply Update)** | 管理后台选定目标 Release 后发起更新（回滚=再装更旧发行包） |
-| **更新作业 (Update Job)** | systemd oneshot 或 Docker 旁路进程：备份 → 下发行包 → 原子切换 → 条件 pip → 重启 |
-| **引导安装 (Bootstrap Install)** | 新机器用同款发行包装到「应用进程可启动」（公开仓匿名下载，无需 PAT） |
+| **版本检测 (Version Check)** | 对比本机版本清单与本机包库，并给出**更新环境自检** |
+| **更新环境自检 (Update Preflight)** | 本机包可读/校验/切换/重启条件的红绿灯；不满足则禁止应用更新；本地包不要求 GitHub 凭据 |
+| **应用更新 (Apply Update)** | 管理后台选定已导入版本后发起更新（回滚=应用更旧的已导入版本） |
+| **更新作业 (Update Job)** | systemd oneshot 或 Docker 旁路进程：备份 → 读取并校验本机包 → 原子切换 → 条件 pip → 重启 |
+| **引导安装 (Bootstrap Install)** | 新机器用同款发行包装到「应用进程可启动」；当前仍从 GitHub 取 0.10.0，离线装机待后续 |
 
 运行实例**不跟随 branch tip**，也**不在生产机上跑** `npm` / `uni` /
-`scripts/build_kds.sh`。前端产物只在发版时构建，由 Update Job / Bootstrap
-从 **发行包**安装（布局契约：`docs/release-asset-layout.md`）。旧的分拆
+`scripts/build_kds.sh`。前端产物只在发版机构建，由管理员把**发行包**上传到
+Admin，再由 Update Job 从本机包库安装（布局契约：`docs/release-asset-layout.md`）。旧的分拆
 `admin-web-dist.tar.gz` / `kds-dist.tar.gz` + git checkout **已退役**。
 
 生产环境用 Caddy（首选）或 Nginx 做反向代理 + TLS 终结，把 `/api/*`、
@@ -55,7 +57,7 @@ worker/多进程会导致状态分裂、WebSocket 订阅收不到推送、甚至
 | `.env.docker.example` | Compose 宿主机变量模板（复制为 `.env.docker`） |
 | `Caddyfile` | Caddy 反向代理配置（首选，自动 HTTPS） |
 | `nginx.conf` | Nginx 反向代理配置示例（与 Caddyfile 等价） |
-| `env.production.example` | 生产环境变量示例（含 GitHub Release 说明；PAT 可选） |
+| `env.production.example` | 生产环境变量示例（含本机包库配置；GitHub 凭据仅桥接期） |
 | `enable_postgres.sh` | 一键切到 PostgreSQL 后端（装库 → 建库建用户 → 应用 schema → 迁移数据 → 写 env → 重启 → 冒烟；幂等，`--dry-run` 可预览） |
 | `backup.sh` | 冷备脚本（`pg_dump` → `app.pgdump` 整库快照），含凭据文件/密钥 + 保留策略 |
 | `luyun-backup.service` / `luyun-backup.timer` | systemd timer，每日调用 `backup.sh` |
@@ -68,7 +70,8 @@ worker/多进程会导致状态分裂、WebSocket 订阅收不到推送、甚至
 | `scripts/bootstrap_install.sh` | 新机器 Bootstrap Install（下载/校验发行包） |
 | `scripts/docker_up.sh` | Docker Compose 一键拉起（进程外壳） |
 | `scripts/run_update_job.py` | Update Job 执行体（由 `luyun-update.service` 或 Docker 旁路调用） |
-| `scripts/publish_release.sh` | 开发者发布 GitHub Release（产出发行包） |
+| `scripts/build_release.sh` | **正式发版**：本地构建 `release/<version>/`（不 push/tag/gh） |
+| `scripts/publish_release.sh` | 仅 0.10.0 最后一次 GitHub 发布；之后退役 |
 
 Admin 与 KDS 构建产物包含各自的 Service Worker 和 Web App Manifest。反代需要
 让 `/sw.js`、`/pwa/*`、**`/workbench/sw.js`** 与 `/kds/sw.js`、`/kds/manifest.webmanifest`
@@ -85,6 +88,9 @@ Admin 与 KDS 构建产物包含各自的 Service Worker 和 Web App Manifest。
 ---
 
 ## 1. 新机器：Bootstrap Install（推荐入口）
+
+> 本节是 **0.10.0 及以前**的在线引导安装。全新机器的离线安装（从 U 盘/目录
+> 导入本机包库）不在本轮范围，见 ADR 0175「后果」。已有实例的日常升级见第 2 节。
 
 新机器用 Bootstrap 装到「应用进程可启动」，**不要求安装 Node**，**不需要
 Deploy Key / git clone / Releases PAT**（仓库已公开）。  
@@ -166,13 +172,14 @@ cp deploy/.env.docker.example deploy/.env.docker   # 按需改端口/目录
 
 店内日常升级**不要** SSH 上去 `git checkout` 再 `npm run build`。正确路径：
 
-1. **发版**（开发者）：`scripts/publish_release.sh` 创建正式 GitHub Release
-   并附带发行包（见第 7 节）。
+1. **发版**（开发者）：本地提交后用 `scripts/build_release.sh` 构建
+   `release/<version>/`（见第 7 节）；把版本化包与 `SHA256SUMS` 交给管理员。
 2. **版本检测**（店员/管理员）：登录管理后台 → `/settings` →「系统更新」。
-   只读展示本机已装发行版（**版本清单**）、远端正式 Release 列表、是否有更新，
+   先在本机发行包面板上传两个文件；服务端校验通过后只**登记**，不立即安装。
+   页面展示本机已装发行版（**版本清单**）、本机包库版本表、是否有更新，
    以及**更新环境自检**红绿灯。
-3. **应用更新**：仅通过更新环境自检的运行实例可点；选定目标正式 Release（**含更旧 tag，即回滚**），
-   确认目标；若落在营业高峰会提示，需显式覆盖后才能继续。Web 进程只写入作业意图并
+3. **应用更新**：仅通过更新环境自检的运行实例可点；选定本机包库里的版本（**含更旧版本，即回滚**），
+   确认版本/commit/SHA256/大小并输入目标版本号；若落在营业高峰会提示，需显式覆盖后才能继续。Web 进程只写入作业意图并
    拉起旁路作业（systemd：`systemctl start luyun-update.service`；Docker：后台
    `scripts/run_update_job.py`），不在 uvicorn 进程内改代码。
 4. **更新作业**阶段（进度见 `data/update_job.json`，日志
@@ -182,7 +189,7 @@ cp deploy/.env.docker.example deploy/.env.docker   # 按需改端口/目录
 |---|---|
 | `queued` | 已记录意图，oneshot / Docker 旁路作业待跑/刚启动 |
 | `backing_up` | **强制备份**（失败则不改动线上应用树） |
-| `fetching_bundle` | 下载发行包 + `SHA256SUMS` 并硬校验。下载期间作业把实时进度写进状态文件的 `download` 字段（`done_bytes` / `total_bytes` / `bytes_per_second` / `attempt`），管理后台据此显示进度条与速率；离开本阶段即清空 |
+| `fetching_bundle` | 从本机包库读取 `luyun-release-bundle-<version>.tar.gz` + `SHA256SUMS` 并硬校验（0.10.0 旧通道才从 GitHub 下载，才有 `download` 进度字段） |
 | `installing` | 旁路解压后原子切换（保留上一版目录；不覆盖 `data/` / 凭据） |
 | `syncing_deps` | 仅当 `requirements_fingerprint` 变化时 pip；随后幂等同步 Playwright 浏览器（失败只告警，不阻断更新） |
 | `applying_migrations` | 用**新树自己的**入口（`scripts/apply_db_migrations.py`）应用待执行迁移（ADR 0096）；没有待应用项时跳过，失败则作业失败并回滚代码树 |
@@ -269,36 +276,35 @@ POSTGRES_DSN=postgresql://localhost:5432/luyun_test .venv/bin/python -c "..."
 仍在用 git checkout + 分拆前端 tar 的店面：**下一次成功的 Apply Update**
 会切到版本清单身份，无长期双轨。详见 `docs/RELEASE_AND_DEPLOY.md` §5.5。
 
-### 下载不动怎么办（发行包拉不下来）
+### 上传或校验失败怎么办（本机导入）
 
-更新作业从 GitHub Release 下载发行包（`luyun-release-bundle.tar.gz`，约 6 MB）。这条下载由
-`objects.githubusercontent.com` 提供，在弱网或被中间设备干扰的链路上**经常下到一半被掐断**
-—— 更新历史与 `data/update_job.log` 里的表现是这两个：
+网页导入不访问 GitHub，失败都发生在本机，按错误码处理：
 
-- `Remote end closed connection without response`
-- `failed to download luyun-release-bundle.tar.gz for vX.Y.Z: <urlopen error [Errno 110] Connection timed out>`
+- `415 invalid_filename`：包必须叫 `luyun-release-bundle-<major>.<minor>.<patch>.tar.gz`，
+  校验文件必须叫 `SHA256SUMS`；不是 `.tar.gz` 或名字带 `v` 前缀都会被拒。
+- `400 checksum_mismatch`：`SHA256SUMS` 与所选包不匹配。重新从同一构建目录成对取文件，
+  不要手工改包名或重新压缩（重压后 digest 必变，需重新生成 `SHA256SUMS`）。
+- `400 invalid_bundle_tree` / `invalid_manifest`：包根缺 `RELEASE_MANIFEST.json`、
+  `admin-web/dist/index.html`、`public/kds/index.html`、`requirements.txt` 或 KDS assets；
+  或 manifest 的 tag/app_version 与文件名版本不一致。回到发版机用
+  `scripts/build_release.sh` 重构建，别手工拼包。
+- `400 path_escape` / `symlink` / `special_file`：包含绝对路径、`../`、符号链接/硬链接
+  或设备文件。正常构建产物不会出现，出现即视为不可信，重新构建。
+- `413 too_large` / `too_many_files`：超过 `RELEASE_LOCAL_MAX_UPLOAD_MB`（默认 512）、
+  `RELEASE_LOCAL_MAX_EXTRACT_MB`（默认 2048）或 `RELEASE_LOCAL_MAX_FILES`（默认 50000）。
+  确认包没有误带 `node_modules` / `.venv` / Playwright 浏览器后再调高上限。
+- `409 version_exists`：同版本已导入。要替换先删除该版本（不能删当前运行版本或作业目标），
+  或提升 `APP_VERSION` 重新构建。
+- 作业侧 `fetching_bundle` 报校验失败：先看 `data/update_job.log`，再确认本机包库中该版本的
+  包与 `SHA256SUMS` 未被手工改动；必要时删除该版本后重新上传。
 
-先确认**不是包的问题**：版本检测能查到那个版本、且它的资产在 Release 页上可见（大小约 6 MB），
-就说明资产是好的，坏的是链路。作业自己会**断点续传 + 退避重试**（5 次，2 / 4 / 8 / 16 秒，
-每次从已下载的字节继续），多数抖动都能过去。仍然下不动时按顺序试这三条：
-
-1. **再点一次更新**：链路是时通时断的（同一台机器实测升 v0.8.3 时下载成功过一次，耗时 349 秒）。
-2. **给作业配代理**：作业用 `urllib`，它默认尊重 `https_proxy`。编辑
-   `/etc/systemd/system/luyun-update.service`，在 `[Service]` 下加一行
-   `Environment=HTTPS_PROXY=http://<代理地址>:<端口>`，然后
-   `sudo systemctl daemon-reload`（只影响下一次 Apply Update，不用重启主服务）。
-3. **指到自己的镜像**：在 `deploy/env.production` 里设 `RELEASE_DOWNLOAD_BASE`（默认
-   `https://github.com`），拼法不变 —— `{base}/{repo}/releases/download/{tag}/{name}`。
-   把官方那三个资产（`luyun-release-bundle.tar.gz` / `SHA256SUMS` / `install.sh`）原样放到
-   任意 HTTP 服务上即可。**完整性仍由 `SHA256SUMS` 硬校验**，镜像给错内容会被拦下来。
-
-第三条也是唯一能在「门店完全连不上 GitHub」时走通的路 —— 把包放到内网任何一台能访问
-GitHub 的机器上做中转即可。
+> 0.10.0 一次性桥接仍可能遇到旧的 GitHub 下载中断（`Remote end closed connection`、
+> `Connection timed out`）。那只影响这一次在线升级；本地导入没有这条网络链路。
 
 ### 回滚
 
-- **软件回滚（首选）**：在「系统更新」里对**更旧的正式 Release**再执行一次
-  Apply Update（再下载该版发行包）。作业未健康（`succeeded_but_unhealthy`）时
+- **软件回滚（首选）**：在「系统更新」里对**更旧的已导入版本**再执行一次
+  Apply Update（复用本机包库里的该版发行包）。作业未健康（`succeeded_but_unhealthy`）时
   页面上有现成的「回到上一版本」入口，走的是同一套预检 + Apply 流程。
 - **数据回滚**：库数据用备份里的整库快照（`app.pgdump`）走 `pg_restore` 覆盖回
   PostgreSQL（见 §10.4；没有可覆盖回 `data/` 的 `.db` 文件了）；凭据文件
@@ -521,29 +527,36 @@ Bootstrap **不**填写 POS 凭据；反代就绪后：
 
 ---
 
-## 7. 开发者：发布 Release（发行包，生产机无 Node）
+## 7. 开发者：本地构建发行包（生产机无 Node）
 
-店内升级依赖正式 GitHub Release。开发者在干净工作区、且 `config.py` 的
+店内升级使用本机构建的发行包。开发者在干净工作区、且 `config.py` 的
 `APP_VERSION` 与 tag（去掉可选前导 `v`）对齐后：
 
 ```bash
-# 校验契约（不构建、不打 tag、不调 gh）
-./scripts/publish_release.sh --dry-run v0.1.0
+# 本地提交（构建按 git archive HEAD 打包，未提交改动不会进包）
+git add -A && git commit -m "feat: ..."
 
-# 构建 Admin + KDS、打发行包、打 tag、gh release create 并上传资产
-./scripts/publish_release.sh v0.1.0
+# 构建 Admin + KDS、打发行包、写 SHA256SUMS 与 build-info.json
+# 不 push、不打 tag、不访问 GitHub
+./scripts/build_release.sh
+
+ls -lh release/0.10.1/
 ```
 
-资产布局（Update Job / Bootstrap 契约）见 `docs/release-asset-layout.md`：
+产物布局（网页导入契约）见 `docs/release-asset-layout.md`：
 
-| Release 资产 | 角色 |
+| 文件 | 角色 |
 |---|---|
-| `luyun-release-bundle.tar.gz` | 发行包（应用树 + Admin/KDS + 版本清单） |
-| `SHA256SUMS` | 硬校验 sidecar |
-| `install.sh` | curl\|bash 引导入口 |
+| `luyun-release-bundle-<version>.tar.gz` | 发行包（应用树 + Admin/KDS + 版本清单）；上传选它 |
+| `SHA256SUMS` | 硬校验 sidecar；与包一起上传 |
+| `build-info.json` | 本机构建记录；不用上传 |
+| `install.sh` / `github/` | 仅 0.10.0 最后一次 GitHub 桥接 |
 
-**只有发版机 / CI 需要 Node**；Runtime Instance 只安装上述发行包。  
+**只有发版机需要 Node**；Runtime Instance 只接收并安装上述发行包。
 分拆的 `admin-web-dist.tar.gz` / `kds-dist.tar.gz` 已不再是店内契约。
+
+0.10.0 是唯一例外：把线上实例从旧版本升到 0.10.0 仍走一次 GitHub 旧通道，
+用 `./scripts/publish_release.sh v0.10.0`；它复用同一套构建库，之后退役。
 
 ---
 
@@ -553,7 +566,7 @@ Bootstrap **不**填写 POS 凭据；反代就绪后：
 
 ```bash
 cd /opt/luyun
-# 优先：从正式 Release 下载发行包并按 SHA256SUMS 校验后解压（见 release-asset-layout.md）
+# 优先：用发行包 + SHA256SUMS 校验后解压（见 release-asset-layout.md）
 # 不要在生产机 npm/uni 构建；不要依赖 git clone 作为交付
 
 python3 -m venv .venv
@@ -561,7 +574,7 @@ python3 -m venv .venv
 .venv/bin/python -m playwright install --with-deps chromium
 
 cp deploy/env.production.example deploy/env.production
-# 填 LUYUN_CRED_KEY 等；GITHUB_RELEASES_TOKEN 公开仓可留空；chmod 600
+# 填 LUYUN_CRED_KEY 等；GITHUB_RELEASES_TOKEN 仅 0.10.0 桥接期需要，可留空；chmod 600
 # 确认 RELEASE_MANIFEST.json 已在部署根目录
 
 sudo cp deploy/luyun.service /etc/systemd/system/luyun.service
@@ -591,7 +604,7 @@ sudo systemctl enable luyun-update.service   # oneshot，按需 start
   镜像当作本产品的店内交付真相。
   裸机/VM 上用 systemd + venv 仍是默认路径。
 - **生产机无 Node / 无运行时前端构建**：日常升级走发行包 + Update Job；
-  发版用 `scripts/publish_release.sh`（见第 7 节与 ADR 0011）。
+  发版用 `scripts/build_release.sh`（见第 7 节与 ADR 0175）。
 - **`WorkingDirectory` 必须是应用根目录**：`data/`、`backups/` 与各状态文件都按
   进程 cwd 解析相对路径。配方表 `sop_*` 与业务表同库（不再有独立的
   `data/recipes.db`），`RecipeStore` 的连接由 `main.py` 注入，已不自建 SQLite 文件。
@@ -874,7 +887,7 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env.docker up -d 
 起不来；Redis 只是此刻连不上则只提示、不阻止。视频功能还要确认门店装了 **ffmpeg**
 （10.3 的 1c）：更新作业的 `syncing_deps` 只同步 `requirements.txt` 里的 Python 包，
 不会安装系统二进制；缺 ffmpeg 时升级仍会成功，但视频上传返回 503。其余零额外步骤——管理后台 →
-「系统更新」→ 版本检测 → 应用更新。升级作业会自动 `pg_dump` 备份、原子切换代码、
+「系统更新」→ 上传本机发行包 → 应用更新。升级作业会自动 `pg_dump` 备份、原子切换代码、
 保留 `data/`；`syncing_deps` 阶段会装上新声明的依赖。
 如果门店机器上还没有 Redis，先按 10.1.1 装好（`deploy/enable_postgres.sh` 的
 systemd 形态也会顺手装），再点更新。
@@ -923,7 +936,7 @@ sudo systemctl start luyun
 
 ### 10.5 回滚
 
-- **软件回滚**：在「系统更新」里对更旧的正式 Release 再执行一次 Apply Update，
+- **软件回滚**：在「系统更新」里对更旧的已导入版本再执行一次 Apply Update，
   照旧装回更旧发行包。
 - **数据回滚**：只有 PG 快照一条路——本机回滚快照 / `.luyunbak` / 冷备归档里的
   `app.pgdump` 走 `pg_restore`（见 10.4）。**没有「把 `DATABASE_BACKEND` 改回

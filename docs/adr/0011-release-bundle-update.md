@@ -1,8 +1,10 @@
 ---
-status: accepted
+status: superseded by ADR 0175
 ---
 
 # Release Bundle as the sole shop install/upgrade artifact
+
+> Superseded by [ADR 0175](./0175-local-release-bundle-import.md): Release Bundles are now built locally and imported from the Admin UI. The GitHub Release channel survives only as the one-time 0.10.0 bridge; 0.10.1 removes it. This decision remains as the historical contract for the bundle itself (manifest + checksums + out-of-process Update Job).
 
 Shop Runtime Instances install and upgrade from a single GitHub Release **Release Bundle** (app tree + prebuilt Admin/KDS + manifest/checksums), not from `git checkout` plus split frontend tarballs. Admin Version Check reads the local **Release Manifest**, compares it to formal Releases, and runs **Update Preflight** before Apply is offered; Apply still only queues an out-of-process **Update Job** (systemd oneshot or Docker detached process) that mandatory-backups, downloads and hard-verifies the bundle, extracts beside the live tree, atomically switches (keeping the previous tree for failure recovery), runs `pip` only when the requirements fingerprint changed, then restarts via systemd or `docker.sock`. Rollback is re-applying an older formal Release’s bundle. The GitHub repo is **public**; Bootstrap and Update Job download the same bundle anonymously — no Deploy Key, clone, or required Releases PAT (optional PAT only for higher API rate limits). Docker/`1Panel` may host the process with bind mounts, but **image pull is not** the product delivery model; Playwright browsers stay out of the bundle (installed at bootstrap, and re-synced by the Update Job whenever the pinned playwright lib changes).
 

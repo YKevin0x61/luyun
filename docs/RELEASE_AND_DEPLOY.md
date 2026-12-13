@@ -1,7 +1,7 @@
 # 发行规范与部署流程
 
-本文是店内部署与发版的**操作规范**（对齐 [ADR 0011](./adr/0011-release-bundle-update.md)、`GLOSSARY.md`「部署与更新」）。  
-ADR 0010（本机路径 `docs/adr/0010-github-release-update-job.md`，git checkout + 分拆前端 tar）已被 0011 **取代**，勿再按旧契约操作。  
+本文是店内部署与发版的**操作规范**（对齐 [ADR 0175](./adr/0175-local-release-bundle-import.md)、`GLOSSARY.md`「部署与更新」）。
+ADR 0011（GitHub Release 作为唯一更新源）已被 **ADR 0175** 的本地导入路径**取代**；0.10.0 保留 GitHub 通道仅作一次性桥接，0.10.1 移除。ADR 0010（git checkout + 分拆前端 tar）更早已退役，勿再按旧契约操作。
 组件级细节（反代、备份 timer 等）见 [`deploy/README.md`](../deploy/README.md)；发行包附件契约见 [`release-asset-layout.md`](./release-asset-layout.md)。
 
 ---
@@ -11,11 +11,11 @@ ADR 0010（本机路径 `docs/adr/0010-github-release-update-job.md`，git check
 
 | 原则 | 说明 |
 | --- | --- |
-| 交付物只有 **正式 GitHub Release** | 以正式 Release 宣告为准；运行实例**不跟随** branch tip |
+| 交付物是**本地构建的发行包** | 发版机 `scripts/build_release.sh` 产出 `release/<version>/`；运行实例**不跟随** branch tip |
 | 店内交付物是 **发行包 (Release Bundle)** | 单一归档：应用树 + 预构建 Admin/KDS + 版本清单 + 校验材料；装机与升级同款 |
 | 前端**只在发版机构建** | 店内机器**不装 Node**、不跑 `npm` / `uni` / `build_kds.sh` |
 | 已装身份以 **版本清单** 为准 | 不以部署目录 git tag / 单独 `APP_VERSION` 作为「已装发行版」权威 |
-| 日常升级走管理后台 | `/settings`（系统配置页）→「系统更新」；真正干活的是旁路 **更新作业**（systemd oneshot 或 Docker 后台进程） |
+| 日常升级走管理后台 | `/settings`（系统配置页）→「系统更新」→ 上传本机发行包 → 应用更新；真正干活的是旁路 **更新作业**（systemd oneshot 或 Docker 后台进程） |
 | 单机单实例单 worker | 禁止多 uvicorn worker、禁止多机共用同一份 `data/`；Docker 可以是进程外壳，**不是**以镜像 pull 为交付真相 |
 | 数据与代码分离 | 切换应用树时保留 `data/`（库、POS 凭据等）；更新前强制备份 |
 
@@ -27,14 +27,15 @@ ADR 0010（本机路径 `docs/adr/0010-github-release-update-job.md`，git check
 
 | 名词 | 谁做 | 含义 |
 | --- | --- | --- |
-| **发行版 (Release)** | 开发者发布 | 正式 GitHub Release（附带 tag）+ **发行包**等附件 |
-| **发行包 (Release Bundle)** | 随 Release 发布 | `luyun-release-bundle.tar.gz`（+ `SHA256SUMS`） |
+| **发行版 (Release)** | 开发者本地构建 | `config.APP_VERSION` + 本地 git tag + **发行包**；不推远端 |
+| **发行包 (Release Bundle)** | 随版本构建 | `release/<version>/luyun-release-bundle-<version>.tar.gz`（+ `SHA256SUMS`） |
+| **本机发行包库 (Local Release Store)** | 管理员上传后 | `<部署目录>/data/release_bundles/`；每版含包、校验、导入审计 |
 | **版本清单 (Release Manifest)** | 装入部署目录 | 本机已装发行版身份；版本检测以此为准 |
 | **运行实例 (Runtime Instance)** | 店内那台机 | 正在跑的单机部署；仅通过更新环境自检才可应用更新 |
-| **版本检测 (Version Check)** | 管理员在后台看 | 本机版本清单 vs 远端正式 Release + **更新环境自检**，不改代码 |
-| **更新环境自检 (Update Preflight)** | 随版本检测 | 下载/校验/切换/重启条件的红绿灯；不满足则禁止应用更新 |
-| **应用更新 (Apply Update)** | 管理员在后台点 | 选定目标发行版并发起更新（回滚=再装更旧正式版发行包） |
-| **更新作业 (Update Job)** | oneshot / Docker 旁路 | 备份 → 下发行包并硬校验 → 旁路解压原子切换 → 条件 pip → 重启 |
+| **版本检测 (Version Check)** | 管理员在后台看 | 本机版本清单 vs 本机包库已导入版本 + **更新环境自检**，不改代码 |
+| **更新环境自检 (Update Preflight)** | 随版本检测 | 读取本地包/校验/切换/重启条件的红绿灯；本地路径不要求 GitHub 凭据 |
+| **应用更新 (Apply Update)** | 管理员在后台点 | 选定本机包库里的版本并发起更新（回滚=再装更旧已导入版本） |
+| **更新作业 (Update Job)** | oneshot / Docker 旁路 | 备份 → 读本机包并硬校验 → 旁路解压原子切换 → 条件 pip → 重启 |
 | **引导安装 (Bootstrap Install)** | 装机时跑脚本 | 新机器用同款发行包装到「应用进程可启动」（公开仓匿名下载，无 Deploy Key / clone / 强制 PAT） |
 
 
@@ -46,11 +47,11 @@ ADR 0010（本机路径 `docs/adr/0010-github-release-update-job.md`，git check
 
 ### 2.1 版本号规则
 
-1. **发版对齐版本**：`config.py` 里的 `APP_VERSION`（裸 semver，如 `0.1.0`）。
-2. **Git tag**：建议 `v` + 同号，如 `v0.1.0`。`publish_release.sh` 会去掉一层前导 `v`/`V` 后与 `APP_VERSION` 比对，**必须一致**。
-3. **本机已装发行版**：以部署目录中的 **版本清单**（`RELEASE_MANIFEST.json`）为准；与远端该 tag 声明不一致时，版本检测按异常/非精确状态呈现——**不要**把 git tag 当作已装权威。
-4. **只发正式 Release**：默认目录不含 prerelease；店内 Version Check 不展示预发布。
-5. **一次 Release = 一次可回滚点**：回滚 = 对更旧正式 tag 再做一次 Apply Update（再下该版发行包）。
+1. **发版对齐版本**：`config.py` 里的 `APP_VERSION`（裸 semver，如 `0.10.0`）。
+2. **Git tag**：建议 `v` + 同号，如 `v0.10.0`。构建脚本去掉一层前导 `v`/`V` 后与 `APP_VERSION` 比对，**必须一致**。tag 只在本地，不 push。
+3. **本机已装发行版**：以部署目录中的 **版本清单**（`RELEASE_MANIFEST.json`）为准；与本机包库里该版本声明不一致时，版本检测按异常/非精确状态呈现——**不要**把 git tag 当作已装权威。
+4. **只导入正式版本**：预发布版本不进 `release/<version>/` 的正式目录；`<version>` 必须是 `major.minor.patch`。
+5. **一次导入 = 一次可回滚点**：回滚 = 对更旧的已导入版本再做一次 Apply Update。数据库迁移不可逆，降级前必须确认。
 
 
 
@@ -58,14 +59,13 @@ ADR 0010（本机路径 `docs/adr/0010-github-release-update-job.md`，git check
 
 - [ ] 功能在开发机验证通过；相关测试已跑
 - [ ] `config.py` 的 `APP_VERSION` 已改成即将发布的版本
-- [ ] 工作区干净（无未提交改动）；需要进 Release 的提交已 push
+- [ ] 工作区干净（无未提交改动）；需要进 Release 的改动已**本地提交**（构建按 `git archive HEAD` 打包，没提交的代码不会进包）
 - [ ] 若本次改了 `db_core/schema.py` 的表结构或索引定义：已新增 `migrations/pg/000N_*.sql`
       （**只做加成性变更**：加列带默认值 / 加索引 / 建新表），并且**已提交**。
       发行包按 `git archive HEAD` 打包，没提交的迁移脚本不会进包，PG 门店的面板就看不到它
       （那时面板会显示「本发行包内没有增量迁移脚本」，详见 `migrations/pg/README.md`）
-- [ ] 已登录 GitHub CLI：`gh auth status`（账号对仓库有写 Release 权限）
 - [ ] 发版机已装 Node/npm（Admin）、以及 KDS 构建所需工具（见 `scripts/build_kds.sh`）
-- [ ] 先跑契约校验：`./scripts/publish_release.sh --dry-run vX.Y.Z`
+- [ ] 0.10.0 最后一次在线发布才需要 `gh auth status`；纯本地构建不需要 gh / GitHub token
 
 
 
@@ -74,13 +74,18 @@ ADR 0010（本机路径 `docs/adr/0010-github-release-update-job.md`，git check
 在**干净**仓库根目录：
 
 ```bash
-# 1) 确认版本已写入 config.py，例如 APP_VERSION = "0.2.0"
+# 1) 确认版本已写入 config.py，例如 APP_VERSION = "0.10.1"
+# 2) 本地提交（不要 push）
+git add -A
+git commit -m "feat: ..."
 
-# 2) 干跑（不构建、不打 tag、不调 GitHub）
-./scripts/publish_release.sh --dry-run v0.2.0
+# 3) 本地构建：Admin + KDS → 发行包 + SHA256SUMS + build-info.json
+./scripts/build_release.sh
 
-# 3) 正式发布：构建 Admin + KDS → 打发行包 → 打 annotated tag → gh release create
-./scripts/publish_release.sh v0.2.0
+# 4) 产物
+ls -lh release/0.10.1/
+# release/0.10.1/luyun-release-bundle-0.10.1.tar.gz
+# release/0.10.1/SHA256SUMS
 ```
 
 脚本会：
@@ -89,45 +94,82 @@ ADR 0010（本机路径 `docs/adr/0010-github-release-update-job.md`，git check
 2. `admin-web`: `npm ci && npm run build`
 3. `./scripts/build_kds.sh`
 4. 校验 Admin/KDS 均产出 PWA Service Worker、manifest 与图标
-5. 打包并上传发行包与校验材料（见下节）
-6. 在当前 HEAD 打 tag（若 tag 已存在则必须已指向同一 HEAD）
-7. `gh release create`（`--generate-notes`）
+5. `git archive HEAD` 取应用树，覆盖预构建 Admin/KDS，写 `RELEASE_MANIFEST.json`
+6. 打出版本化发行包、`SHA256SUMS`、`build-info.json`
+7. 不 push、不打 tag、不调用 `gh`
 
-发布成功后，在 GitHub 仓库 Releases 页确认该 tag 下有发行包附件。
+需要打本地 tag 时自行执行（这是可选的「可回滚点」标记，不影响包内容）：
+
+```bash
+git tag -a v0.10.1 -m "Release v0.10.1"
+```
+
+**0.10.0 的一次性例外：** 把线上实例从旧版本升到 0.10.0 仍走 GitHub 旧通道。那一次用 `scripts/publish_release.sh v0.10.0`（会构建、打 tag、push、`gh release create`）；脚本复用同一套构建库，产物仍在 `release/0.10.0/`。本次完成后不再使用该脚本。
 
 ### 2.4 发行包附件契约（必须满足）
 
-详见 [`release-asset-layout.md`](./release-asset-layout.md)。摘要：
+详见 [`release-asset-layout.md`](./release-asset-layout.md)。本地导入摘要：
 
 
-| 附件名 | 角色 |
+| 文件 | 角色 |
 | --- | --- |
-| `luyun-release-bundle.tar.gz` | **发行包**：应用树 + 预构建 Admin/KDS + `RELEASE_MANIFEST.json` |
-| `SHA256SUMS` | 发行包硬校验 sidecar（校验失败则不得激活） |
-| `install.sh` | `curl\|bash` 引导入口（同 `scripts/curl_install.sh`，内嵌 repo/tag） |
+| `release/<version>/luyun-release-bundle-<version>.tar.gz` | **发行包**：应用树 + 预构建 Admin/KDS + `RELEASE_MANIFEST.json`；网页导入选它 |
+| `release/<version>/SHA256SUMS` | 发行包硬校验 sidecar（必须与包同目录上传；校验失败不得进入可用列表） |
+| `release/<version>/build-info.json` | 本机构建记录；不用上传 |
+| `install.sh` / `github/` | 仅 0.10.0 最后一次 GitHub 桥接使用；0.10.1 移除 |
 
 
 - 归档是**目录内容**的 tar.gz（不是外包一层同名文件夹）。  
 - 解压后至少存在：`RELEASE_MANIFEST.json`、`admin-web/dist/index.html`、`public/kds/index.html`、`public/kds/assets/`、`requirements.txt`。  
 - 新发行包还会包含 Admin/KDS 各自的 `sw.js`、manifest 与 PWA 图标；发版脚本要求它们存在。更新器仍接受不含 PWA 的旧发行包，以保留回滚能力。
-- 缺发行包或校验材料时，Update Job / Bootstrap **必须失败**，不得半截装 UI。  
-- 运行实例**禁止**用「在店内重新 build」代替下载发行包。  
-- **已退役**：分拆的 `admin-web-dist.tar.gz` / `kds-dist.tar.gz` + git checkout **不再是**店内装机/升级路径（ADR 0010，已被 0011 取代）。
+- 缺发行包或校验材料时，导入 / Update Job **必须失败**，不得半截装 UI。
+- 运行实例**禁止**用「在店内重新 build」代替导入发行包。
+- **已退役**：分拆的 `admin-web-dist.tar.gz` / `kds-dist.tar.gz` + git checkout **不再是**店内装机/升级路径（ADR 0010；ADR 0011 的 GitHub 通道现也已被 ADR 0175 取代）。
 
 
 
 ### 2.5 禁止事项（发版）
 
-- 不把未打 tag 的 branch tip 当店内可升级目标  
+- 不把未构建、未校验的 branch tip 当店内可升级目标
 - 不把 `admin-web/dist`、`public/kds` 当日常提交进 git 的交付方式（交付走发行包）  
 - 不在店内机器上为日常升级执行 `npm run build` / `build_kds.sh`  
-- 不把 `GITHUB_RELEASES_TOKEN`、`deploy/env.production`、`data/credentials.enc`、旧 Deploy Key 私钥提交进仓库
+- 不把 `GITHUB_RELEASES_TOKEN`（0.10.0 桥接期）、`deploy/env.production`、`data/credentials.enc`、旧 Deploy Key 私钥提交进仓库；本地包库在 `data/` 下，天然不进 Git
 
 
 
 ### 2.6 发版后通知店内
 
-告知管理员：新正式 Release tag（如 `v0.2.0`）已发布 → 登录后台 → `/settings` →「系统更新」→ 版本检测（含更新环境自检）→ 应用更新。
+告知管理员：新版本（如 `0.10.1`）已在发版机构建 → 把 `release/0.10.1/` 下的**版本化包 + SHA256SUMS** 交给管理员 → 登录后台 → `/settings` →「系统更新」→「本机发行包（离线导入）」上传 → 应用更新。
+
+### 2.7 断开 Git 远端（只在线上 0.10.0 确认健康后做）
+
+0.10.0 是最后一次从 GitHub 发布的桥接版本。**先**让线上实例通过旧通道更到
+`v0.10.0`，并在「系统更新」页确认版本号、作业 `succeeded`、`/api/healthz` 正常；
+**再**在发版机执行下面的命令。顺序不能反：远端删早了，0.10.0 就推不上去。
+
+```bash
+# 1) 检查：当前有哪些远端、哪些分支还跟踪 origin
+git remote -v
+git for-each-ref --format='%(refname:short) %(upstream:short)' refs/heads \
+  | awk '$2 ~ /^origin\// {print $1}'
+
+# 2) 先取消所有本地分支对 origin 的 upstream（main / feat/hygiene 等）
+git for-each-ref --format='%(refname:short) %(upstream:short)' refs/heads \
+  | awk '$2 ~ /^origin\// {print $1}' \
+  | while IFS= read -r branch; do git branch --unset-upstream "$branch"; done
+
+# 3) 删除远端配置（只删本地仓库里的 remote；不会删除 GitHub 上的仓库）
+git remote remove origin
+
+# 4) 验收：应输出空；git push 应报 "No configured push destination"
+git remote -v
+git config --get-regexp '^remote\.' || true
+git push
+```
+
+结果：`git remote -v` 无输出，`git push` 没有可推送的目标；本地 commit、分支、tag
+与历史全部保留。**不要**为了「删干净」执行 `git tag -d`、`git branch -D` 或改写历史。
+若以后误加了远端，重复第 2、3 步即可，不需要重建仓库。
 
 ---
 
@@ -135,19 +177,21 @@ ADR 0010（本机路径 `docs/adr/0010-github-release-update-job.md`，git check
 
 ## 3. 店内凭据（一次性准备）
 
-仓库为**公开仓**。装机与日常升级默认**匿名**访问 GitHub Releases（**不需要 Deploy Key / 店内 `.git` / 强制 PAT**）。
+本地构建 + Admin 导入**不需要任何 GitHub 凭据**，也不需要店内 `.git` / Deploy Key。
+
+只有 0.10.0 的一次性在线桥接（以及尚未改造的全新机器 Bootstrap）仍需要访问 GitHub Releases；0.10.1 起日常升级不再访问 GitHub。
 
 
 | 项 | 用途 | 落盘位置 |
 | --- | --- | --- |
-| 仓库名 | 固定在 `config.py`（默认 `YKevin0x61/luyun`） | Bootstrap 可能写入 `deploy/env.production` 的 `GITHUB_REPO` |
-| **可选**只读 PAT | 仅在 API 限流时提高额度 | `GITHUB_RELEASES_TOKEN`（env）或 `/settings` →「系统更新」→「GitHub 连接」（`data/github_release.enc`） |
+| 本机包库目录 | 保存已导入发行包；默认 `<部署目录>/data/release_bundles/` | `RELEASE_LOCAL_STORE_DIR`（可选） |
+| **可选**只读 PAT | 仅 0.10.0 桥接期/全新机器 Bootstrap 访问 GitHub；API 限流时提高额度 | `GITHUB_RELEASES_TOKEN`（env）或 `/settings` →「系统更新」→「GitHub 连接」（`data/github_release.enc`） |
 
 
-公开仓装机不必创建 PAT。若日后需要 Token：权限收窄到本仓库 Contents/Metadata（及下载发行包等）只读即可；在管理后台更换后**无需重启**。  
+本地导入路径不需要 PAT；0.10.0 桥接期若需要 Token，权限收窄到本仓库 Contents/Metadata 只读即可；在管理后台更换后**无需重启**。
 示例字段说明见 `deploy/env.production.example`。
 
-若机器上仍留有旧的 `secrets/github_deploy_key` / `GIT_SSH_COMMAND` / 已无用的 PAT，可忽略或手工清理；新 Bootstrap / 新 Update Job 路径不再依赖它们。
+若机器上仍留有旧的 `secrets/github_deploy_key` / `GIT_SSH_COMMAND` / PAT，0.10.1 之后可手工清理；本地导入与 Update Job 不依赖它们。
 
 ---
 
@@ -167,6 +211,8 @@ PostgreSQL（ADR 0089，唯一数据后端）与 **Redis**（ADR 0090，realtime
 **没配这一项应用启动即失败**。细节见 [`deploy/README.md`](../deploy/README.md) 10.1.1。
 
 **做到**：从选定正式 Release 下载并硬校验**同款发行包**、解压到部署目录、venv + Playwright、版本清单就位、`luyun` + `luyun-update` 单元已 enable（脚本默认不替你 start 主服务，以结束时打印为准）。
+
+> 这一段描述的是 **0.10.0 及以前的 GitHub Bootstrap**。全新机器的离线安装（从本机 U 盘/目录导入）尚未实现，本版只要求已有实例通过 Admin 导入升级；详见 ADR 0175 的「后果」。
 
 **不做**：装 PostgreSQL / Redis 本身（Ubuntu 走 `deploy/enable_postgres.sh` 或 §10.3 手工步骤）、反代 / TLS / 域名、POS 凭据填写、日常冷备 timer 启用、装 Node、Deploy Key、git clone。
 
@@ -228,7 +274,7 @@ luyun-install() {
    systemctl status luyun
    curl -s http://127.0.0.1:8000/api/healthz
   ```
-4. **首次初始化**：浏览器打开 `/login` 建管理员账号（**初始化只在这里**）；登录后到系统配置页 `/settings` 填 POS 凭据；同一页「系统更新」可做版本检测 / 更新环境自检（公开仓无需 PAT）。
+4. **首次初始化**：浏览器打开 `/login` 建管理员账号（**初始化只在这里**）；登录后到系统配置页 `/settings` 填 POS 凭据；同一页「系统更新」可做版本检测 / 更新环境自检。
 5. **（建议）** 启用每日冷备 timer：`deploy/README.md` 备份章节。
 
 
@@ -238,7 +284,7 @@ luyun-install() {
 - [ ] `systemctl is-active luyun` 为 active  
 - [ ] `curl -s http://127.0.0.1:8000/api/system/health` 正常  
 - [ ] 经域名可打开管理后台并登录  
-- [ ] `/settings`「系统更新」能列出远端正式 Release，且更新环境自检可读（公开仓匿名即可）  
+- [ ] `/settings`「系统更新」能打开「本机发行包」面板；全新机器仍走 0.10.0 的 GitHub Bootstrap，离线安装留待后续设计
 - [ ] KDS `/kds` 可打开  
 - [ ] POS 凭据配置后采集循环无鉴权错误（按营业时段）  
 
@@ -253,22 +299,25 @@ luyun-install() {
 ### 5.1 标准路径（唯一推荐）
 
 ```text
-开发者 publish_release（产出发行包 + SHA256SUMS + install.sh）
+发版机：本地提交 → scripts/build_release.sh（产出 release/<version>/ 版本化包 + SHA256SUMS）
         ↓
-管理员登录 → /settings →「系统更新」
+人工把两个文件交给管理员 → /settings →「系统更新」→「本机发行包（离线导入）」
         ↓
-版本检测（本机版本清单 / 可用列表 / 是否有更新）
-        + 更新环境自检（红绿灯：重启能力、凭据、进行中作业、脏树等）
+上传 → 服务端硬校验（SHA256 / manifest / 包根 / PWA / 路径安全）
+        ↓
+版本表出现该版本；管理员点「应用更新」
+        ↓
+更新环境自检（红绿灯：重启能力、磁盘、进行中作业、脏树等；本地包不要求 GitHub 凭据）
         ↓
 仅通过更新环境自检的运行实例可应用更新；自检不通过则隐藏/禁用应用更新（脏树仅可在明确确认丢弃本地改动后继续）
         ↓
-选择目标正式 Release（可新可旧）→ 确认
+确认版本 / commit / SHA256 / 大小 / 当前版本，输入目标版本号
         ↓
 若营业高峰：警告，需勾选覆盖后继续
         ↓
 Apply Update（Web 只写意图；systemd：`systemctl start --no-block luyun-update`；Docker：后台跑 `scripts/run_update_job.py`）
         ↓
-Update Job：备份（来由「更新作业前」）→ 下载/校验发行包 → 旁路解压并原子切换 → 条件 pip → 应用待执行迁移（ADR 0096）→ 重启（systemd：`luyun`；Docker：`docker.sock` 重启容器）
+Update Job：备份（来由「更新作业前」）→ 从本机包库读取/硬校验发行包 → 旁路解压并原子切换 → 条件 pip → 应用待执行迁移（ADR 0096）→ 重启（systemd：`luyun`；Docker：`docker.sock` 重启容器）
         ↓
 作业进入「已切换、重启中」（`restarting`），**不直接落成功**
         ↓
@@ -318,7 +367,7 @@ Update Job：备份（来由「更新作业前」）→ 下载/校验发行包 �
 
 版本检测会给出能否应用更新的只读结论（红/绿灯），例如：
 
-- 可访问 GitHub Releases（公开仓无需 PAT）、能列出正式 Release 并下载发行包  
+- 本机发行包库可读、目标版本目录完整、`SHA256SUMS` 与包匹配（本地应用**不要求** GitHub 凭据/网络）
 - 具备重启能力（systemd 路径，或 Docker 模式下的 socket + 容器名）  
 - 无进行中的更新作业  
 - 部署树默认须干净；脏树默认红灯，仅管理员明确确认丢弃本地改动后方可 Apply  
@@ -336,7 +385,7 @@ Update Job：备份（来由「更新作业前」）→ 下载/校验发行包 �
 | --- | --- |
 | `queued` | 已记录意图，oneshot / Docker 旁路作业待跑或刚启动 |
 | `backing_up` | **强制备份**；失败则**不**改动线上应用树 |
-| `fetching_bundle` | 下载 `luyun-release-bundle.tar.gz` + `SHA256SUMS` 并硬校验 |
+| `fetching_bundle` | 本地来源：从本机包库取 `luyun-release-bundle-<version>.tar.gz` + `SHA256SUMS` 并硬校验（0.10.0 旧通道才是下载） |
 | `installing` | 旁路解压、保留上一版目录后原子切换；不覆盖店内 `data/` / 凭据 |
 | `syncing_deps` | 仅当版本清单 `requirements_fingerprint` 变化时 pip；否则跳过 |
 | `applying_migrations` | 用**新树自己的**入口应用待执行迁移（`scripts/apply_db_migrations.py`，ADR 0096）；没有待应用项时跳过，失败则作业失败并回滚代码树 |
@@ -356,7 +405,7 @@ Update Job：备份（来由「更新作业前」）→ 下载/校验发行包 �
 
 | 类型 | 做法 |
 | --- | --- |
-| **版本回滚** | 「系统更新」对更旧正式 Release 再 Apply Update 一次（再装该版发行包）。作业未健康时页面直接提供「回到上一版本」入口，只是预填 `previous_ref`，仍走同一套预检与应用更新流程 |
+| **版本回滚** | 「系统更新」对本机包库里更旧的已导入版本再 Apply Update 一次（重新使用该版发行包）。作业未健康时页面直接提供「回到上一版本」入口，只是预填 `previous_ref`，仍走同一套预检与应用更新流程。数据库迁移不可逆：降级前必须确认没有依赖新 schema 的数据 |
 | **数据回滚** | 「备份中心 → 恢复」选一个本机回滚快照或导出备份（覆盖导入会先自动建一份来由「回滚前」/「覆盖导入前」的前置快照）；手工路径是把归档内的 `app.pgdump` 走 `pg_restore`、凭据文件覆盖回 `data/`（见 `deploy/backup.sh` 与 `deploy/README.md` §10.4）。没有「把后端改回 sqlite」这种回滚 |
 | **服务起不来时的回滚** | 页面打不开就没有「回到上一版本」可点：先按 §5.7 把主服务救起来（`reset-failed` + 判因），确实要退回旧版本再按 §5.7 在 SSH 上换回 `<deploy>.prev` |
 
@@ -375,7 +424,7 @@ Update Job：备份（来由「更新作业前」）→ 下载/校验发行包 �
 
 - SSH 上生产机 `git pull` 主分支后当升级  
 - 在生产机 `npm ci && npm run build` / `build_kds.sh`  
-- 手工改代码不打 Release 却指望后台 Version Check 识别为正式发行版  
+- 手工改生产机代码、不构建不导入，却指望后台 Version Check 识别为新版本
 - 指望以 `docker pull` 镜像作为本产品的标准升级路径  
 
 应急 SSH 仅用于 Admin 不可用时的排障；恢复后仍应回到发行包 +「系统更新」。
@@ -454,9 +503,10 @@ restart policy 决定，排查用
 
 | 场景 | 入口 | 产出 |
 | --- | --- | --- |
-| 发新版本 | 开发机 `scripts/publish_release.sh vX.Y.Z` | GitHub Release + 发行包 + `SHA256SUMS` + `install.sh` |
-| 新机器 | `curl …/install.sh \| sudo -E bash` + 人工反代/env/POS | 可启动的运行实例（版本清单已落盘） |
-| 店内升级/软件回滚 | `/settings` →「系统更新」 | Update Job 切到目标发行版；重启后由管理后台完成健康确认 |
+| 发新版本 | 发版机 `scripts/build_release.sh` | `release/<version>/`：版本化发行包 + `SHA256SUMS` + `build-info.json` |
+| 上传版本 | `/settings` →「系统更新」→「本机发行包（离线导入）」 | 包进入本机包库，出现在版本表；不立即安装 |
+| 新机器（0.10.0 桥接） | `curl …/install.sh \| sudo -E bash` + 人工反代/env/POS | 可启动的运行实例（版本清单已落盘）；离线安装待后续设计 |
+| 店内升级/软件回滚 | `/settings` →「系统更新」→ 选择已导入版本 → 应用 | Update Job 切到目标发行版；重启后由管理后台完成健康确认 |
 | 看进度/失败 | 同页轮询；或 `data/update_job.*` / `journalctl -u luyun-update` | 阶段与错误信息；最近若干次结果见「更新历史」 |
 | 数据回滚 | `/settings` →「备份中心」→ 恢复 | 先建前置快照，再按内容类别恢复 |
 | 日常数据冷备 | `deploy/backup.sh` 或 backup timer | `backups/<timestamp>/luyun_cold_backup.tar` + `backups/cold_backup_status.json` |
@@ -476,13 +526,16 @@ restart policy 决定，排查用
 
 | 路径 | 用途 |
 | --- | --- |
-| `docs/adr/0011-release-bundle-update.md` | **现行**架构决策（发行包交付） |
+| `docs/adr/0175-local-release-bundle-import.md` | **现行**架构决策（本地构建 + Admin 导入） |
+| `docs/adr/0011-release-bundle-update.md` | 已被 0175 取代：GitHub 唯一来源；保留为发行包内核的历史契约 |
 | `docs/adr/0010-github-release-update-job.md` | 已取代：旧 git + 分拆前端资产决策（仅历史） |
-| `docs/release-asset-layout.md` | 发行包附件契约 |
+| `docs/release-asset-layout.md` | 本地发行包布局、导入校验与旧通道对照契约 |
 | `deploy/README.md` | 反代、备份、手工对照、约束 |
-| `deploy/env.production.example` | 生产环境变量模板（含 GitHub Release 凭据） |
+| `deploy/env.production.example` | 生产环境变量模板（含本机包库配置；GitHub 凭据仅桥接期） |
 | `deploy/luyun.service` / `luyun-update.service` | 主服务 / 更新作业 |
-| `scripts/publish_release.sh` | 发版（发行包 + 校验 + `install.sh`） |
+| `scripts/build_release.sh` | **本地构建**（发行包 + 校验 + build-info；不 push/tag/gh） |
+| `scripts/release_build_lib.sh` | 本地构建与 0.10.0 桥接共用的构建/打包逻辑 |
+| `scripts/publish_release.sh` | 仅 0.10.0 最后一次 GitHub 发布；之后退役 |
 | `scripts/curl_install.sh` / Release `install.sh` | `curl\|bash` 一键入口 |
 | `scripts/bootstrap_install.sh` | 引导安装本体 |
 | `scripts/run_update_job.py` | Update Job 执行体 |
@@ -497,8 +550,14 @@ restart policy 决定，排查用
 
 ```bash
 # —— 开发机发版 ——
-./scripts/publish_release.sh --dry-run v0.2.0
-./scripts/publish_release.sh v0.2.0
+git add -A && git commit -m "feat: ..."
+./scripts/build_release.sh
+ls -lh release/0.10.1/
+git tag -a v0.10.1 -m "Release v0.10.1"   # 可选，仅本地
+
+# —— 0.10.0 最后一次在线桥接（仅一次）——
+./scripts/publish_release.sh --dry-run v0.10.0
+./scripts/publish_release.sh v0.10.0
 
 # —— 新机器（一键，默认最新正式版；公开仓无需 PAT）——
 curl -fsSL \
@@ -511,7 +570,8 @@ cp deploy/.env.docker.example deploy/.env.docker
 ./scripts/docker_up.sh
 
 # —— 店内升级 ——
-# 浏览器: https://<域名>/settings → 系统更新
+# 浏览器: https://<域名>/settings → 系统更新 → 本机发行包（离线导入）
+#   上传 release/<version>/luyun-release-bundle-<version>.tar.gz + SHA256SUMS
 
 # —— 排障 ——
 journalctl -u luyun -n 100 --no-pager
