@@ -124,13 +124,13 @@ class BackupImportStagingTest(unittest.TestCase):
         credentials_store._cache = _sample_bundle()
         self.addCleanup(setattr, credentials_store, "_cache", saved_cache)
         blob = backup_service.build_backup(
-            "pass1234",
+            "pass123456789",
             include_runtime=True,
             runtime_data={"poll_min_seconds": 5},
             include_app_db=False,
             app_version="test",
         )
-        parsed = backup_service.parse_backup(blob, "pass1234")
+        parsed = backup_service.parse_backup(blob, "pass123456789")
         token = backup_import_staging.create_staging("session-a", parsed)
         loaded = backup_import_staging.consume_staging(token, "session-a")
         self.assertEqual(loaded["meta"]["version"], 3)

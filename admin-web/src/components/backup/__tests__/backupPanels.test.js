@@ -132,7 +132,7 @@ describe('数据节（DataSection）备份中心接线契约', () => {
     expect(src).toContain('deploy/README.md')
     expect(src).toContain('第10.4节')
     // 面板顶部说明按形态切换：PG 下要写明业务数据是整库快照
-    expect(src).toContain('业务数据与两类卫生照片')
+    expect(src).toContain('与三类卫生照片')
     expect(src).toContain('业务数据（PostgreSQL整库快照）')
   })
 
@@ -260,6 +260,26 @@ describe('校验说明去重（F-01）：本组共有的只在分组级说一次
     // 共有那段仍只在分组级；独有那条没有被吸进折叠
     expect(occurrences(wrapper.text(), PG_SHARED)).toBe(1)
     expect(groupEl(wrapper, '本机回滚快照').find('.points__shared').text()).not.toContain(UNIQUE)
+  })
+
+  it('无法识别的目录只展示占用与原因，不提供删除/回滚入口', () => {
+    const wrapper = mountList({
+      points: [snapshot('20260928_105924')],
+      unknownDirs: [{
+        name: '手工放的旧备份',
+        path: '/data/snapshots/手工放的旧备份',
+        size_bytes: 2048,
+        size_unknown: false,
+        reason: '目录名不符合快照格式（应为 YYYYMMDD_HHMMSS）',
+      }],
+    })
+
+    const box = groupEl(wrapper, '本机回滚快照').find('.points__unknown')
+    expect(box.exists()).toBe(true)
+    expect(box.text()).toContain('手工放的旧备份')
+    expect(box.text()).toContain('2.0 KB')
+    expect(box.text()).toContain('不提供删除')
+    expect(box.findAll('button')).toHaveLength(0)
   })
 
   it('只有空白差异的消息算同一条（按空白规范化后比较）', () => {

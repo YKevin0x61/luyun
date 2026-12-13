@@ -23,7 +23,9 @@ import {
   cleanupDeleteSummary,
 } from '../utils/backupPoints'
 
-const BACKUP_PASSPHRASE_MIN_LENGTH = 6
+// 与后端 credentials_store.BACKUP_PASSPHRASE_MIN_LENGTH 保持一致：口令太短时，
+// 一份含整库与凭据的离线包被离线爆破的成本太低，200k 轮 PBKDF2 也救不回来。
+const BACKUP_PASSPHRASE_MIN_LENGTH = 12
 
 /**
  * 从备份点里取回滚要用的快照时间戳。
@@ -83,11 +85,12 @@ export function useBackupCenter({ showAlert, clearAlert, router, onAfterRollback
     passphrase2: '',
     include_runtime: false,
     include_app_db: true,
-    include_recipes: true,
     include_standard_photos: true,
     include_other_photos: true,
     include_wastage_photos: true,
     include_scraper_state: true,
+    // 整库导出会把管理员密码哈希 / 会话标识一起搬走：必须显式勾选确认。
+    acknowledge_auth_columns: false,
   })
   const exporting = ref(false)
   const exportBtnLabel = computed(() => (exporting.value ? '导出中…' : '生成并下载备份'))
@@ -96,6 +99,12 @@ export function useBackupCenter({ showAlert, clearAlert, router, onAfterRollback
    * pg_dump + 归档 + 加密，同步请求期间界面上什么都没有，用户只会以为按钮没反应。
    */
   const exportJob = ref(null)
+  /** 当前运行中的导出任务 id；取消按钮与超时提示都靠它。 */
+  const activeExportJobId = ref(null)
+  const exportCancelRequested = ref(false)
+  const canCancelExport = computed(
+    () => exporting.value && !!activeExportJobId.value && !exportCancelRequested.value,
+  )
   const exportStageText = computed(() =>
     exportStageLabel(
       exportJob.value?.stage || '',
@@ -119,9 +128,16 @@ export function useBackupCenter({ showAlert, clearAlert, router, onAfterRollback
       exportJob.value?.unit || 'count',
     ),
   )
-  /** 业务数据不可导出时不再算大负载，配方仍然是。 */
+  /** 业务数据（整库快照，含配方表）是唯一的大负载来源。 */
   const exportHasLargePayload = computed(
-    () => (exportAppDbSupported.value && exportForm.include_app_db) || exportForm.include_recipes,
+    () => exportAppDbSupported.value && exportForm.include_app_db,
+  )
+  /** 勾了业务数据才需要确认认证列；取消业务数据时确认项随之消失。 */
+  const exportAuthAckRequired = computed(
+    () => exportAppDbSupported.value && exportForm.include_app_db,
+  )
+  const exportAuthAckMissing = computed(
+    () => exportAuthAckRequired.value && !exportForm.acknowledge_auth_columns,
   )
 
   /** PG 门店不允许把业务数据打进导出包：每次拿到能力位后都强制关掉该项。 */
@@ -137,6 +153,8 @@ export function useBackupCenter({ showAlert, clearAlert, router, onAfterRollback
   async function waitForExportJob(jobId, intervalMs = EXPORT_POLL_INTERVAL_MS) {
     const deadline = Date.now() + EXPORT_JOB_TIMEOUT_MS
     for (;;) {
+      // 用户点过「取消导出」：立即结束轮询，不再等后端下一次状态
+      if (exportCancelRequested.value) throw new Error('导出已取消')
       const state = await api.get(`/api/backup/export/jobs/${jobId}`, null, null, 'no-store')
       exportJob.value = state
       if (state?.state === 'failed') throw new Error(state.error || '导出失败')
@@ -162,7 +180,13 @@ export function useBackupCenter({ showAlert, clearAlert, router, onAfterRollback
       showAlert('error', '两次输入的口令不一致')
       return
     }
+    if (exportAuthAckMissing.value) {
+      showAlert('error', '请先勾选确认：整库导出包含管理员密码哈希与会话标识')
+      return
+    }
     exporting.value = true
+    exportCancelRequested.value = false
+    activeExportJobId.value = null
     exportJob.value = { state: 'running', stage: 'collecting', done: 0, total: 0 }
     try {
       // 兜底：表单被改回 true 也不允许在 PG 下带 include_app_db: true。
@@ -172,14 +196,16 @@ export function useBackupCenter({ showAlert, clearAlert, router, onAfterRollback
         passphrase: exportForm.passphrase,
         include_runtime: exportForm.include_runtime,
         include_app_db: includeAppDb,
-        include_recipes: exportForm.include_recipes,
         include_standard_photos: exportForm.include_standard_photos,
         include_other_photos: exportForm.include_other_photos,
         include_wastage_photos: exportForm.include_wastage_photos,
         include_scraper_state: exportForm.include_scraper_state,
+        acknowledge_auth_columns: exportAuthAckRequired.value
+          && exportForm.acknowledge_auth_columns,
       })
       const jobId = started?.job_id
       if (!jobId) throw new Error('导出任务创建失败')
+      activeExportJobId.value = jobId
       // 打包在服务端后台跑：这里按 stage/done/total 把进度显示出来，打完才下载。
       const state = await waitForExportJob(jobId)
       // 原生下载：整包交给浏览器流式落盘（下载进度由浏览器自己的下载列表给，
@@ -197,10 +223,30 @@ export function useBackupCenter({ showAlert, clearAlert, router, onAfterRollback
       // 导出同时在本机登记一条导出备份点，列表与健康结论都需要刷新。
       await Promise.all([loadPoints(), loadHealth()])
     } catch (err) {
-      showAlert('error', '导出失败：' + err.message)
+      if (err?.message === '导出已取消') {
+        showAlert('info', '已取消导出；后台打包会在当前步骤结束后停止')
+      } else {
+        showAlert('error', '导出失败：' + err.message)
+      }
     } finally {
       exporting.value = false
       exportJob.value = null
+      activeExportJobId.value = null
+      exportCancelRequested.value = false
+    }
+  }
+
+  /** 取消运行中的导出任务；后端已结束（404）时静默，让轮询自己收尾。 */
+  async function cancelExport() {
+    const jobId = activeExportJobId.value
+    if (!jobId || exportCancelRequested.value) return
+    try {
+      await api.post(`/api/backup/export/jobs/${jobId}/cancel`, {})
+      exportCancelRequested.value = true
+    } catch (err) {
+      if (!String(err?.message || '').includes('不存在或已过期')) {
+        showAlert('error', '取消导出失败：' + err.message)
+      }
     }
   }
 
@@ -316,6 +362,8 @@ export function useBackupCenter({ showAlert, clearAlert, router, onAfterRollback
   const notBackedUp = ref([])
   const mediumLabels = ref({})
   const mediumPurposes = ref({})
+  /** 快照根目录下名字不合规的目录：只读展示，不进可恢复清单。 */
+  const unknownDirs = ref([])
 
   const snapshotPoints = computed(() =>
     points.value.filter((p) => p.medium === 'local_snapshot'))
@@ -336,6 +384,7 @@ export function useBackupCenter({ showAlert, clearAlert, router, onAfterRollback
       notBackedUp.value = Array.isArray(data?.not_backed_up) ? data.not_backed_up : []
       mediumLabels.value = data?.medium_labels || {}
       mediumPurposes.value = data?.medium_purposes || {}
+      unknownDirs.value = Array.isArray(data?.unknown_dirs) ? data.unknown_dirs : []
       dbBackend.value = typeof data?.backend === 'string' ? data.backend : ''
       exportAppDbSupported.value = data?.export_app_db_supported !== false
       appDbExportFormat.value = data?.app_db_export_format === 'pgdump' ? 'pgdump' : 'sqlite'
@@ -346,6 +395,7 @@ export function useBackupCenter({ showAlert, clearAlert, router, onAfterRollback
       pointsError.value = err.message || '加载失败'
       points.value = []
       notBackedUp.value = []
+      unknownDirs.value = []
     } finally {
       pointsLoading.value = false
     }
@@ -749,7 +799,25 @@ export function useBackupCenter({ showAlert, clearAlert, router, onAfterRollback
         return
       }
       if (err.status === 409 && detail && detail.reason === 'photo_mismatch') {
-        showAlert('error', detail.message || '备份缺少当前数据引用的照片，请确认后强制继续')
+        // 预览时可能还没有差异（数据在预览之后才变化），这里把服务端的最新
+        // 结论合并回预览，forceRequired 才会重新计算、页面上出现强制继续勾选。
+        if (importPreview.value) {
+          importPreview.value = {
+            ...importPreview.value,
+            requires_force: true,
+            validation: {
+              ...(importPreview.value.validation || {}),
+              cross_point: detail.cross_point || importPreview.value.validation?.cross_point,
+            },
+          }
+        }
+        // 强制继续必须是一次新的显式确认：之前勾过也重新勾。
+        forceContinue.value = false
+        showAlert(
+          'error',
+          (detail.message || '备份缺少当前数据引用的照片，请确认后强制继续')
+            + ' 已刷新「强制继续」选项，勾选后再点一次确认恢复。',
+        )
         return
       }
       showAlert('error', '恢复失败：' + err.message)
@@ -1169,7 +1237,11 @@ export function useBackupCenter({ showAlert, clearAlert, router, onAfterRollback
     exportPercent,
     exportIndeterminate,
     exportHasLargePayload,
+    exportAuthAckRequired,
+    exportAuthAckMissing,
     onExportBackup,
+    canCancelExport,
+    cancelExport,
     // 备份健康
     health,
     healthLoading,
@@ -1183,6 +1255,7 @@ export function useBackupCenter({ showAlert, clearAlert, router, onAfterRollback
     pointsError,
     loadPoints,
     notBackedUp,
+    unknownDirs,
     backupTableGroups,
     backupTableTotal,
     backupTablePresentCount,

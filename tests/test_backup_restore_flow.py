@@ -109,7 +109,7 @@ class RestoreFlowTest(unittest.IsolatedAsyncioTestCase):
             members[f"photos/other/{name}"] = b"photo-" + name.encode()
 
         blob = backup_service.build_backup(
-            "pass1234",
+            "pass123456789",
             include_runtime=False,
             runtime_data=None,
             include_app_db=True,
@@ -120,7 +120,7 @@ class RestoreFlowTest(unittest.IsolatedAsyncioTestCase):
             photo_manifest=manifest,
             app_version="0.1.0",
         )
-        return backup_service.parse_backup(blob, "pass1234")
+        return backup_service.parse_backup(blob, "pass123456789")
 
     async def _apply(self, parsed, **overrides):
         kwargs = dict(
@@ -174,7 +174,7 @@ class RestoreFlowTest(unittest.IsolatedAsyncioTestCase):
         bills_path.write_text(json.dumps(bills_payload), encoding="utf-8")
 
         blob = backup_service.build_backup(
-            "pass1234",
+            "pass123456789",
             include_runtime=False,
             runtime_data=None,
             include_app_db=True,
@@ -182,7 +182,7 @@ class RestoreFlowTest(unittest.IsolatedAsyncioTestCase):
             include_scraper_state=True,
             app_version="0.1.0",
         )
-        parsed = backup_service.parse_backup(blob, "pass1234")
+        parsed = backup_service.parse_backup(blob, "pass123456789")
         self.assertEqual(parsed["run_state"]["table_state"], state_payload)
         self.assertTrue(parsed["meta"]["includes"]["scraper_state"])
 
@@ -219,7 +219,7 @@ class RestoreFlowTest(unittest.IsolatedAsyncioTestCase):
             },
         }
         blob = backup_service.build_backup(
-            "pass1234",
+            "pass123456789",
             include_runtime=False,
             runtime_data=None,
             include_app_db=True,
@@ -231,7 +231,7 @@ class RestoreFlowTest(unittest.IsolatedAsyncioTestCase):
             photo_manifest=manifest,
             app_version="0.1.0",
         )
-        parsed = backup_service.parse_backup(blob, "pass1234")
+        parsed = backup_service.parse_backup(blob, "pass123456789")
 
         result = await self._apply(
             parsed, apply_app_db=False, apply_wastage_photos=True
@@ -339,14 +339,14 @@ class RestoreFlowTest(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_export_without_photos_restores_and_is_flagged(self):
         await self._seed_hygiene(standard=["s1"], other=["o1"])
         blob = backup_service.build_backup(
-            "pass1234",
+            "pass123456789",
             include_runtime=False,
             runtime_data=None,
             include_app_db=True,
             app_pg_bytes=b"PGDMP-CONTENT",
             app_version="0.1.0",
         )
-        parsed = backup_service.parse_backup(blob, "pass1234")
+        parsed = backup_service.parse_backup(blob, "pass123456789")
         from api.backup import _missing_contents
 
         labels = {m["content"] for m in _missing_contents(parsed)}

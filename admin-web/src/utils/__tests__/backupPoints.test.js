@@ -83,6 +83,7 @@ const SNAPSHOT = {
   photos: {
     standard: { count: 12, missing: 2 },
     other: { count: 3, missing: 0 },
+    wastage: { count: 1, missing: 0 },
   },
   basic_check: { ok: true, messages: [] },
   recoverable: true,
@@ -103,11 +104,12 @@ describe('backupPointRow', () => {
     expect(row.recoverable).toBe(true)
   })
 
-  it('照片按「标准图 / 其它照片」固定顺序，并带出缺失引用数', () => {
+  it('照片按「标准图 / 其它照片 / 损耗照片」固定顺序，并带出缺失引用数', () => {
     const row = backupPointRow(SNAPSHOT)
-    expect(row.photoLines.map((line) => line.label)).toEqual(['标准图', '其它照片'])
+    expect(row.photoLines.map((line) => line.label)).toEqual(['标准图', '其它照片', '损耗照片'])
     expect(row.photoLines[0].text).toBe('12 张（缺失引用 2）')
     expect(row.photoLines[1].text).toBe('3 张')
+    expect(row.photoLines[2].text).toBe('1 张')
   })
 
   it('0 张且无缺失的照片分类不渲染（不与「缺少」重复）', () => {

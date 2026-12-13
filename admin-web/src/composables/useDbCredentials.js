@@ -52,7 +52,6 @@ export function useDbCredentials({ showAlert, clearAlert } = {}) {
     if (dbEnvOverride.value) {
       return '检测到环境变量被显式设置，其优先级高于 env 文件，写文件不生效；请先移除该环境变量'
     }
-    if (!dbIsPostgres.value) return '当前为 SQLite 后端，无需数据库密码'
     if (dbNoPassword.value) return '当前连接串未包含密码（本机 trust 认证等），无法在此重置'
     return ''
   })
@@ -62,6 +61,10 @@ export function useDbCredentials({ showAlert, clearAlert } = {}) {
     clearAlert?.()
     dbCredLoading.value = true
     dbCredError.value = ''
+    // 上一次重置结果只对那次请求有效；刷新连接信息时一并收起，避免旧结果
+    // 和新密码长度并排出现、看起来像刚重置过。
+    dbResetResult.show = false
+    dbResetResult.restartError = ''
     try {
       dbCred.value = await api.get('/api/admin/db-credentials')
     } catch (err) {
@@ -101,6 +104,24 @@ export function useDbCredentials({ showAlert, clearAlert } = {}) {
     dbResetConfirm.error = ''
   }
 
+  /** 重启安排在响应之后：再查几次状态，把「重启失败」从日志里捞到页面上。 */
+  async function pollRestartOutcome() {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      try {
+        const state = await api.get('/api/admin/db-credentials/restart-status', null, null, 'no-store')
+        if (state?.ok === false) {
+          dbResetResult.restartError = state.error || '自动重启失败'
+          return
+        }
+        if (state?.ok === true) return
+      } catch {
+        // 请求断开通常说明进程正在重启，页面稍后会自动重连
+        return
+      }
+    }
+  }
+
   async function dbResetSubmit() {
     if (dbResetting.value) return
     if (!dbResetConfirm.password) {
@@ -125,6 +146,7 @@ export function useDbCredentials({ showAlert, clearAlert } = {}) {
       // restart_scheduled 是新字段（重启安排在响应之后）；restart_triggered 兼容旧后端
       dbResetResult.restartTriggered = !!(data.restart_scheduled || data.restart_triggered)
       dbResetResult.restartError = data.restart_error || ''
+      if (dbResetResult.restartTriggered) void pollRestartOutcome()
       closeDbReset()
       showAlert?.('success', '数据库密码已重置，新密码已写入 env 文件')
     } catch (err) {

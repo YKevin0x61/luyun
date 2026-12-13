@@ -50,6 +50,10 @@ SNAPSHOT_KEEP = backup_retention.SNAPSHOT_KEEP_DEFAULT
 # —— 备份格式 ——
 BACKUP_MAGIC = b"LUYUNBK2"
 BACKUP_VERSION = 3
+# 归档解压后的声明总字节上限（防 tar 炸弹：256MB 的包可以声明解出几十 GB）。
+# upload 侧最多 256MB（api/backup.py 的 MAX_BACKUP_UPLOAD_BYTES），加密不压缩，
+# 所以解压后 512MB 已留足余量；再大直接拒绝，不先把成员读进内存。
+MAX_BACKUP_EXTRACTED_BYTES = 512 * 1024 * 1024
 EXPORT_DIRNAME = "backup_exports"
 SNAPSHOT_DIRNAME = "restore_snapshots"
 
@@ -134,6 +138,11 @@ COLD_STATUS_FILENAME = "cold_backup_status.json"
 COLD_ARCHIVE_NAME = "luyun_cold_backup.tar"
 COLD_MANIFEST_NAME = "manifest.json"
 COLD_CHECKSUMS_NAME = "SHA256SUMS"
+
+# 快照目录名固定为 `YYYYMMDD_HHMMSS`（见 create_restore_snapshot / 冷备入口）。
+# 列表接口只认这个形态：放错目录、手搓名字或时间戳变体一律跳过，避免把无关目录
+# 当成可恢复的备份点展示出来。
+SNAPSHOT_DIR_NAME_RE = re.compile(r"^\d{8}_\d{6}$")
 
 
 def _snapshot_root() -> Path:
@@ -1074,10 +1083,25 @@ def parse_backup(blob: bytes, passphrase: str) -> dict:
 
     try:
         header = json.loads(blob[offset:header_end].decode("utf-8"))
-        salt = base64.b64decode(header["salt"])
+        salt = base64.b64decode(header["salt"], validate=True)
         iterations = int(header["iterations"])
     except Exception:
         raise ValueError("不是有效的备份文件")
+
+    # 包内 header 是攻击者可控输入：salt 长度与迭代数都必须落在约定范围，
+    # 否则一个坏包就能把 PBKDF2 降到无保护或升到卡死单 worker。
+    if len(salt) != credentials_store.BACKUP_SALT_BYTES:
+        raise ValueError("备份文件头损坏（salt 长度不正确）")
+    if not (
+        credentials_store.BACKUP_KDF_ITERATIONS_MIN
+        <= iterations
+        <= credentials_store.BACKUP_KDF_ITERATIONS_MAX
+    ):
+        raise ValueError(
+            "备份文件头损坏（密钥迭代数超出允许范围 "
+            f"{credentials_store.BACKUP_KDF_ITERATIONS_MIN}–"
+            f"{credentials_store.BACKUP_KDF_ITERATIONS_MAX}）"
+        )
 
     token = blob[header_end:]
     key = _derive_backup_key(passphrase, salt, iterations)
@@ -1088,6 +1112,10 @@ def parse_backup(blob: bytes, passphrase: str) -> dict:
 
     tar_buffer = io.BytesIO(tar_bytes)
     with tarfile.open(fileobj=tar_buffer, mode="r") as tar:
+        # 先按成员声明大小做总量判定，再读任何成员：否则 tar 炸弹会先被读进 bytes
+        declared_bytes = sum(member.size for member in tar.getmembers())
+        if declared_bytes > MAX_BACKUP_EXTRACTED_BYTES:
+            raise ValueError("备份包解压后体积过大，拒绝处理")
         meta_bytes = _read_tar_member(tar, "meta.json")
         meta = json.loads(meta_bytes.decode("utf-8"))
         expected_sha = meta.get("sha256") or {}
@@ -1514,7 +1542,69 @@ def sweep_stale_restore_dumps(
     return removed
 
 
-async def restore_app_pg_from_bytes(db, dump_bytes: bytes) -> None:
+async def snapshot_auth_rows(db) -> Dict[str, List[dict]]:
+    """读出当前管理员账号/会话/token，供整库恢复后写回。"""
+    from db_core.schema import AUTH_PHYSICAL_TABLES
+
+    conn = getattr(db, "_conn", None)
+    if conn is None:
+        return {}
+    snapshot: Dict[str, List[dict]] = {}
+    for table in AUTH_PHYSICAL_TABLES:
+        try:
+            cursor = await conn.cursor()
+            await cursor.execute(f'SELECT * FROM "{table}"')
+            rows = await cursor.fetchall()
+            snapshot[table] = [dict(row) for row in rows]
+            await cursor.close()
+        except Exception as exc:  # noqa: BLE001 - 缺表/权限问题不该阻断恢复
+            logger.warning("恢复前读取 %s 失败，恢复后当前登录凭据可能回退: %s", table, exc)
+    return snapshot
+
+
+async def restore_auth_rows(db, snapshot: Dict[str, List[dict]]) -> bool:
+    """把恢复前留存的管理员登录数据写回（先清后插，保持外键顺序）。"""
+    if not snapshot:
+        return False
+    from db_core.schema import AUTH_PHYSICAL_TABLES
+
+    conn = getattr(db, "_conn", None)
+    if conn is None:
+        return False
+    try:
+        for table in reversed(AUTH_PHYSICAL_TABLES):
+            if table not in snapshot:
+                continue
+            cursor = await conn.cursor()
+            await cursor.execute(f'DELETE FROM "{table}"')
+            await cursor.close()
+        for table in AUTH_PHYSICAL_TABLES:
+            rows = snapshot.get(table) or []
+            if not rows:
+                continue
+            columns = list(rows[0].keys())
+            column_sql = ", ".join(f'"{name}"' for name in columns)
+            placeholders = ", ".join("?" for _ in columns)
+            cursor = await conn.cursor()
+            for row in rows:
+                await cursor.execute(
+                    f'INSERT INTO "{table}" ({column_sql}) VALUES ({placeholders})',
+                    tuple(row.get(name) for name in columns),
+                )
+            await cursor.close()
+        await conn.commit()
+        logger.warning("✅ 整库恢复后已写回当前管理员登录数据")
+        return True
+    except Exception as exc:  # noqa: BLE001 - 写回失败不应把数据恢复判成失败
+        logger.error("整库恢复后写回管理员登录数据失败（管理员需重新登录）: %s", exc)
+        try:
+            await conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+
+async def restore_app_pg_from_bytes(db, dump_bytes: bytes) -> bool:
     """用整库 dump 覆盖当前 PostgreSQL（``pg_restore --clean``）。
 
     调用方负责前置快照与恢复后的会话失效。这里只管两件必须有的事：
@@ -1537,6 +1627,10 @@ async def restore_app_pg_from_bytes(db, dump_bytes: bytes) -> None:
 
     整库替换，没有「合并导入」这种粒度：``pg_restore --clean`` 是库级操作。
     """
+    # 整库恢复会连管理员账号/会话/token 一起换掉：恢复包可能是几天前的，
+    # 直接灌回去会让当前操作人被自己的旧密码锁在门外。先留一份当前 auth 数据，
+    # 恢复成功后写回（失败只降级为「需要重新登录」，不阻断数据恢复）。
+    auth_snapshot = await snapshot_auth_rows(db)
     # SEC-08：先把上次被强杀留下的残留 dump 扫掉，再写自己这一份。
     sweep_stale_restore_dumps()
     fd, tmp_path = tempfile.mkstemp(suffix=".pgdump", prefix=RESTORE_TMP_PREFIX)
@@ -1566,6 +1660,7 @@ async def restore_app_pg_from_bytes(db, dump_bytes: bytes) -> None:
             ) from restore_error
         if restore_error is not None:
             raise restore_error
+        return await restore_auth_rows(db, auth_snapshot)
     finally:
         try:
             os.unlink(tmp_path)
@@ -1991,7 +2086,11 @@ def plan_snapshot_cleanup(keep: Optional[int] = None) -> Dict[str, Any]:
     root = _snapshot_root()
     dirs = (
         sorted(
-            [d for d in root.iterdir() if d.is_dir()],
+            [
+                d
+                for d in root.iterdir()
+                if d.is_dir() and SNAPSHOT_DIR_NAME_RE.match(d.name)
+            ],
             key=lambda p: p.name,
             reverse=True,
         )
@@ -2006,6 +2105,8 @@ def plan_snapshot_cleanup(keep: Optional[int] = None) -> Dict[str, Any]:
         provenance = meta.get("provenance") or PROVENANCE_MANUAL
         entry: Dict[str, Any] = {
             "ts": snap_dir.name,
+            # 清理时用来复核「要删的还是预览时那一个」；不含用户输入。
+            "path": str(snap_dir),
             "created_at": meta.get("created_at"),
             "size_bytes": _dir_size(snap_dir),
             "provenance": provenance,
@@ -2033,20 +2134,30 @@ def _read_snapshot_meta(snap_dir: Path) -> dict:
     if not meta_path.is_file():
         return {}
     try:
-        return json.loads(meta_path.read_text(encoding="utf-8"))
+        parsed = json.loads(meta_path.read_text(encoding="utf-8"))
     except Exception:
         return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
-def _dir_size(path: Path) -> int:
+def _dir_size(path: Path) -> Optional[int]:
+    """统计目录内文件总字节数；有一项读不到就返回 None。
+
+    以前这里吞掉 OSError、返回「已知文件的部分和」，页面会把一份不完整的体积
+    当成真实体积汇报（还会让清理预览少报）——读不全就如实说不知道。
+    """
     total = 0
-    for entry in path.rglob("*"):
-        try:
-            if entry.is_file():
-                total += entry.stat().st_size
-        except OSError:
-            continue
-    return total
+    failed = False
+    try:
+        for entry in path.rglob("*"):
+            try:
+                if entry.is_file():
+                    total += entry.stat().st_size
+            except OSError:
+                failed = True
+    except OSError:
+        return None
+    return None if failed else total
 
 
 def list_snapshots() -> List[dict]:
@@ -2059,25 +2170,48 @@ def list_snapshots() -> List[dict]:
     for snap_dir in root.iterdir():
         if not snap_dir.is_dir():
             continue
+        if not SNAPSHOT_DIR_NAME_RE.match(snap_dir.name):
+            # 不是快照命名：人工放进去的目录、旧版遗留、误建目录都不该出现在可恢复清单里
+            logger.warning("跳过不是快照的目录：%s", snap_dir)
+            continue
         meta = _read_snapshot_meta(snap_dir)
-        files = sorted(
-            str(p.relative_to(snap_dir))
-            for p in snap_dir.rglob("*")
-            if p.is_file()
-        )
+        meta_ok = bool(meta)
+        if not meta_ok:
+            logger.warning("快照元数据缺失或无法解析：%s", snap_dir / "snapshot_meta.json")
+        try:
+            files = sorted(
+                str(p.relative_to(snap_dir))
+                for p in snap_dir.rglob("*")
+                if p.is_file()
+            )
+        except OSError as exc:
+            logger.warning("快照文件清单读取失败：%s（%s）", snap_dir, exc)
+            files = []
         size_bytes = _dir_size(snap_dir)
-        created_at = datetime.fromtimestamp(
-            snap_dir.stat().st_mtime, tz=CHINA_TZ
-        ).isoformat()
-        created_at = meta.get("created_at", created_at)
+        mtime_fallback = False
+        created_at = meta.get("created_at")
+        if not isinstance(created_at, str) or not created_at:
+            try:
+                created_at = datetime.fromtimestamp(
+                    snap_dir.stat().st_mtime, tz=CHINA_TZ
+                ).isoformat()
+            except OSError:
+                created_at = ""
+            mtime_fallback = True
         contents = meta.get("contents")
-        if contents is None:
+        contents_inferred = not isinstance(contents, list)
+        if contents_inferred:
             # 旧快照没有覆盖内容清单：按文件推断，缺项留给备份点层标注
             contents = _infer_snapshot_contents(files)
         items.append({
             "ts": snap_dir.name,
             "created_at": created_at,
             "size_bytes": size_bytes,
+            "size_unknown": size_bytes is None,
+            "meta_ok": meta_ok,
+            "invalid": not meta_ok,
+            "mtime_fallback": mtime_fallback,
+            "contents_inferred": contents_inferred,
             "files": files,
             "provenance": meta.get("provenance"),
             "contents": contents,
@@ -2088,6 +2222,40 @@ def list_snapshots() -> List[dict]:
         })
 
     items.sort(key=lambda x: x["ts"], reverse=True)
+    return items
+
+
+def list_unknown_snapshot_dirs() -> List[dict]:
+    """列出快照根目录下**无法识别**的子目录，只展示、不删除。
+
+    名字不是 ``YYYYMMDD_HHMMSS`` 的目录可能是人工放的资料、旧版遗留或误建目录：
+    它们不能出现在可恢复清单里（否则会被当成备份点），但也不该悄悄消失——店长
+    需要知道这份磁盘占用是谁。体积读不到时 ``size_bytes=None``，由页面显示「体积未知」。
+    """
+    root = _snapshot_root()
+    if not root.is_dir():
+        return []
+    try:
+        entries = list(root.iterdir())
+    except OSError as exc:
+        logger.warning("读取快照根目录失败：%s（%s）", root, exc)
+        return []
+    items: List[dict] = []
+    for snap_dir in entries:
+        try:
+            if not snap_dir.is_dir() or SNAPSHOT_DIR_NAME_RE.match(snap_dir.name):
+                continue
+        except OSError:
+            continue
+        size_bytes = _dir_size(snap_dir)
+        items.append({
+            "name": snap_dir.name,
+            "path": str(snap_dir),
+            "size_bytes": size_bytes,
+            "size_unknown": size_bytes is None,
+            "reason": "目录名不符合快照格式（应为 YYYYMMDD_HHMMSS）",
+        })
+    items.sort(key=lambda x: x["name"], reverse=True)
     return items
 
 
@@ -2570,4 +2738,3 @@ def scan_cold_backup_dirs(backup_dir: Optional[Path] = None) -> List[dict]:
             })
     items.sort(key=lambda x: x["ts"], reverse=True)
     return items
-

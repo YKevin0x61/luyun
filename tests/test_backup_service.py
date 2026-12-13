@@ -58,13 +58,13 @@ class BackupServiceV2Test(unittest.TestCase):
 
     def test_round_trip_credentials_only(self):
         blob = backup_service.build_backup(
-            "pass1234",
+            "pass123456789",
             include_runtime=False,
             runtime_data=None,
             include_app_db=False,
             app_version="0.1.0",
         )
-        parsed = backup_service.parse_backup(blob, "pass1234")
+        parsed = backup_service.parse_backup(blob, "pass123456789")
         self.assertEqual(parsed["credentials"]["phone"], "13800000000")
         self.assertEqual(parsed["credentials"]["password"], "s3cret-pw")
         self.assertIsNone(parsed["runtime"])
@@ -74,27 +74,27 @@ class BackupServiceV2Test(unittest.TestCase):
     def test_round_trip_with_runtime(self):
         runtime = {"work_start": "08:00", "work_end": "20:00"}
         blob = backup_service.build_backup(
-            "pass1234",
+            "pass123456789",
             include_runtime=True,
             runtime_data=runtime,
             include_app_db=False,
             app_version="0.1.0",
         )
-        parsed = backup_service.parse_backup(blob, "pass1234")
+        parsed = backup_service.parse_backup(blob, "pass123456789")
         self.assertEqual(parsed["runtime"], runtime)
         self.assertTrue(parsed["meta"]["includes"]["runtime"])
 
     def test_round_trip_with_pg_dump_member(self):
         """业务数据成员是整库 pg_dump（app.pgdump），配方随它一起走。"""
         blob = backup_service.build_backup(
-            "pass1234",
+            "pass123456789",
             include_runtime=False,
             runtime_data=None,
             include_app_db=True,
             app_pg_bytes=b"PGDMP-LEGACY-CONTENT",
             app_version="0.1.0",
         )
-        parsed = backup_service.parse_backup(blob, "pass1234")
+        parsed = backup_service.parse_backup(blob, "pass123456789")
         self.assertEqual(parsed["app_pg_bytes"], b"PGDMP-LEGACY-CONTENT")
         self.assertIsNone(parsed["app_db_bytes"])
         self.assertTrue(parsed["meta"]["includes"]["app_pg"])
@@ -105,7 +105,7 @@ class BackupServiceV2Test(unittest.TestCase):
 
     def test_legacy_sqlite_member_is_read_but_not_a_business_member(self):
         """旧包的 app.db 成员仍能解析出来，供导入侧明确拒绝。"""
-        parsed = backup_service.parse_backup(legacy_sqlite_backup(), "pass1234")
+        parsed = backup_service.parse_backup(legacy_sqlite_backup(), "pass123456789")
 
         self.assertIsNotNone(parsed["app_db_bytes"])
         self.assertIsNone(parsed["app_pg_bytes"])
@@ -113,7 +113,7 @@ class BackupServiceV2Test(unittest.TestCase):
 
     def test_wrong_passphrase_fails(self):
         blob = backup_service.build_backup(
-            "pass1234",
+            "pass123456789",
             include_runtime=False,
             runtime_data=None,
             include_app_db=False,
@@ -125,7 +125,7 @@ class BackupServiceV2Test(unittest.TestCase):
     def test_tampered_token_fails(self):
         blob = bytearray(
             backup_service.build_backup(
-                "pass1234",
+                "pass123456789",
                 include_runtime=False,
                 runtime_data=None,
                 include_app_db=False,
@@ -134,11 +134,11 @@ class BackupServiceV2Test(unittest.TestCase):
         )
         blob[-1] ^= 0xFF
         with self.assertRaises(ValueError):
-            backup_service.parse_backup(bytes(blob), "pass1234")
+            backup_service.parse_backup(bytes(blob), "pass123456789")
 
     def test_tampered_member_sha256_fails(self):
         blob = backup_service.build_backup(
-            "pass1234",
+            "pass123456789",
             include_runtime=False,
             runtime_data=None,
             include_app_db=False,
@@ -151,11 +151,11 @@ class BackupServiceV2Test(unittest.TestCase):
         token[10] ^= 0xAA
         tampered = blob[:offset] + bytes(token)
         with self.assertRaises(ValueError):
-            backup_service.parse_backup(tampered, "pass1234")
+            backup_service.parse_backup(tampered, "pass123456789")
 
     def test_invalid_magic_fails(self):
         with self.assertRaises(ValueError):
-            backup_service.parse_backup(b"NOT-A-BACKUP", "pass1234")
+            backup_service.parse_backup(b"NOT-A-BACKUP", "pass123456789")
 
     def test_short_passphrase_rejected(self):
         with self.assertRaises(ValueError):
@@ -171,7 +171,7 @@ class BackupServiceV2Test(unittest.TestCase):
         with mock.patch.object(credentials_store, "get_credentials", return_value=None):
             with self.assertRaises(ValueError):
                 backup_service.build_backup(
-                    "pass1234",
+                    "pass123456789",
                     include_runtime=False,
                     runtime_data=None,
                     include_app_db=False,
@@ -241,6 +241,25 @@ class SnapshotTest(unittest.TestCase):
         self.assertFalse((snap_dir / "recipes.db").exists())
         meta = json.loads((snap_dir / "snapshot_meta.json").read_text(encoding="utf-8"))
         self.assertEqual(meta["contents"], [CONTENT_APP_PG, CONTENT_RUNTIME, CONTENT_CREDENTIALS])
+
+    def test_unknown_snapshot_dirs_are_listed_but_not_restorable(self):
+        """名字不合规的目录只进「无法识别」清单，不进可恢复列表，也不被删除。"""
+        root = backup_service._snapshot_root()
+        root.mkdir(parents=True, exist_ok=True)
+        stray = root / "手工放的旧备份"
+        stray.mkdir()
+        (stray / "note.txt").write_bytes(b"x" * 12)
+        valid = backup_service.create_restore_snapshot(self.cred_path)
+
+        listed = backup_service.list_snapshots()
+        self.assertEqual([item["ts"] for item in listed], [valid])
+
+        unknown = backup_service.list_unknown_snapshot_dirs()
+        self.assertEqual([item["name"] for item in unknown], ["手工放的旧备份"])
+        self.assertEqual(unknown[0]["size_bytes"], 12)
+        self.assertFalse(unknown[0]["size_unknown"])
+        self.assertIn("不符合快照格式", unknown[0]["reason"])
+        self.assertTrue(stray.is_dir(), "只展示，不能顺手删掉")
 
     def test_snapshot_copies_cred_key_beside_credentials(self):
         key_path = os.path.join(self._tmpdir.name, ".cred_key")

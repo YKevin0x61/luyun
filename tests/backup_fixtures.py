@@ -145,7 +145,7 @@ async def seed_hygiene_photo_refs(
 def legacy_sqlite_backup(
     app_db_bytes: bytes = b"SQLite format 3\x00-legacy",
     *,
-    passphrase: str = "pass1234",
+    passphrase: str = "pass123456789",
 ) -> bytes:
     """造一份成员为 ``app.db`` 的旧备份包（SQLite 时代格式）。"""
     credentials_bytes = json.dumps(

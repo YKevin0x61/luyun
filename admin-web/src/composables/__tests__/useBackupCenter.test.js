@@ -325,18 +325,19 @@ describe('useBackupCenter', () => {
     expect(exportForm.include_standard_photos).toBe(true)
     expect(exportForm.include_other_photos).toBe(true)
 
-    exportForm.passphrase = 'secret1'
-    exportForm.passphrase2 = 'secret1'
+    exportForm.passphrase = 'secret-pass-1'
+    exportForm.passphrase2 = 'secret-pass-1'
     exportForm.include_runtime = true
     exportForm.include_standard_photos = false
+    exportForm.acknowledge_auth_columns = true
 
     await onExportBackup()
 
     expect(apiPost).toHaveBeenCalledWith('/api/backup/export/jobs', {
-      passphrase: 'secret1',
+      passphrase: 'secret-pass-1',
       include_runtime: true,
       include_app_db: true,
-      include_recipes: true,
+      acknowledge_auth_columns: true,
       include_standard_photos: false,
       include_other_photos: true,
       include_wastage_photos: true,
@@ -396,8 +397,9 @@ describe('useBackupCenter', () => {
     })
     const { exportForm, onExportBackup, exportStageText, exportPercent, exportIndeterminate, exporting } =
       makeHarness()
-    exportForm.passphrase = 'secret1'
-    exportForm.passphrase2 = 'secret1'
+    exportForm.passphrase = 'secret-pass-1'
+    exportForm.passphrase2 = 'secret-pass-1'
+    exportForm.acknowledge_auth_columns = true
 
     const pending = onExportBackup()
     await vi.waitFor(() => {
@@ -417,13 +419,50 @@ describe('useBackupCenter', () => {
       jobState: { state: 'failed', stage: 'app_data', done: 0, total: 0, error: '未找到 pg_dump' },
     })
     const { exportForm, onExportBackup } = useBackupCenter({ showAlert, clearAlert: vi.fn() })
-    exportForm.passphrase = 'secret1'
-    exportForm.passphrase2 = 'secret1'
+    exportForm.passphrase = 'secret-pass-1'
+    exportForm.passphrase2 = 'secret-pass-1'
+    exportForm.acknowledge_auth_columns = true
 
     await onExportBackup()
 
     expect(showAlert).toHaveBeenCalledWith('error', expect.stringContaining('未找到 pg_dump'))
     expect(downloadUrl).not.toHaveBeenCalled()
+  })
+
+  it('cancels a running export job from the progress area', async () => {
+    let polls = 0
+    apiPost.mockImplementation((path) => {
+      if (path === '/api/backup/export/jobs/job-1/cancel') {
+        return Promise.resolve({ job_id: 'job-1', state: 'failed', error: '用户取消导出' })
+      }
+      return Promise.resolve({ job_id: 'job-1', state: 'running' })
+    })
+    apiGet.mockImplementation((path) => {
+      if (path === '/api/backup/export/jobs/job-1') {
+        polls += 1
+        return Promise.resolve({ state: 'running', stage: 'photos', done: 1, total: 40 })
+      }
+      if (path === '/api/backup/points') return Promise.resolve(pointsPayload())
+      if (path === '/api/backup/health') return Promise.resolve(healthPayload())
+      return Promise.resolve({})
+    })
+    const showAlert = vi.fn()
+    const { exportForm, onExportBackup, cancelExport, canCancelExport, exporting } =
+      useBackupCenter({ showAlert, clearAlert: vi.fn() })
+    exportForm.passphrase = 'secret-pass-1'
+    exportForm.passphrase2 = 'secret-pass-1'
+    exportForm.acknowledge_auth_columns = true
+
+    const pending = onExportBackup()
+    await vi.waitFor(() => expect(polls).toBeGreaterThan(0))
+    expect(canCancelExport.value).toBe(true)
+    await cancelExport()
+    await pending
+
+    expect(apiPost).toHaveBeenCalledWith('/api/backup/export/jobs/job-1/cancel', {})
+    expect(exporting.value).toBe(false)
+    expect(downloadUrl).not.toHaveBeenCalled()
+    expect(showAlert).toHaveBeenCalledWith('info', expect.stringContaining('已取消导出'))
   })
 
   it('PG 后端下业务数据被禁用：提交始终不带 include_app_db，刷新也不会重新打开', async () => {
@@ -438,16 +477,13 @@ describe('useBackupCenter', () => {
     expect(dbBackend.value).toBe('postgres')
     expect(exportAppDbSupported.value).toBe(false)
     expect(exportForm.include_app_db).toBe(false)
-    // 业务数据不再算大负载，配方仍然算
-    expect(exportHasLargePayload.value).toBe(true)
-    exportForm.include_recipes = false
+    // PG 下业务数据被禁用，就没有大负载了
     expect(exportHasLargePayload.value).toBe(false)
-    exportForm.include_recipes = true
 
     // 就算有人手动把表单项改回 true，提交时也必须是 false
     exportForm.include_app_db = true
-    exportForm.passphrase = 'secret1'
-    exportForm.passphrase2 = 'secret1'
+    exportForm.passphrase = 'secret-pass-1'
+    exportForm.passphrase2 = 'secret-pass-1'
     await onExportBackup()
 
     expect(apiPost).toHaveBeenCalledTimes(1)
@@ -474,8 +510,9 @@ describe('useBackupCenter', () => {
     expect(exportAppDbSupported.value).toBe(true)
     expect(exportForm.include_app_db).toBe(true)
 
-    exportForm.passphrase = 'secret1'
-    exportForm.passphrase2 = 'secret1'
+    exportForm.passphrase = 'secret-pass-1'
+    exportForm.passphrase2 = 'secret-pass-1'
+    exportForm.acknowledge_auth_columns = true
     await onExportBackup()
     expect(apiPost.mock.calls[0][1].include_app_db).toBe(true)
     expect(exportForm.include_app_db).toBe(true)
@@ -491,8 +528,9 @@ describe('useBackupCenter', () => {
     expect(exportAppDbSupported.value).toBe(true)
     expect(exportForm.include_app_db).toBe(true)
 
-    exportForm.passphrase = 'secret1'
-    exportForm.passphrase2 = 'secret1'
+    exportForm.passphrase = 'secret-pass-1'
+    exportForm.passphrase2 = 'secret-pass-1'
+    exportForm.acknowledge_auth_columns = true
     await onExportBackup()
     expect(apiPost.mock.calls[0][1].include_app_db).toBe(true)
   })
@@ -503,7 +541,7 @@ describe('useBackupCenter', () => {
       makeHarness()
 
     onImportFileChange({ name: 'backup.luyunbak' })
-    importState.passphrase = 'secret1'
+    importState.passphrase = 'secret-pass-1'
     await onPreviewImport()
 
     expect(apiUpload).toHaveBeenCalledWith(
@@ -578,7 +616,7 @@ describe('useBackupCenter', () => {
     const harness = makeHarness()
     harness.importState.mode = 'merge'
     harness.onImportFileChange({ name: 'pg.luyunbak' })
-    harness.importState.passphrase = 'secret1'
+    harness.importState.passphrase = 'secret-pass-1'
     await harness.onPreviewImport()
 
     // 整库 dump 没有合并语义：预览一出来就把模式摆正，选项里也不给合并
@@ -607,7 +645,7 @@ describe('useBackupCenter', () => {
       useBackupCenter({ showAlert, clearAlert: vi.fn() })
 
     onImportFileChange({ name: 'corrupt.luyunbak' })
-    importState.passphrase = 'secret1'
+    importState.passphrase = 'secret-pass-1'
     await onPreviewImport()
 
     expect(importHasErrors.value).toBe(true)
@@ -639,7 +677,7 @@ describe('useBackupCenter', () => {
       makeHarness()
 
     onImportFileChange({ name: 'backup.luyunbak' })
-    importState.passphrase = 'secret1'
+    importState.passphrase = 'secret-pass-1'
     await onPreviewImport()
 
     importState.apply_standard_photos = true
@@ -693,7 +731,7 @@ describe('useBackupCenter', () => {
       } = makeHarness()
 
       onImportFileChange({ name: 'backup.luyunbak' })
-      importState.passphrase = 'secret1'
+      importState.passphrase = 'secret-pass-1'
       await onPreviewImport()
       // other_photos 在 default_apply 里默认勾选，且没有跨备份点差异 → 不需要强制继续
       expect(importState.apply_other_photos).toBe(true)
@@ -738,7 +776,7 @@ describe('useBackupCenter', () => {
       } = makeHarness()
 
       onImportFileChange({ name: 'backup.luyunbak' })
-      importState.passphrase = 'secret1'
+      importState.passphrase = 'secret-pass-1'
       await onPreviewImport()
       onApplyImport()
       await onConfirmClick()
@@ -796,7 +834,7 @@ describe('useBackupCenter', () => {
     } = makeHarness()
 
     onImportFileChange({ name: 'backup.luyunbak' })
-    importState.passphrase = 'secret1'
+    importState.passphrase = 'secret-pass-1'
     await onPreviewImport()
     onApplyImport()
     await onConfirmClick()
@@ -839,7 +877,7 @@ describe('useBackupCenter', () => {
     } = makeHarness()
 
     onImportFileChange({ name: 'backup.luyunbak' })
-    importState.passphrase = 'secret1'
+    importState.passphrase = 'secret-pass-1'
     await onPreviewImport()
     importState.apply_standard_photos = true
     forceContinue.value = true

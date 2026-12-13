@@ -103,17 +103,7 @@ describe('useDbCredentials 密码强度与禁用条件', () => {
     expect(h.dbResetDisabledReason.value).toContain('环境变量')
   })
 
-  it('SQLite 后端：提示无需密码并禁用重置', async () => {
-    apiGet.mockResolvedValue(
-      statusPayload({ backend: 'sqlite', is_postgres: false, password_length: null, dsn: null, env_file: null }),
-    )
-    const h = makeHarness()
-    await h.loadDbCred()
 
-    expect(h.dbIsPostgres.value).toBe(false)
-    expect(h.dbResetDisabled.value).toBe(true)
-    expect(h.dbResetDisabledReason.value).toContain('SQLite')
-  })
 })
 
 describe('useDbCredentials 重置流程', () => {

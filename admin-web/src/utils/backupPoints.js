@@ -67,11 +67,12 @@ export function cleanupDeleteNames(preview, bucket) {
   )
 }
 
-/** 照片两条（标准图 / 其它照片）的固定顺序：列表与摘要都按这个顺序渲染。
- *  注意备份点 payload 的 photos 用的是短键 standard / other（不是内容代码）。 */
+/** 照片三类（标准图 / 其它照片 / 损耗照片）的固定顺序：列表与摘要都按这个顺序渲染。
+ *  注意备份点 payload 的 photos 用的是短键 standard / other / wastage（不是内容代码）。 */
 const PHOTO_KINDS = [
   { kind: 'standard', label: '标准图' },
   { kind: 'other', label: '其它照片' },
+  { kind: 'wastage', label: '损耗照片' },
 ]
 
 /**
@@ -117,7 +118,8 @@ export function backupPointRow(point, { mediumLabels = {}, mediumPurposes = {}, 
     mediumLabel: point?.medium_label || mediumLabels[point?.medium] || point?.medium || '—',
     purpose: point?.purpose || mediumPurposes[point?.medium] || '—',
     provenanceLabel: point?.provenance_label || '—',
-    sizeLabel: formatBytes(point?.size_bytes),
+    // 体积读不到时 formatBytes 会显示 0 B，那是「体积为零」的另一种说法，会误导清理判断
+    sizeLabel: point?.size_bytes == null ? '体积未知' : formatBytes(point.size_bytes),
     createdLabel: point?.created_at ? formatTs(point.created_at) : '（时间未知）',
     contentsLabels: Array.isArray(point?.contents_labels) ? point.contents_labels : [],
     missingLabels: (point?.missing || []).map((m) => m.label || m.content).filter(Boolean),

@@ -115,7 +115,7 @@ class _FixtureMixin:
         for name in other:
             members[f"photos/other/{name}"] = b"other-" + name.encode()
         blob, meta = backup_service.build_export_backup(
-            "pass1234",
+            "pass123456789",
             include_runtime=False,
             runtime_data=None,
             include_app_db=app_pg,
@@ -236,7 +236,7 @@ class PhotoClassificationTest(AsyncBackupPointTestCase):
 class ExportPhotoMemberTest(BackupPointTestCase):
     def test_export_carries_both_classes_and_manifest(self):
         blob, meta = self._build_export(standard=["s1"], other=["o1"])
-        parsed = backup_service.parse_backup(blob, "pass1234")
+        parsed = backup_service.parse_backup(blob, "pass123456789")
         self.assertEqual(set(parsed["standard_photos"]), {"s1"})
         self.assertEqual(set(parsed["other_photos"]), {"o1"})
         self.assertTrue(meta["includes"]["standard_photos"])
@@ -246,18 +246,18 @@ class ExportPhotoMemberTest(BackupPointTestCase):
 
     def test_manifest_mismatch_is_in_backup_inconsistency(self):
         blob, _meta = self._build_export(standard=["s1"], declared_standard=3)
-        parsed = backup_service.parse_backup(blob, "pass1234")
+        parsed = backup_service.parse_backup(blob, "pass123456789")
         self.assertTrue(parsed["archive_integrity_errors"])
 
     def test_legacy_v2_backup_parses_without_photo_members(self):
         blob = backup_service.build_backup(
-            "pass1234",
+            "pass123456789",
             include_runtime=False,
             runtime_data=None,
             include_app_db=False,
             app_version="0.1.0",
         )
-        parsed = backup_service.parse_backup(blob, "pass1234")
+        parsed = backup_service.parse_backup(blob, "pass123456789")
         self.assertEqual(parsed["standard_photos"], {})
         self.assertEqual(parsed["other_photos"], {})
         self.assertFalse(parsed["meta"]["includes"].get("standard_photos"))

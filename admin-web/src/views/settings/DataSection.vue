@@ -134,6 +134,10 @@ const {
   exportPercent,
   exportIndeterminate,
   exportHasLargePayload,
+  exportAuthAckRequired,
+  exportAuthAckMissing,
+  canCancelExport,
+  cancelExport,
   // 后端能力位：业务数据能否打进包（两种后端都能，形态不同），以及形态本身
   exportAppDbSupported,
   appDbExportFormat,
@@ -150,6 +154,7 @@ const {
   pointsError,
   loadPoints,
   notBackedUp,
+  unknownDirs,
   backupTableGroups,
   backupTableTotal,
   backupTablePresentCount,
@@ -232,7 +237,6 @@ const {
   dbCredLoading,
   dbCredError,
   loadDbCred,
-  dbIsPostgres,
   dbEnvOverride,
   dbPasswordLengthLabel,
   dbEnvFileWritable,
@@ -273,6 +277,11 @@ const dbFacts = computed(() => {
 })
 
 // 备份点列表里的校验 / 回滚：校验结论还会就地显示在该行里，提示条归备份点那一块。
+// 清理预览里的体积：读不到时是 null（不是 0），别显示成「0 B」
+function sizeLabel(value) {
+  return value == null ? '体积未知' : formatBytes(value)
+}
+
 function onValidatePoint(id) {
   return runSpotted('backup', () => validatePoint(id))
 }
@@ -369,6 +378,7 @@ watch(
       :validate-results="validateResults"
       :rolling-back-ts="rollingBackTs"
       :not-backed-up="notBackedUp"
+      :unknown-dirs="unknownDirs"
       @validate="onValidatePoint"
       @rollback="onRollbackPoint"
       @download="onDownloadPoint"
@@ -438,15 +448,17 @@ watch(
       </div>
 
       <div v-if="importPreview" class="import-block">
-        <div class="hint">恢复模式</div>
-        <LuyunRadioGroup
-          v-model="importState.mode"
-          :options="importModeOptions"
-        />
-        <!-- 整库覆盖不能合并：本节唯一一处（导出面板只讲打包形态，不复述恢复语义） -->
+        <!-- PG 整库快照只有「覆盖恢复」一种模式：不再渲染只有一个选项的单选组 -->
         <div v-if="importHasPgAppDb" class="hint">
-          这份备份的业务数据是 PostgreSQL 整库快照，只能整库覆盖恢复，<strong>不能与现有数据合并</strong>。
+          恢复模式：覆盖恢复 · 整库替换。这份备份的业务数据是 PostgreSQL 整库快照，<strong>不能与现有数据合并</strong>。
         </div>
+        <template v-else>
+          <div class="hint">恢复模式</div>
+          <LuyunRadioGroup
+            v-model="importState.mode"
+            :options="importModeOptions"
+          />
+        </template>
       </div>
 
       <div v-if="importPreview" class="import-block">
@@ -524,7 +536,7 @@ watch(
       <div class="grid">
         <div>
           <label for="exportPass">加密口令</label>
-          <input class="input" id="exportPass" v-model="exportForm.passphrase" type="password" autocomplete="new-password" placeholder="至少 6 位">
+          <input class="input" id="exportPass" v-model="exportForm.passphrase" type="password" autocomplete="new-password" placeholder="至少 12 位">
         </div>
         <div>
           <label for="exportPass2">确认口令</label>
@@ -542,10 +554,10 @@ watch(
             <span>同时打包业务数据库（订单、档口映射等）</span>
           </label>
         </div>
-        <div class="full">
+        <div v-if="exportAuthAckRequired" class="full">
           <label class="luyun-check-row">
-            <LuyunCheckbox v-model="exportForm.include_recipes" />
-            <span>同时打包配方数据</span>
+            <LuyunCheckbox id="exportAuthAck" v-model="exportForm.acknowledge_auth_columns" />
+            <span>我已知晓：整库包含管理员密码哈希与会话标识，恢复后管理员密码会回到导出时的状态</span>
           </label>
         </div>
         <div class="full">
@@ -575,9 +587,9 @@ watch(
       </div>
       <!-- 风险提示：口令遗失不可解密，是本节唯一一处 .luyunbak 口令说明 -->
       <p class="hint is-warn">导出的 <code>.luyunbak</code> 由口令加密，口令遗失将无法解密恢复，请牢记。</p>
-      <p v-if="exportHasLargePayload" class="hint">已勾选业务数据或配方，备份文件可能较大，导出耗时会更长。</p>
+      <p v-if="exportHasLargePayload" class="hint">已勾选业务数据，备份文件可能较大，导出耗时会更长。</p>
       <div class="actions is-start">
-        <button type="button" class="btn btn-primary" :disabled="exporting" @click="runSpotted('export', onExportBackup)">{{ exportBtnLabel }}</button>
+        <button type="button" class="btn btn-primary" :disabled="exporting || exportAuthAckMissing" @click="runSpotted('export', onExportBackup)">{{ exportBtnLabel }}</button>
       </div>
       <div v-if="exportAlert.show" class="alert show" :class="exportAlert.type">{{ exportAlert.message }}</div>
       <!-- 导出是服务端后台任务：按 stage 显示阶段文案，照片阶段还有 done/total -->
@@ -590,6 +602,12 @@ watch(
           ></div>
         </div>
         <span class="upload-progress__label">{{ exportStageText }}</span>
+        <button
+          v-if="canCancelExport"
+          type="button"
+          class="btn btn-sm"
+          @click="cancelExport"
+        >取消导出</button>
       </div>
       <!-- 机制解释：包里装了什么、业务数据是什么形态 —— 默认折叠 -->
       <details class="more">
@@ -598,10 +616,11 @@ watch(
           <span>这个包里装了什么</span>
         </summary>
         <p v-if="appDbExportFormat !== 'pgdump'" class="hint">
-          可打包 POS 凭据、运行配置、业务数据与两类卫生照片。
+          可打包 POS 凭据、运行配置、业务数据与三类卫生照片（标准图 / 其它 / 损耗）。
         </p>
         <p v-else class="hint">
-          可打包 POS 凭据、运行配置、业务数据（PostgreSQL 整库快照）、配方数据与两类卫生照片。
+          可打包 POS 凭据、运行配置、业务数据（PostgreSQL 整库快照）与三类卫生照片
+          （标准图 / 其它 / 损耗）；配方表与业务数据同库，随整库快照一起打包，没有单独的配方开关。
         </p>
         <p v-if="appDbExportFormat === 'pgdump'" class="hint">
           PostgreSQL 门店的业务数据以整库快照（<code>pg_dump</code>）打包；宿主机冷备命令见 <code>deploy/README.md</code> 第 10.4 节。恢复时的行为见上面「恢复」一节。
@@ -690,15 +709,15 @@ watch(
             </li>
             <li v-for="entry in cleanupPreview.snapshot.delete" :key="'sd-' + entry.id">
               <StatusPill tone="warn" label="将删除" />
-              <span>{{ entry.ts }} · {{ entry.provenance_label }} · {{ formatBytes(entry.size_bytes) }}</span>
+              <span>{{ entry.ts }} · {{ entry.provenance_label }} · {{ sizeLabel(entry.size_bytes) }}</span>
             </li>
             <li v-for="entry in cleanupPreview.export.delete" :key="'ed-' + entry.id">
               <StatusPill tone="warn" label="将删除" />
-              <span>{{ entry.name }} · {{ formatBytes(entry.size_bytes) }}</span>
+              <span>{{ entry.name }} · {{ sizeLabel(entry.size_bytes) }}</span>
             </li>
             <li v-for="entry in cleanupPreview.cold.delete" :key="'cd-' + entry.id">
               <StatusPill tone="warn" label="将删除" />
-              <span>{{ entry.ts }} · {{ formatBytes(entry.size_bytes) }}</span>
+              <span>{{ entry.ts }} · {{ sizeLabel(entry.size_bytes) }}</span>
             </li>
           </ul>
         </div>
@@ -729,8 +748,8 @@ watch(
     <PanelHeader
       icon="database"
       title="数据库凭据"
-      :tone="dbIsPostgres ? 'info' : 'neutral'"
-      :pill-label="dbIsPostgres ? 'PostgreSQL 后端' : 'SQLite 后端'"
+      tone="info"
+      pill-label="PostgreSQL 后端"
       :facts="dbFacts"
       :note="dbCredError ? `加载失败：${dbCredError}` : ''"
       :note-tone="dbCredError ? 'error' : ''"
@@ -748,7 +767,7 @@ watch(
     <fieldset v-if="dbCred">
       <legend>重置数据库密码</legend>
       <div
-        v-if="dbPasswordWarning && dbIsPostgres"
+        v-if="dbPasswordWarning"
         class="alert show import-block"
         :class="dbPasswordWarningType"
       >
@@ -758,9 +777,6 @@ watch(
         检测到环境变量 <code>LUYUN_POSTGRES_DSN</code> 已被显式设置，其优先级高于 env 文件
         <code>{{ dbCred.env_file || 'env 文件' }}</code>，重置写文件不会生效。<template v-if="dbCred.env_override_target">当前生效的连接来自 <code>{{ dbCred.env_override_target }}</code>。</template>
         请先移除该环境变量并重启应用，再回来重置。
-      </div>
-      <div v-else-if="!dbIsPostgres" class="alert info show import-block">
-        当前为 SQLite 后端，无需数据库密码。
       </div>
       <div v-else-if="!dbEnvFileWritable" class="alert info show import-block">
         env 文件当前不可写，重置可能失败；请先修好文件权限（{{ dbCred.env_file || 'env 文件' }}）。

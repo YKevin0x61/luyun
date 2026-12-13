@@ -436,12 +436,12 @@ async function pickBackupFile(wrapper, name = 'luyun_backup.luyunbak') {
 async function previewBackup(wrapper, payload = 'pg') {
   if (payload) server.importPreview = payload === 'pg' ? pgPreviewPayload() : payload
   await pickBackupFile(wrapper)
-  await wrapper.find('#importPass').setValue('secret1')
+  await wrapper.find('#importPass').setValue('secret-pass-1')
   await findButton(panelByLegend(wrapper, '恢复'), '预览').trigger('click')
   await settle()
 }
 
-async function fillExportPassphrase(wrapper, value = 'secret1') {
+async function fillExportPassphrase(wrapper, value = 'secret-pass-1') {
   await wrapper.find('#exportPass').setValue(value)
   await wrapper.find('#exportPass2').setValue(value)
 }
@@ -559,13 +559,13 @@ describe('恢复的风险原文：损坏不可覆盖、PG 只能整库覆盖', (
     await previewBackup(wrapper)
 
     const visible = visibleText(wrapper.element)
-    expect(visible).toContain('这份备份的业务数据是 PostgreSQL 整库快照，只能整库覆盖恢复，不能与现有数据合并')
-    expect(visible).toContain('覆盖恢复 · 整库替换')
+    expect(visible).toContain('恢复模式：覆盖恢复 · 整库替换。')
+    expect(visible).toContain('这份备份的业务数据是 PostgreSQL 整库快照，不能与现有数据合并')
     expect(visible).not.toContain('合并去重追加')
 
     // 同一句话不再在导出面板复述一遍（连折叠区一起算，也只有一次）
     const all = wrapper.text()
-    expect(occurrences(all, '整库覆盖')).toBe(1)
+    expect(occurrences(all, '整库替换')).toBe(1)
     expect(occurrences(all, '不能与现有数据合并')).toBe(1)
   })
 })
@@ -693,6 +693,8 @@ describe('写操作反馈：落在本分节内、紧贴触发它的按钮', () =
     // 失败：服务端拒绝
     server.exportStartError = apiError('磁盘空间不足', { status: 507 })
     await fillExportPassphrase(wrapper)
+    // 整库包含管理员凭据：未勾选确认时按钮禁用（本轮新增的确认门槛）
+    await wrapper.find('#exportAuthAck').trigger('click')
     await button.trigger('click')
     await settle()
     let alert = exportPanel.find('.alert')

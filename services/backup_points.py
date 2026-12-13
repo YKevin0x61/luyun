@@ -120,17 +120,36 @@ def _snapshot_points() -> List[dict]:
                 item.get("provenance") or PROVENANCE_MANUAL, "手动"
             ),
             "size_bytes": item["size_bytes"],
+            "size_unknown": item.get("size_unknown", False),
+            "meta_ok": item.get("meta_ok", True),
+            "invalid": item.get("invalid", False),
             "contents": contents,
             "contents_labels": [CONTENT_LABELS.get(c, c) for c in contents],
             "photos": item.get("photos") or {},
             "consistency": consistency,
             "restorable": True,
-            "detail": {"ts": item["ts"], "files": item.get("files") or []},
+            "detail": {
+                "ts": item["ts"],
+                "files": item.get("files") or [],
+                "mtime_fallback": item.get("mtime_fallback", False),
+                "contents_inferred": item.get("contents_inferred", False),
+            },
         }
         point["missing"] = _missing_from_contents(contents)
         point["basic_check"] = _merge_in_backup_consistency(
             _snapshot_basic_check(item), consistency
         )
+        warnings = list(point["basic_check"].get("warnings") or [])
+        if item.get("mtime_fallback"):
+            warnings.append("创建时间取自目录 mtime：快照元数据里没有可用时间")
+        if item.get("contents_inferred"):
+            warnings.append("快照元数据缺失覆盖内容清单，当前内容按文件名推断")
+        if item.get("size_unknown"):
+            warnings.append("体积读取失败，备份点体积未知")
+        if warnings:
+            merged_check = dict(point["basic_check"])
+            merged_check["warnings"] = warnings
+            point["basic_check"] = merged_check
         point["recoverable"] = bool(point["basic_check"]["ok"])
         points.append(point)
     return points
@@ -332,7 +351,8 @@ _missing_from_contents = missing_contents
 
 def _snapshot_basic_check(item: dict) -> dict:
     snap_dir = backup_service._snapshot_root() / item["ts"]
-    if item["size_bytes"] <= 0:
+    size_bytes = item.get("size_bytes")
+    if size_bytes is not None and size_bytes <= 0:
         return {"ok": False, "messages": ["备份点体积为零"]}
     # 业务数据只有整库 pg_dump 一种形态。不认 app.pgdump 会把它误判成「仅含凭据」，
     # 与「内容：业务数据 (PostgreSQL)」自相矛盾。
@@ -670,13 +690,20 @@ def cleanup_plan_token(preview: dict) -> str:
     集合**决定，删除前在服务端重算一次，不匹配就拒绝 —— 这是清理这一不可逆动作
     的第二次确认，不依赖前端把话说圆。
     """
-    ids = sorted(
-        entry["id"]
+    # 只哈希 id 不够：同名目录/文件可以在两次请求之间被替换成另一个体积的内容。
+    # 把 path / size / created_at 一起钉进令牌，确认过的「这一个」变了就对不上。
+    fingerprints = sorted(
+        (
+            entry["id"],
+            entry.get("path"),
+            entry.get("size_bytes"),
+            entry.get("created_at"),
+        )
         for section in ("snapshot", "export", "cold")
         for entry in (preview.get(section) or {}).get("delete") or []
     )
     payload = json.dumps(
-        {"config": preview.get("config") or {}, "ids": ids},
+        {"config": preview.get("config") or {}, "entries": fingerprints},
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
@@ -684,38 +711,87 @@ def cleanup_plan_token(preview: dict) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
 
 
+def _entry_still_matches(section: str, entry: dict) -> bool:
+    """删除前复核：磁盘上这一项仍是预览时确认的那一个。
+
+    只比 id 会被「同名替换」绕过；这里对目录/文件都要求路径归位，文件还要求
+    体积未变。体积为 0 表示预览时没读到，跳过该维度（仍校验路径与名字）。
+    """
+    raw_path = entry.get("path")
+    if not raw_path:
+        return False
+    path = Path(raw_path)
+    if section == "snapshot":
+        return path.name == entry.get("ts") and path.is_dir()
+    if section == "export":
+        if not path.is_file():
+            return False
+        expected = entry.get("size_bytes")
+        return not expected or path.stat().st_size == expected
+    if section == "cold":
+        target = path if path.is_dir() else path.parent
+        return target.name == entry.get("ts") and target.is_dir()
+    return False
+
+
+def _remove_cleanup_entry(section: str, entry: dict) -> bool:
+    """逐项删除；单项失败不影响其它项，失败计数交回调用方汇报。"""
+    path = Path(entry["path"])
+    try:
+        if section == "snapshot":
+            shutil.rmtree(path)
+        elif section == "export":
+            path.unlink(missing_ok=True)
+            backup_service.export_sidecar_path(path).unlink(missing_ok=True)
+        elif section == "cold":
+            target = path if path.is_dir() else path.parent
+            shutil.rmtree(target)
+        else:
+            return False
+    except OSError as exc:
+        logger.warning("清理备份点失败（%s %s）: %s", section, entry.get("id"), exc)
+        return False
+    return True
+
+
 def apply_cleanup(
     config: Optional[backup_retention.RetentionConfig] = None,
+    *,
+    preview: Optional[dict] = None,
+    confirmed_ids: Optional[List[str]] = None,
 ) -> dict:
-    """确认后立即执行清理；删除集合与预览一致。"""
+    """按**预览时确认的删除集合**执行清理，不再自己重算一遍。
+
+    旧实现进入函数后重新 ``cleanup_preview``：预览与应用之间新增/删除的备份点
+    会让实际删除范围偏离操作人确认的那份。现在由 API 把预览传进来（同一份
+    令牌对应的快照），``confirmed_ids`` 再把范围钉死到确认过的 id。
+    """
     config = config or backup_retention.cache_get()
-    preview = cleanup_preview(config)
+    preview = preview or cleanup_preview(config)
+    confirmed = set(confirmed_ids) if confirmed_ids is not None else None
 
     deleted: List[dict] = []
-    for entry in preview["snapshot"]["delete"]:
-        snap_dir = backup_service._snapshot_root() / entry["ts"]
-        if snap_dir.is_dir():
-            shutil.rmtree(snap_dir, ignore_errors=True)
-            deleted.append(
-                {"id": entry["id"], "size_bytes": entry.get("size_bytes") or 0}
-            )
-    for entry in preview["export"]["delete"]:
-        archive = Path(entry.get("path") or "")
-        archive.unlink(missing_ok=True)
-        backup_service.export_sidecar_path(archive).unlink(missing_ok=True)
-        deleted.append({"id": entry["id"], "size_bytes": entry.get("size_bytes") or 0})
-    for entry in preview["cold"]["delete"]:
-        run_dir = Path(entry.get("path") or "").parent
-        target = run_dir if run_dir.name == entry["ts"] else Path(entry.get("path") or "")
-        if target.is_dir():
-            shutil.rmtree(target, ignore_errors=True)
-            deleted.append(
-                {"id": entry["id"], "size_bytes": entry.get("size_bytes") or 0}
-            )
+    failed: List[dict] = []
+    stale: List[dict] = []
+    for section in ("snapshot", "export", "cold"):
+        for entry in (preview.get(section) or {}).get("delete") or []:
+            if confirmed is not None and entry["id"] not in confirmed:
+                continue
+            if not _entry_still_matches(section, entry):
+                stale.append({"id": entry["id"], "section": section})
+                continue
+            if _remove_cleanup_entry(section, entry):
+                deleted.append(
+                    {"id": entry["id"], "size_bytes": entry.get("size_bytes") or 0}
+                )
+            else:
+                failed.append({"id": entry["id"], "section": section})
     return {
         "preview": preview,
         "deleted": deleted,
         "freed_bytes": sum(d.get("size_bytes") or 0 for d in deleted),
+        "failed": failed,
+        "stale": stale,
     }
 
 

@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -82,6 +82,9 @@ _SNAPSHOT_TS_RE = re.compile(r"^\d{8}_\d{6}$")
 # 吃满（SEC-07）。
 MAX_BACKUP_UPLOAD_BYTES = 256 * 1024 * 1024
 UPLOAD_CHUNK_BYTES = 1024 * 1024
+# 单次备份包解析（解密 + 解 tar + 校验）的墙钟上限。正常 256MB 包远低于它，
+# 设上限只为了不完整的/恶意构造的包不把请求和线程一直挂住。
+BACKUP_PARSE_TIMEOUT_SECONDS = 120
 
 
 class _RestoreGuard:
@@ -157,6 +160,32 @@ class BackupExportIn(BaseModel):
     include_scraper_state: bool = Field(
         True, description="是否打包采集状态（差分基线 / 外卖去重清单）"
     )
+    # 整库快照会把 admin_user / sessions / api_tokens 一起搬走；恢复后管理员密码
+    # 回到导出时的状态。必须显式勾选，不能只靠界面默认值。
+    acknowledge_auth_columns: bool = Field(
+        False, description="确认整库包含管理员密码哈希与会话标识"
+    )
+
+
+def _require_auth_columns_ack(payload: BackupExportIn) -> None:
+    """整库导出必须显式确认认证列；未确认一律 400，避免静默带走密码哈希。"""
+    if payload.include_app_db and not payload.acknowledge_auth_columns:
+        raise HTTPException(
+            status_code=400,
+            detail="业务数据库整库包含管理员密码哈希与会话标识，请勾选确认后再导出",
+        )
+
+
+def _log_export_actor(session_id: str, request: Request, payload: BackupExportIn) -> None:
+    """把「谁导出了什么」写进运行日志（logs 表）；只记会话标识前缀，不记 cookie 原值。"""
+    client = request.client.host if getattr(request, "client", None) else "-"
+    logger.info(
+        "备份导出：操作者=%s 客户端=%s 业务库=%s 认证列确认=%s",
+        (session_id or "-")[:16],
+        client,
+        payload.include_app_db,
+        payload.acknowledge_auth_columns,
+    )
 
 
 class RetentionIn(BaseModel):
@@ -192,23 +221,25 @@ async def _read_upload(file: UploadFile) -> bytes:
             status_code=413,
             detail=f"备份文件不能超过 {limit_mb} MB（本次 {declared} 字节）",
         )
-    chunks: List[bytes] = []
-    total = 0
-    while True:
-        chunk = await file.read(UPLOAD_CHUNK_BYTES)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > limit:
-            raise HTTPException(
-                status_code=413,
-                detail=f"备份文件不能超过 {limit_mb} MB",
-            )
-        chunks.append(chunk)
-    content = b"".join(chunks)
-    if not content:
-        raise HTTPException(status_code=400, detail="文件为空")
-    return content
+    # 分块落进 SpooledTemporaryFile（>8MB 自动转磁盘）：既不在内存里攒 chunks
+    # （256MB 包会同时存在 chunks 与 join 结果两份），也不会让大载荷先吃满内存。
+    with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b") as buf:
+        total = 0
+        while True:
+            chunk = await file.read(UPLOAD_CHUNK_BYTES)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > limit:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"备份文件不能超过 {limit_mb} MB",
+                )
+            buf.write(chunk)
+        if total == 0:
+            raise HTTPException(status_code=400, detail="文件为空")
+        buf.seek(0)
+        return buf.read()
 
 
 def _photo_counts(parsed: dict) -> Dict[str, int]:
@@ -513,6 +544,7 @@ async def _build_backup_export(
 @router.post("/export/jobs")
 async def start_export_backup(
     payload: BackupExportIn,
+    request: Request,
     db: DatabaseManager = Depends(get_db),
     session_id: str = Depends(require_session),
 ) -> Dict[str, Any]:
@@ -522,6 +554,9 @@ async def start_export_backup(
     没有任何反馈。这里改成任务：POST 立刻返回，前端按 stage/done/total 显示进度，
     完成后再去下载。
     """
+
+    _require_auth_columns_ack(payload)
+    _log_export_actor(session_id, request, payload)
 
     async def build(handle: JobHandle) -> JobResult:
         return await _build_backup_export(handle, payload, db)
@@ -568,9 +603,26 @@ async def download_export_backup(job_id: str) -> FileResponse:
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
+@router.post("/export/jobs/{job_id}/cancel")
+async def cancel_export_backup(
+    job_id: str,
+    session_id: str = Depends(require_session),
+) -> Dict[str, Any]:
+    """取消运行中的导出任务；已结束的任务原样返回（幂等）。"""
+    try:
+        snapshot = export_jobs.cancel(job_id)
+    except ExportJobError as exc:
+        raise _export_job_http_error(exc) from exc
+    return {
+        "job_id": job_id,
+        "state": snapshot["state"],
+        "error": snapshot["error"],
+    }
+
 @router.post("/export")
 async def export_backup(
     payload: BackupExportIn,
+    request: Request,
     db: DatabaseManager = Depends(get_db),
     session_id: str = Depends(require_session),
 ):
@@ -579,6 +631,9 @@ async def export_backup(
     兼容入口：管理后台走 ``/export/jobs`` 任务式（能看到进度、内存更省）。这条路径
     要把成品整包读回内存当响应体，只适合小包或脚本调用。
     """
+    _require_auth_columns_ack(payload)
+    _log_export_actor(session_id, request, payload)
+
     collected: dict = {}
     try:
         collected = await _collect_export_payload(payload, db)
@@ -747,6 +802,10 @@ async def _apply_parsed_backup(
                 "message": "当前数据引用的照片不在这份备份里："
                 + "、".join(blocked)
                 + "；请确认后强制继续，或取消勾选这类照片",
+                # 应用时才发现差异，前端手里可能还是「没有差异」的旧预览。
+                # 把最新结论带回去，界面才能立刻出现强制继续选项并允许同 token 重试。
+                "requires_force": True,
+                "cross_point": diff,
                 "missing": {
                     PHOTO_STANDARD: len(missing.get(PHOTO_STANDARD) or []),
                     PHOTO_OTHER: len(missing.get(PHOTO_OTHER) or []),
@@ -823,52 +882,19 @@ async def _apply_parsed_backup(
     # 只写服务端日志等于没说：页面显示成功，漏采却要几天后才被发现。
     restore_warnings: List[str] = []
 
-    if apply_credentials:
-        try:
-            credentials_store.save_credentials(parsed["credentials"])
-            applied[CONTENT_CREDENTIALS] = True
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"备份中的凭据无效：{exc}")
-        # 更新用的 GitHub 凭据与 POS 凭据同一把密钥：跟着「凭据」一起回滚，
-        # 否则换机/还原后「系统更新」要重新申请 PAT。
-        github_bytes = parsed.get("github_release_enc")
-        if github_bytes:
-            try:
-                github_path = backup_service.get_github_release_credential_path()
-                github_path.parent.mkdir(parents=True, exist_ok=True)
-                github_path.write_bytes(github_bytes)
-                try:
-                    os.chmod(github_path, 0o600)
-                except OSError:
-                    pass
-            except OSError as exc:
-                logger.warning("恢复 GitHub 更新凭据失败: %s", exc)
-
-    if apply_scraper_state and parsed.get("run_state"):
-        restored_state = backup_service.restore_run_state(parsed["run_state"])
-        applied[CONTENT_SCRAPER_STATE] = bool(restored_state)
-        if not restored_state:
-            logger.warning("采集状态写回失败：备份里没有可用的运行期状态")
-            restore_warnings.append(
-                "采集状态没有可用的内容，本次未写回；采集器仍按当前基线工作"
-            )
-
-    if apply_runtime and parsed["runtime"] is not None:
-        try:
-            await runtime_settings.save_runtime_settings(db, parsed["runtime"])
-            applied[CONTENT_RUNTIME] = True
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"备份中的运行配置无效：{exc}")
-
     # 逐表合并报告只属于 SQLite 的逐表合并路径；整库恢复没有「部分成功」，
     # 保留空 dict 是为了不改动响应结构。
     merge_reports: Dict[str, dict] = {}
 
+    auth_restored = False
     if apply_app_db and app_pg_bytes is not None:
         # 与「本机回滚快照 → 恢复整库数据」同一条路径：断连 → pg_restore --clean
         # → 连回来（含 identity 序列重置）。
         try:
-            await backup_service.restore_app_pg_from_bytes(db, app_pg_bytes)
+            # 返回值直接进响应：只接受布尔，别把替身/未来实现的对象漏给 JSON 序列化。
+            auth_restored = bool(
+                await backup_service.restore_app_pg_from_bytes(db, app_pg_bytes)
+            )
             applied[CONTENT_APP_PG] = True
         except backup_service.RestoreNotAppliedError as exc:
             # T2-V1：``pg_restore`` 自己就失败了（退出码非 0，什么都没改写），重连
@@ -909,6 +935,59 @@ async def _apply_parsed_backup(
     if apply_recipes and applied[CONTENT_APP_PG]:
         applied[CONTENT_RECIPES] = True
 
+    # 顺序原则：唯一不可逆的整库恢复先做。它的失败会直接把请求打断，
+    # 不会留下「凭据已换、库没恢复」的半套状态。文件类（凭据/采集状态）
+    # 与 DB 内的运行配置放在它之后：运行配置本来就会被整库结构覆盖，
+    # 必须先恢复库再写它。此时若后置步骤失败，响应会明确「库已恢复、
+    # 这一项没写回」，操作人可以用前置快照回滚，而不是以为整体没生效。
+    if apply_credentials:
+        try:
+            credentials_store.save_credentials(parsed["credentials"])
+            applied[CONTENT_CREDENTIALS] = True
+        except ValueError as exc:
+            if applied[CONTENT_APP_PG]:
+                restore_warnings.append(
+                    f"整库已恢复，但备份里的 POS 凭据无效，未写回：{exc}"
+                )
+            else:
+                raise HTTPException(status_code=400, detail=f"备份中的凭据无效：{exc}")
+        # 更新用的 GitHub 凭据与 POS 凭据同一把密钥：跟着「凭据」一起回滚，
+        # 否则换机/还原后「系统更新」要重新申请 PAT。
+        github_bytes = parsed.get("github_release_enc")
+        if github_bytes:
+            try:
+                github_path = backup_service.get_github_release_credential_path()
+                github_path.parent.mkdir(parents=True, exist_ok=True)
+                github_path.write_bytes(github_bytes)
+                try:
+                    os.chmod(github_path, 0o600)
+                except OSError:
+                    pass
+            except OSError as exc:
+                logger.warning("恢复 GitHub 更新凭据失败: %s", exc)
+                restore_warnings.append(f"GitHub 更新凭据未写回：{exc}")
+
+    if apply_scraper_state and parsed.get("run_state"):
+        restored_state = backup_service.restore_run_state(parsed["run_state"])
+        applied[CONTENT_SCRAPER_STATE] = bool(restored_state)
+        if not restored_state:
+            logger.warning("采集状态写回失败：备份里没有可用的运行期状态")
+            restore_warnings.append(
+                "采集状态没有可用的内容，本次未写回；采集器仍按当前基线工作"
+            )
+
+    if apply_runtime and parsed["runtime"] is not None:
+        try:
+            await runtime_settings.save_runtime_settings(db, parsed["runtime"])
+            applied[CONTENT_RUNTIME] = True
+        except ValueError as exc:
+            if applied[CONTENT_APP_PG]:
+                restore_warnings.append(
+                    f"整库已恢复，但备份里的运行配置无效，未写回：{exc}"
+                )
+            else:
+                raise HTTPException(status_code=400, detail=f"备份中的运行配置无效：{exc}")
+
     restored_photos = {PHOTO_STANDARD: 0, PHOTO_OTHER: 0, PHOTO_WASTAGE: 0}
     if apply_standard_photos or apply_other_photos or apply_wastage_photos:
         restored_photos = backup_points.restore_photos(
@@ -916,9 +995,26 @@ async def _apply_parsed_backup(
             parsed.get("other_photos") if apply_other_photos else {},
             parsed.get("wastage_photos") if apply_wastage_photos else {},
         )
-        applied[CONTENT_STANDARD_PHOTOS] = bool(apply_standard_photos)
-        applied[CONTENT_OTHER_PHOTOS] = bool(apply_other_photos)
-        applied[CONTENT_WASTAGE_PHOTOS] = bool(apply_wastage_photos)
+        # 勾了不等于恢复成功：包内该类照片可能是空的，或者逐张写盘失败（权限/磁盘满）。
+        # 只有真的落盘了才把这类标成 applied，否则响应会谎报「已恢复」。
+        for content, label, requested in (
+            (CONTENT_STANDARD_PHOTOS, "标准照片", apply_standard_photos),
+            (CONTENT_OTHER_PHOTOS, "其它照片", apply_other_photos),
+            (CONTENT_WASTAGE_PHOTOS, "损耗照片", apply_wastage_photos),
+        ):
+            if not requested:
+                continue
+            key = {
+                CONTENT_STANDARD_PHOTOS: PHOTO_STANDARD,
+                CONTENT_OTHER_PHOTOS: PHOTO_OTHER,
+                CONTENT_WASTAGE_PHOTOS: PHOTO_WASTAGE,
+            }[content]
+            count = int(restored_photos.get(key, 0) or 0)
+            applied[content] = count > 0
+            if count <= 0:
+                restore_warnings.append(
+                    f"{label}没有恢复：备份包里没有这类照片，或写入照片目录失败，请查看运行日志"
+                )
 
     photo_consistency = await _after_restore_photo_consistency(
         bool(
@@ -949,8 +1045,13 @@ async def _apply_parsed_backup(
                 f"（{reload_error}）：请重启应用，否则恢复后到重启前的订单可能漏采"
             )
 
+    if applied[CONTENT_APP_PG] and not auth_restored:
+        restore_warnings.append(
+            "整库已恢复，但当前管理员登录数据未能写回：备份里的旧账号/会话已生效，"
+            "请用备份时的管理员密码登录；如果已不记得，需要按部署文档重置管理员。"
+        )
     session_invalidated = (
-        applied[CONTENT_APP_PG] or applied[CONTENT_CREDENTIALS]
+        (applied[CONTENT_APP_PG] and not auth_restored) or applied[CONTENT_CREDENTIALS]
     )
     merge_failed_rows = sum(
         int(report.get("total_failed") or 0) for report in merge_reports.values()
@@ -966,6 +1067,7 @@ async def _apply_parsed_backup(
         "photo_consistency": photo_consistency,
         "snapshot_ts": snapshot_ts,
         "session_invalidated": session_invalidated,
+        "auth_restored": auth_restored,
         "warnings": restore_warnings,
         "merge_failed_rows": merge_failed_rows,
         "merge_reports": merge_reports,
@@ -983,9 +1085,17 @@ async def import_backup_preview(
     backup_import_staging.cleanup_expired_staging()
     content = await _read_upload(file)
     try:
-        parsed = backup_service.parse_backup(content, passphrase)
+        # PBKDF2 + 解密 + tar 解包 + 逐成员 SHA-256 都是纯 CPU 的同步活，
+        # 直接在 async 端点里跑会把单 worker 的事件循环整个堵住（其他请求/WS 心跳
+        # 全停）。丢到线程池，并给一个上限：卡住的包不该让请求无限挂着。
+        parsed = await asyncio.wait_for(
+            asyncio.to_thread(backup_service.parse_backup, content, passphrase),
+            timeout=BACKUP_PARSE_TIMEOUT_SECONDS,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=504, detail="备份包解析超时，请确认文件是否完整")
 
     import_token = backup_import_staging.create_staging(session_id, parsed)
     meta = parsed["meta"]
@@ -1316,6 +1426,8 @@ async def list_points(db: DatabaseManager = Depends(get_db)):
         "export_app_db_supported": True,
         "app_db_export_format": "pgdump",
         "app_db_restore_mode": "overwrite_only",
+        # 快照根目录下名字不合规的目录：只展示（谁占了磁盘），不可恢复、不提供删除。
+        "unknown_dirs": backup_service.list_unknown_snapshot_dirs(),
     }
 
 
@@ -1520,6 +1632,16 @@ async def run_cleanup(
                 "再点一次「立即清理」"
             ),
         )
-    result = backup_points.apply_cleanup(config)
+    # 清理同样会不可逆地删数据：与恢复共用一把锁，避免「恢复刚写到一半、
+    # 清理把前置快照删了」。删除范围钉死为这次令牌对应的预览集合。
+    confirmed_ids = [
+        entry["id"]
+        for section in ("snapshot", "export", "cold")
+        for entry in (preview.get(section) or {}).get("delete") or []
+    ]
+    with _restore_exclusive("备份清理"):
+        result = backup_points.apply_cleanup(
+            config, preview=preview, confirmed_ids=confirmed_ids
+        )
     backup_points.refresh_backup_health()
     return {"success": True, "plan_token": token, **result}

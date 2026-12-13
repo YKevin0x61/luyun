@@ -13,7 +13,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from config import settings
-from services.credentials_store import CHINA_TZ
+from services.credentials_store import (
+    CHINA_TZ,
+    decrypt_staging_json,
+    encrypt_staging_json,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +25,7 @@ STAGING_DIRNAME = ".import-staging"
 STAGING_META_FILENAME = "staging_meta.json"
 BACKUP_META_FILENAME = "meta.json"
 CREDENTIALS_FILENAME = "credentials.json"
+CREDENTIALS_ENC_FILENAME = "credentials.enc"
 RUNTIME_FILENAME = "runtime.json"
 APP_DB_FILENAME = "app.db"
 APP_PG_FILENAME = "app.pgdump"
@@ -147,7 +152,11 @@ def create_staging(owner: str, parsed: dict) -> str:
         },
     )
     _write_private_json(staging_dir / BACKUP_META_FILENAME, parsed["meta"])
-    _write_private_json(staging_dir / CREDENTIALS_FILENAME, parsed["credentials"])
+    # 不落明文：暂存目录会活到 TTL，POS 密码不能以 JSON 原文躺在磁盘上。
+    _write_private_bytes(
+        staging_dir / CREDENTIALS_ENC_FILENAME,
+        encrypt_staging_json(parsed["credentials"]),
+    )
 
     runtime = parsed.get("runtime")
     if runtime is not None:
@@ -170,6 +179,7 @@ def create_staging(owner: str, parsed: dict) -> str:
     for kind, member_key in (
         ("standard", "standard_photos"),
         ("other", "other_photos"),
+        ("wastage", "wastage_photos"),
     ):
         blobs = parsed.get(member_key) or {}
         if not blobs:
@@ -219,8 +229,15 @@ def load_parsed_from_staging(token: str, owner: str) -> dict:
 
     meta_path = staging_dir / BACKUP_META_FILENAME
     cred_path = staging_dir / CREDENTIALS_FILENAME
-    if not meta_path.is_file() or not cred_path.is_file():
+    cred_enc_path = staging_dir / CREDENTIALS_ENC_FILENAME
+    if not meta_path.is_file() or not (cred_path.is_file() or cred_enc_path.is_file()):
         raise FileNotFoundError("导入暂存不完整")
+
+    if cred_enc_path.is_file():
+        credentials = decrypt_staging_json(cred_enc_path.read_bytes())
+    else:
+        # 兼容本次改动之前创建的暂存（TTL 内仍可能被 apply）。
+        credentials = _read_json(cred_path)
 
     runtime_data = None
     runtime_path = staging_dir / RUNTIME_FILENAME
@@ -244,7 +261,12 @@ def load_parsed_from_staging(token: str, owner: str) -> dict:
 
     standard_photos: dict = {}
     other_photos: dict = {}
-    for kind, target in (("standard", standard_photos), ("other", other_photos)):
+    wastage_photos: dict = {}
+    for kind, target in (
+        ("standard", standard_photos),
+        ("other", other_photos),
+        ("wastage", wastage_photos),
+    ):
         kind_dir = staging_dir / PHOTO_DIRNAME / kind
         if not kind_dir.is_dir():
             continue
@@ -254,13 +276,14 @@ def load_parsed_from_staging(token: str, owner: str) -> dict:
 
     return {
         "meta": _read_json(meta_path),
-        "credentials": _read_json(cred_path),
+        "credentials": credentials,
         "runtime": runtime_data,
         "app_db_bytes": app_db_bytes,
         "app_pg_bytes": app_pg_bytes,
         "recipes_db_bytes": recipes_db_bytes,
         "standard_photos": standard_photos,
         "other_photos": other_photos,
+        "wastage_photos": wastage_photos,
     }
 
 

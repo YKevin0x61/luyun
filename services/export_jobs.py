@@ -379,6 +379,27 @@ class ExportJobs:
             raise ExportJobNotFound()
         return self._snapshot(job)
 
+    def cancel(self, job_id: str) -> Dict[str, Any]:
+        """人工取消运行中的任务，返回取消后的状态快照。
+
+        已结束的任务原样返回（幂等）：前端可能连点两次，第二次不该报错。
+        运行中的任务在这里就落成 failed +「用户取消导出」，不等 `_run` 的
+        CancelledError 分支——task.cancel() 只是投递，接口响应若仍是 running，
+        前端会误以为没取消掉。
+        """
+        job = self._jobs.get(job_id)
+        if job is None:
+            raise ExportJobNotFound()
+        if job["state"] == STATE_RUNNING:
+            job["_cancel_reason"] = "用户取消导出"
+            job.update(state=STATE_FAILED, error="用户取消导出")
+            task = self._tasks.get(job_id)
+            if task is not None and not task.done():
+                task.cancel()
+            else:
+                self._finalize(job_id)
+        return self._snapshot(job)
+
     def path(self, job_id: str) -> Path:
         snapshot = self.state(job_id)
         if snapshot["state"] == STATE_FAILED:

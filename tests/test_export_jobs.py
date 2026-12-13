@@ -278,6 +278,63 @@ def test_runtime_cap_cancels_a_hung_job_and_cleans_its_workdir(tmp_path):
     _run(main())
 
 
+def test_cancel_running_job_marks_failed_and_is_idempotent(tmp_path):
+    async def main():
+        jobs = _jobs(tmp_path)
+        started = asyncio.Event()
+        workdir = None
+
+        async def build(handle):
+            nonlocal workdir
+            workdir = handle.workdir
+            started.set()
+            await asyncio.Event().wait()
+
+        job_id = jobs.start("backup", build, max_running=1)
+        await asyncio.wait_for(started.wait(), timeout=1)
+
+        snapshot = jobs.cancel(job_id)
+        assert snapshot["state"] == STATE_FAILED
+        assert snapshot["error"] == "用户取消导出"
+
+        finished = await _wait(jobs, job_id)
+        assert finished["state"] == STATE_FAILED
+        # cancel() 先落 failed 再投递 task.cancel()；workdir 要等 _run 收尾才清
+        for _ in range(100):
+            if not workdir.exists():
+                break
+            await asyncio.sleep(0.01)
+        assert not workdir.exists(), "取消后要清掉半成品工作目录"
+
+        # 幂等：已结束的任务再取消一次不报错，状态不变
+        again = jobs.cancel(job_id)
+        assert again["state"] == STATE_FAILED
+
+        with pytest.raises(ExportJobNotFound):
+            jobs.cancel("nope")
+
+    _run(main())
+
+
+def test_cancel_finished_job_returns_its_state(tmp_path):
+    async def main():
+        jobs = _jobs(tmp_path)
+
+        async def build(handle):
+            artifact = handle.workdir / "out.bin"
+            artifact.write_bytes(b"x")
+            return JobResult(artifact, "out.bin")
+
+        job_id = jobs.start("archive", build, max_running=1)
+        await _wait(jobs, job_id)
+
+        snapshot = jobs.cancel(job_id)
+        assert snapshot["state"] == STATE_DONE
+        assert jobs.state(job_id)["state"] == STATE_DONE
+
+    _run(main())
+
+
 def test_sweep_orphans_only_removes_directories_older_than_the_cutoff(tmp_path):
     root = tmp_path / "export-tmp"
     old = root / "old-job"

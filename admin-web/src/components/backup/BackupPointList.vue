@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import SvgIcon from '../SvgIcon.vue'
 import StatusPill from '../ui/StatusPill.vue'
-import { formatTs } from '../../utils/backupProgress'
+import { formatBytes, formatTs } from '../../utils/backupProgress'
 import {
   backupPointRow,
   backupPointsEmptyHint,
@@ -24,6 +24,8 @@ const props = defineProps({
   /** { [pointId]: { ok, messages, recoverable, checked_at } } —— 刚跑完的手动校验。 */
   validateResults: { type: Object, default: () => ({}) },
   notBackedUp: { type: Array, default: () => [] },
+  /** 快照根目录下名字不合规、被跳过的目录（只读展示，不可恢复）。 */
+  unknownDirs: { type: Array, default: () => [] },
 })
 
 defineEmits(['validate', 'rollback', 'download', 'refresh'])
@@ -118,6 +120,11 @@ const recoverableCount = computed(
     + groups.value.find((g) => g.key === 'exports').items.length,
 )
 const emptyHint = computed(() => backupPointsEmptyHint(props.points))
+
+const unknownDirRows = computed(() => (props.unknownDirs || []).map((dir) => ({
+  ...dir,
+  sizeLabel: dir.size_bytes == null ? '体积未知' : formatBytes(dir.size_bytes),
+})))
 
 function photoText(row) {
   return row.photoLines.map((line) => `${line.label} ${line.text}`).join('；')
@@ -215,6 +222,18 @@ function photoText(row) {
             </div>
           </li>
         </ul>
+        <!-- 名字不合规的目录只展示：说明为什么不可恢复、占了多少磁盘；不提供删除入口。 -->
+        <div v-if="g.key === 'snapshots' && unknownDirRows.length" class="points__unknown">
+          <p class="points__unknown-title">无法识别的目录（已跳过）</p>
+          <p class="points__unknown-hint">目录名应为 YYYYMMDD_HHMMSS，否则不当作快照；本页只展示占用，不提供删除。</p>
+          <ul>
+            <li v-for="dir in unknownDirRows" :key="dir.path">
+              <strong>{{ dir.name }}</strong>
+              <span class="points__unknown-size">{{ dir.sizeLabel }}</span>
+              <span>{{ dir.reason }}</span>
+            </li>
+          </ul>
+        </div>
       </div>
     </template>
 
@@ -301,6 +320,18 @@ function photoText(row) {
 .points__excluded > summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
 .points__excluded ul { margin: 4px 0 0; padding-left: 18px; }
 .points__excluded li { margin-bottom: 3px; }
+
+.points__unknown {
+  margin-top: 10px; padding: 8px 10px;
+  font-size: var(--fs-12); line-height: 1.6; color: var(--text-dim);
+  background: var(--card2);
+  border: 1px dashed var(--border); border-radius: 8px;
+}
+.points__unknown-title { margin: 0 0 4px; font-weight: 600; color: var(--text); }
+.points__unknown-hint { margin: 0 0 6px; color: var(--yellow); overflow-wrap: anywhere; }
+.points__unknown ul { margin: 0; padding-left: 18px; }
+.points__unknown li { margin-bottom: 3px; overflow-wrap: anywhere; }
+.points__unknown-size { margin: 0 8px; color: var(--text); }
 
 @media (max-width: 560px) {
   .point__actions { margin-left: 0; width: 100%; }

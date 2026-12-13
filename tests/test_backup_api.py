@@ -474,12 +474,13 @@ class BackupExportImportRoundTripTest(_ApiTestBase):
             export = await self.client.post(
                 "/api/backup/export",
                 json={
-                    "passphrase": "pass1234",
+                    "passphrase": "pass123456789",
                     "include_runtime": False,
                     "include_app_db": True,
                     "include_standard_photos": True,
-                    "include_other_photos": True,
-                },
+            "include_other_photos": True,
+            "acknowledge_auth_columns": True,
+        },
             )
         self.assertEqual(export.status_code, 200, export.text)
         blob = export.content
@@ -500,7 +501,7 @@ class BackupExportImportRoundTripTest(_ApiTestBase):
         preview = await self.client.post(
             "/api/backup/import/preview",
             files={"file": ("b.luyunbak", blob, "application/octet-stream")},
-            data={"passphrase": "pass1234"},
+            data={"passphrase": "pass123456789"},
         )
         self.assertEqual(preview.status_code, 200, preview.text)
         preview_body = preview.json()
@@ -558,9 +559,10 @@ class BackupExportBackendCapabilityTest(_ApiTestBase):
 
     def _export_body(self, *, include_app_db: bool) -> dict:
         return {
-            "passphrase": "pass1234",
+            "passphrase": "pass123456789",
             "include_runtime": False,
             "include_app_db": include_app_db,
+            "acknowledge_auth_columns": include_app_db,
             "include_standard_photos": False,
             "include_other_photos": False,
         }
@@ -613,7 +615,7 @@ class BackupExportBackendCapabilityTest(_ApiTestBase):
             )
 
         self.assertEqual(response.status_code, 200, response.text)
-        parsed = backup_service.parse_backup(response.content, "pass1234")
+        parsed = backup_service.parse_backup(response.content, "pass123456789")
         self.assertEqual(parsed["app_pg_bytes"], b"PGDMP-CONTENT")
         self.assertIsNone(parsed["app_db_bytes"])
         self.assertEqual(parsed["meta"]["includes"]["app_pg"], True)
@@ -630,6 +632,25 @@ class BackupExportBackendCapabilityTest(_ApiTestBase):
         self.assertIn("recipes_db", exported[0]["contents"])
         self.assertTrue(exported[0]["recoverable"])
 
+    async def test_export_pg_dump_requires_auth_columns_ack(self):
+        """整库包里有管理员密码哈希与会话：不勾确认必须 400，且不落任何包。"""
+        body = self._export_body(include_app_db=True)
+        body.pop("acknowledge_auth_columns")
+        response = await self.client.post("/api/backup/export", json=body)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("管理员密码哈希", response.json()["detail"])
+
+        job = await self.client.post("/api/backup/export/jobs", json=body)
+        self.assertEqual(job.status_code, 400)
+        self.assertIn("管理员密码哈希", job.json()["detail"])
+
+    async def test_export_without_app_db_needs_no_ack(self):
+        """不打包业务库时不含认证数据，确认门槛不该拦下运行配置导出。"""
+        body = self._export_body(include_app_db=False)
+        body.pop("acknowledge_auth_columns")
+        response = await self.client.post("/api/backup/export", json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+
     async def test_no_sqlite_recipes_member_producer(self):
         """SQLite 时代的配方成员（recipes.db）不该再有产出方。"""
         self.assertFalse(hasattr(backup_service, "export_recipes_db_bytes"))
@@ -639,7 +660,7 @@ class BackupExportBackendCapabilityTest(_ApiTestBase):
 
     def _pg_backup_blob(self) -> bytes:
         blob, _meta = backup_service.build_export_backup(
-            "pass1234",
+            "pass123456789",
             include_runtime=False,
             runtime_data=None,
             include_app_db=True,
@@ -654,7 +675,7 @@ class BackupExportBackendCapabilityTest(_ApiTestBase):
         response = await self.client.post(
             "/api/backup/import/preview",
             files={"file": ("b.luyunbak", blob, "application/octet-stream")},
-            data={"passphrase": "pass1234"},
+            data={"passphrase": "pass123456789"},
         )
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()
@@ -774,7 +795,7 @@ class BackupExportBackendCapabilityTest(_ApiTestBase):
                 f"/api/backup/export/jobs/{job_id}/download"
             )
             self.assertEqual(download.status_code, 200)
-            parsed = backup_service.parse_backup(download.content, "pass1234")
+            parsed = backup_service.parse_backup(download.content, "pass123456789")
             self.assertEqual(parsed["app_pg_bytes"], b"PGDMP-CONTENT")
             # 完成后的包同时登记成本机导出备份点
             points_response = await self.client.get("/api/backup/points")
