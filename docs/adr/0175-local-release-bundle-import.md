@@ -10,7 +10,7 @@
    - `luyun-release-bundle-<version>.tar.gz`：网页导入选的发行包；
    - `SHA256SUMS`：与包同目录的硬校验 sidecar；
    - `build-info.json`：本机构建记录（commit、大小、sha256、构建时间）。
-   
+
    包内仍是**目录内容**的 tar.gz，不是再套一层目录；`RELEASE_MANIFEST.json` 的 `tag` / `app_version` / `commit` 契约保持不变。
 
 2. **构建逻辑只有一套。** `scripts/release_build_lib.sh` 承载 Admin/KDS 构建、`git archive HEAD` 取树、覆盖构建产物、写 manifest、生成 checksums。`scripts/build_release.sh` 与过渡期的 `scripts/publish_release.sh` 都调用它，避免本地包与 GitHub 资产漂移。`publish_release.sh` 只在 0.10.0 的最后一次在线发布中使用，之后退役。
@@ -20,7 +20,7 @@
    - `POST /api/release-update/local/releases/import`：multipart 上传包 + `SHA256SUMS`；
    - `POST /api/release-update/local/releases/apply`：记录更新意图并拉起既有 Update Job；
    - `DELETE /api/release-update/local/releases/{version}`：删除非当前、非作业目标版本。
-   
+
    管理员必须再点一次「应用更新」并输入目标版本号才真正切换代码。
 
 4. **本机包库是文件系统，不新增数据库表。** 默认 `<部署目录>/data/release_bundles/`，可用 `RELEASE_LOCAL_STORE_DIR` 覆盖。每个版本目录含包、`SHA256SUMS`、`import-meta.json`（上传人、时间、原文件名、sha256、大小）。版本列表靠扫描目录；损坏目录以 `valid=false` 展示，不参与保留计数，也不自动删除。
