@@ -100,6 +100,15 @@ const RANKS = {
 }
 const JOB_IDLE = { job: { stage: 'idle' }, log_tail: '' }
 const GITHUB_CONFIG = { repo: 'acme/luyun', token_configured: false, updated_at: null }
+const LOCAL_RELEASES = {
+  success: true,
+  store_dir: '/srv/luyun/data/release_bundles',
+  keep_versions: 5,
+  max_upload_mb: 512,
+  max_extract_mb: 2048,
+  current_version: '0.8.0',
+  versions: [],
+}
 const HISTORY_OK = {
   entries: [
     {
@@ -135,6 +144,8 @@ function setupApi({
         return history
       case '/api/release-update/github-config':
         return github
+      case '/api/release-update/local/releases':
+        return LOCAL_RELEASES
       case '/api/db-migrations':
         return migrations
       // 人事 · 职级选项（ADR 0166）：挂在系统节里，但它的说明折在 <details> 里，

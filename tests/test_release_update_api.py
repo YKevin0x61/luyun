@@ -5,7 +5,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import io
+import json
 import tempfile
+import tarfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -28,6 +32,7 @@ from services.release_update import (
     UpdatePreflight,
     VersionCheckResult,
 )
+from services.release_update.local_store import LocalReleaseError, LocalReleaseStore
 
 
 def _run(coro):
@@ -75,6 +80,38 @@ def _sample_result(**preflight_overrides) -> VersionCheckResult:
         update_available=True,
         preflight=_sample_preflight(**preflight_overrides),
     )
+
+
+LOCAL_VERSION = "0.10.1"
+LOCAL_COMMIT = "b" * 40
+
+
+def _local_bundle_bytes(version: str = LOCAL_VERSION) -> bytes:
+    manifest = {
+        "schema_version": 1,
+        "tag": f"v{version}",
+        "app_version": version,
+        "commit": LOCAL_COMMIT,
+        "requirements_fingerprint": "sha256:" + "d" * 64,
+        "artifacts": {
+            "bundle": "luyun-release-bundle.tar.gz",
+            "checksums": "SHA256SUMS",
+        },
+    }
+    files = {
+        "RELEASE_MANIFEST.json": json.dumps(manifest).encode("utf-8"),
+        "admin-web/dist/index.html": b"<html>admin</html>",
+        "public/kds/index.html": b"<html>kds</html>",
+        "public/kds/assets/app.js": b"console.log(1)",
+        "requirements.txt": b"fastapi\n",
+    }
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
+        for name, payload in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(payload)
+            tar.addfile(info, io.BytesIO(payload))
+    return buffer.getvalue()
 
 
 class ReleaseUpdateApiTest(unittest.TestCase):
@@ -424,6 +461,119 @@ class ReleaseUpdateApiTest(unittest.TestCase):
         self.assertEqual(job["target_tag"], "v0.1.0")
         self.assertEqual(job["previous_ref"], "v0.2.0")
         self.assertEqual(job["log_path"], "data/update_job.log")
+
+    def _local_store(self) -> LocalReleaseStore:
+        root = Path(self._tmpdir.name) / "release_bundles"
+        store = LocalReleaseStore(root, keep_versions=5)
+        fake = mock.Mock()
+        fake.local_store = store
+        fake.local_versions.side_effect = lambda: [
+            {
+                **item.to_dict(),
+                "is_current": False,
+                "is_job_target": False,
+                "is_applicable": item.valid,
+            }
+            for item in store.list_releases()
+        ]
+        self.app.dependency_overrides[get_release_update] = lambda: fake
+        return store
+
+    def test_local_list_reports_store_limits_and_empty_versions(self):
+        self._local_store()
+        with TestClient(self.app) as client:
+            resp = client.get("/api/release-update/local/releases")
+
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertTrue(body["success"])
+        self.assertEqual(body["versions"], [])
+        self.assertEqual(body["keep_versions"], 5)
+        self.assertEqual(body["current_version"], "")
+        self.assertTrue(body["store_dir"].endswith("release_bundles"))
+
+    def test_local_import_then_list(self):
+        self._local_store()
+        payload = _local_bundle_bytes()
+        filename = f"luyun-release-bundle-{LOCAL_VERSION}.tar.gz"
+        sums = f"{hashlib.sha256(payload).hexdigest()}  {filename}\n"
+
+        with TestClient(self.app) as client:
+            resp = client.post(
+                "/api/release-update/local/releases/import",
+                files={
+                    "bundle": (filename, payload, "application/gzip"),
+                    "checksums": ("SHA256SUMS", sums.encode("utf-8"), "text/plain"),
+                },
+            )
+            listed = client.get("/api/release-update/local/releases")
+
+        self.assertEqual(resp.status_code, 200, resp.text)
+        body = resp.json()
+        self.assertTrue(body["success"])
+        self.assertEqual(body["release"]["version"], LOCAL_VERSION)
+        self.assertEqual(body["release"]["commit"], LOCAL_COMMIT)
+        self.assertEqual(len(body["versions"]), 1)
+        self.assertEqual(listed.json()["versions"][0]["version"], LOCAL_VERSION)
+        self.assertTrue(listed.json()["versions"][0]["is_applicable"])
+
+    def test_local_import_rejects_wrong_filename_and_checksum(self):
+        self._local_store()
+        payload = _local_bundle_bytes()
+        filename = f"luyun-release-bundle-{LOCAL_VERSION}.tar.gz"
+        with TestClient(self.app) as client:
+            wrong_name = client.post(
+                "/api/release-update/local/releases/import",
+                files={
+                    "bundle": ("bundle.tar.gz", payload, "application/gzip"),
+                    "checksums": ("SHA256SUMS", b"x", "text/plain"),
+                },
+            )
+            wrong_sum = client.post(
+                "/api/release-update/local/releases/import",
+                files={
+                    "bundle": (filename, payload, "application/gzip"),
+                    "checksums": ("SHA256SUMS", b"0" * 64 + b"  " + filename.encode() + b"\n", "text/plain"),
+                },
+            )
+
+        self.assertEqual(wrong_name.status_code, 415)
+        self.assertEqual(wrong_name.json()["detail"]["code"], "invalid_filename")
+        self.assertEqual(wrong_sum.status_code, 400)
+        self.assertEqual(wrong_sum.json()["detail"]["code"], "checksum_mismatch")
+
+    def test_local_apply_maps_domain_error_to_http_status(self):
+        fake = mock.Mock()
+        fake.local_store = LocalReleaseStore(Path(self._tmpdir.name) / "release_bundles")
+        fake.apply_local.side_effect = LocalReleaseError(
+            "not_found", "本地没有版本 0.10.1", status_code=404
+        )
+        self.app.dependency_overrides[get_release_update] = lambda: fake
+
+        with TestClient(self.app) as client:
+            resp = client.post(
+                "/api/release-update/local/releases/apply",
+                json={"version": "0.10.1"},
+            )
+
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(resp.json()["detail"]["code"], "not_found")
+        fake.apply_local.assert_called_once_with(
+            "0.10.1", peak_override=False, discard_local_changes=False
+        )
+
+    def test_local_delete_calls_store_and_returns_versions(self):
+        fake = mock.Mock()
+        fake.local_store = LocalReleaseStore(Path(self._tmpdir.name) / "release_bundles")
+        fake.local_versions.return_value = []
+        self.app.dependency_overrides[get_release_update] = lambda: fake
+
+        with TestClient(self.app) as client:
+            resp = client.delete("/api/release-update/local/releases/0.10.1")
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["version"], "0.10.1")
+        fake.delete_local.assert_called_once_with("0.10.1")
 
 
 class ReleaseUpdateNonBlockingApiTest(unittest.IsolatedAsyncioTestCase):

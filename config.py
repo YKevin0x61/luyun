@@ -13,7 +13,7 @@ class Settings(BaseSettings):
 
     # 基础配置
     APP_NAME: str = "LuyunOrder"
-    APP_VERSION: str = "0.9.15"
+    APP_VERSION: str = "0.10.0"
     # 安全默认：不开 /docs、cookie 带 Secure。开发机在 .env 里显式写 DEBUG=true。
     DEBUG: bool = False
     # 关掉 lifespan 里的常驻后台循环（爬虫轮询、卫生调度、企微推送、数据质量调度）。
@@ -228,6 +228,21 @@ class Settings(BaseSettings):
     RELEASE_DOWNLOAD_BASE: str = "https://github.com"
     # Empty → project root (directory containing main.py).
     RELEASE_UPDATE_REPO_DIR: str = ""
+
+    # 本地发行包导入（GitHub 通道之外的离线补充）
+    # 空 → {项目根}/data/release_bundles/。可用外部盘绝对路径覆盖；目录必须对
+    # 运行应用的用户可写。应用更新时 data/ 会整体随保留路径复制，所以放外部盘
+    # 可以避免包跟着应用目录被搬走/占空间。
+    RELEASE_LOCAL_STORE_DIR: str = ""
+    # 保留最近 N 个成功导入的版本；当前运行版本与进行中的目标版本永不自动删。
+    RELEASE_LOCAL_KEEP_VERSIONS: int = 5
+    # 上传压缩包上限（MiB）。这是唯一在 HTTP 层拦截的大小，nginx/Caddy 的
+    # client_max_body_size 必须不小于它，否则请求到不了应用。
+    RELEASE_LOCAL_MAX_UPLOAD_MB: int = 512
+    # 解压后总大小上限（MiB），防压缩炸弹。
+    RELEASE_LOCAL_MAX_EXTRACT_MB: int = 2048
+    # 解压文件数上限。
+    RELEASE_LOCAL_MAX_FILES: int = 50000
 
     # 档口配置
     KITCHEN_STATIONS: Dict[str, Dict] = {

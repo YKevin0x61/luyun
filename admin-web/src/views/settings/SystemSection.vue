@@ -34,6 +34,7 @@ import UpdateOverview from '../../components/update/UpdateOverview.vue'
 import DatabaseMigrations from '../../components/update/DatabaseMigrations.vue'
 import UpdateStageProgress from '../../components/update/UpdateStageProgress.vue'
 import ReleaseRow from '../../components/update/ReleaseRow.vue'
+import LocalReleasePanel from '../../components/update/LocalReleasePanel.vue'
 import { useSystemUpdate } from '../../composables/useSystemUpdate'
 import { formatTs } from '../../utils/backupProgress'
 
@@ -160,6 +161,20 @@ const {
   historyLoading,
   historyError,
   loadHistory,
+  // 本机发行包（离线导入）
+  localReleases,
+  localMeta,
+  localLoading,
+  localUploading,
+  localProgress,
+  localError,
+  localNotice,
+  localApplying,
+  localDeleting,
+  loadLocalReleases,
+  importLocalRelease,
+  applyLocalRelease,
+  deleteLocalRelease,
   lastSuccessEntry,
   failureCount,
 } = useSystemUpdate({ showAlert, clearAlert })
@@ -168,6 +183,9 @@ const {
 const confirmPanel = ref(null)
 const progressPanel = ref(null)
 const healthPanel = ref(null)
+const localPanel = ref(null)
+/** 导入成功后换 key 重挂本地面板，清掉已选文件；失败时保留，方便直接重试。 */
+const localPanelKey = ref(0)
 
 function reveal(panel) {
   const el = panel?.value
@@ -196,6 +214,25 @@ async function handleConfirmApply() {
     await nextTick()
     reveal(progressPanel)
   }
+}
+
+async function handleLocalImport(files) {
+  const release = await importLocalRelease(files?.bundle, files?.checksums)
+  if (!release) return
+  localPanelKey.value += 1
+  await nextTick()
+  reveal(localPanel)
+}
+
+async function handleLocalApply({ version, peakOverride, discardLocalChanges }) {
+  const ok = await applyLocalRelease(version, { peakOverride, discardLocalChanges })
+  if (!ok) return
+  await nextTick()
+  reveal(progressPanel)
+}
+
+async function handleLocalDelete(version) {
+  await deleteLocalRelease(version)
 }
 
 watch(jobInProgress, (now, was) => {
@@ -283,6 +320,7 @@ watch(
     loadVersionCheck()
     loadJobStatus()
     loadHistory()
+    loadLocalReleases()
   },
   { immediate: true },
 )
@@ -318,13 +356,36 @@ watch(
         <!-- 只解释「这些勾是谁在探」，不重复发行目录那句「先修好哪些项」的指引，也不再讲一遍
              更新会做什么（那是确认框里的「更新后果」）。 -->
         <p class="hint">
-          每一项都在服务端现场探测：能不能重启主服务、能不能读到 GitHub Releases、
-          部署目录是否干净——探测结果就是上面这份清单，未通过项各自带修法。
+          每一项都在服务端现场探测：能不能重启主服务、本机发行包是否完整可读、
+          部署目录是否干净（0.10.0 桥接期还会查 GitHub 凭据）——探测结果就是上面这份清单，
+          未通过项各自带修法。
         </p>
       </details>
     </fieldset>
 
     <DatabaseMigrations />
+
+    <!-- 离线更新主入口：上传只入库，应用是第二个显式动作。
+         0.10.0 仍保留下面的 GitHub 目录作为一次性桥接；0.10.1 移除。 -->
+    <LocalReleasePanel
+      ref="localPanel"
+      :key="localPanelKey"
+      :releases="localReleases"
+      :meta="localMeta"
+      :loading="localLoading"
+      :uploading="localUploading"
+      :progress="localProgress"
+      :error="localError"
+      :notice="localNotice"
+      :applying="localApplying"
+      :deleting="localDeleting"
+      :peak-hours-active="peakHoursActive"
+      :discard-local-changes-allowed="discardLocalChangesAllowed"
+      @import="handleLocalImport"
+      @apply="handleLocalApply"
+      @delete="handleLocalDelete"
+      @refresh="loadLocalReleases"
+    />
 
     <fieldset>
       <legend>正式发行版目录</legend>
@@ -671,6 +732,9 @@ watch(
         <span>GitHub 连接（公开仓通常无需配置）</span>
       </summary>
       <div class="github-panel__body">
+        <p class="github-panel__bridge">
+          过渡通道：仅用于把线上更到 0.10.0；从 0.10.1 起改用上方「本机发行包」，本面板会删除。
+        </p>
         <p class="hint section-lead">
           仓库为公开仓，已固定在代码内配置；版本检测与系统更新默认匿名访问 Releases，无需 PAT。
           若遇 API 限流，可在此选填只读 Token；保存后立即生效，无需重启。留空「新 Token」表示保持现有值不变。
@@ -858,6 +922,11 @@ legend { font-size: var(--fs-12); font-weight: 700; color: var(--text-dim); padd
 .github-panel[open] .github-panel__icon { transform: rotate(90deg); }
 .github-panel > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .github-panel__body { padding: 0 18px 18px; }
+.github-panel__bridge {
+  margin: 0 0 10px; padding: 6px 10px; border-radius: 6px;
+  background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.3);
+  font-size: var(--fs-11); line-height: 1.5; color: #fcd34d;
+}
 .meta-grid {
   display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px;
   background: rgba(10, 13, 22, 0.6); border-radius: 8px; padding: 10px 14px;

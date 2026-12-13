@@ -24,9 +24,13 @@ if str(_ROOT) not in sys.path:
 
 from services.github_release_config import get_effective_config  # noqa: E402
 from services.release_update import STAGE_FETCHING_BUNDLE  # noqa: E402
-from services.release_update.factory import default_deploy_dir  # noqa: E402
+from services.release_update.factory import (  # noqa: E402
+    build_local_release_store,
+    default_deploy_dir,
+)
 from services.release_update.job_adapters import (  # noqa: E402
     DeployTreeMigrationsAdapter,
+    LocalReleaseBundleInstallAdapter,
     PipDepsSyncAdapter,
     PlaywrightBrowserSyncAdapter,
     ReleaseBundleInstallAdapter,
@@ -62,6 +66,7 @@ def _configure_logging(log_file: Path) -> None:
 def build_runner(deploy_dir: Path) -> UpdateJobRunner:
     gh = get_effective_config()
     store = FileJobStateStore(job_state_path())
+    intent = store.read()
 
     def report_download(info):
         """写出下载进度：读-改-写，别把同一时刻写进来的 cancel_requested 覆盖掉。
@@ -79,15 +84,23 @@ def build_runner(deploy_dir: Path) -> UpdateJobRunner:
                 "download progress report failed: %s", exc
             )
 
-    return UpdateJobRunner(
-        job_store=store,
-        backup=SnapshotBackupAdapter(),
-        bundle=ReleaseBundleInstallAdapter(
+    if intent.source == "local":
+        bundle_adapter = LocalReleaseBundleInstallAdapter(
+            deploy_dir,
+            store=build_local_release_store(deploy_dir=deploy_dir),
+        )
+    else:
+        bundle_adapter = ReleaseBundleInstallAdapter(
             deploy_dir,
             github_repo=gh.repo or "",
             token=gh.token,
             on_download_progress=report_download,
-        ),
+        )
+
+    return UpdateJobRunner(
+        job_store=store,
+        backup=SnapshotBackupAdapter(),
+        bundle=bundle_adapter,
         deps=PipDepsSyncAdapter(
             deploy_dir,
             is_cancelled=is_cancel_requested,

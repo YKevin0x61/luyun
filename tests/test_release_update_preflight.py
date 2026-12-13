@@ -70,7 +70,7 @@ class FakePreflightEnv:
     credentials_ready: bool = True
     dirty_tree: bool = False
 
-    def inspect_env(self):
+    def inspect_env(self, *, require_credentials: bool = True):
         from services.release_update import PreflightEnv
 
         return PreflightEnv(

@@ -150,6 +150,17 @@ export function useSystemUpdate({
   const historyLoading = ref(false)
   const historyError = ref('')
 
+  /** 本机离线发行包：上传成功只入库，不动正在运行的应用；应用要再点一次。 */
+  const localReleases = ref([])
+  const localMeta = ref(null)
+  const localLoading = ref(false)
+  const localUploading = ref(false)
+  const localProgress = ref(null)
+  const localError = ref('')
+  const localNotice = ref('')
+  const localApplying = ref(false)
+  const localDeleting = ref('')
+
   const updateAvailable = computed(() => !!versionCheck.value?.update_available)
   const jobStageLabel = computed(() => stageLabel(job.value?.stage))
   const jobInProgress = computed(() => IN_PROGRESS.has(job.value?.stage))
@@ -523,6 +534,112 @@ export function useSystemUpdate({
     }
   }
 
+  /** 后端 detail 可能是 {code,message}（本地导入/应用统一这种形状），也可能是字符串。 */
+  function localFailureMessage(err, fallback) {
+    const detail = err?.detail
+    if (typeof detail === 'string' && detail) return detail
+    if (detail && typeof detail.message === 'string' && detail.message) return detail.message
+    return err?.message || fallback
+  }
+
+  /** 拉取本机已经导入的版本；失败只落在面板内，不抢顶部/作业提示条。 */
+  async function loadLocalReleases({ quiet = false } = {}) {
+    if (!quiet) localLoading.value = true
+    try {
+      const data = await api.get('/api/release-update/local/releases', null, null, 'no-store')
+      localMeta.value = data || null
+      localReleases.value = Array.isArray(data?.versions) ? data.versions : []
+      localError.value = ''
+    } catch (err) {
+      localReleases.value = []
+      localMeta.value = null
+      localError.value = localFailureMessage(err, '无法读取本机发行包列表')
+    } finally {
+      if (!quiet) localLoading.value = false
+    }
+  }
+
+  /** 上传 + 服务端完整校验；成功只入库，不启动更新作业。 */
+  async function importLocalRelease(bundleFile, checksumsFile, onProgress) {
+    if (localUploading.value) return null
+    localError.value = ''
+    localNotice.value = ''
+    if (!bundleFile || !checksumsFile) {
+      localError.value = '请同时选择发行包与 SHA256SUMS 文件'
+      return null
+    }
+    const form = new FormData()
+    form.append('bundle', bundleFile, bundleFile.name)
+    form.append('checksums', checksumsFile, checksumsFile.name)
+    localUploading.value = true
+    localProgress.value = { loaded: 0, total: bundleFile.size || 0, percent: 0, done: false }
+    try {
+      const data = await api.upload(
+        '/api/release-update/local/releases/import',
+        form,
+        (progress) => {
+          localProgress.value = progress
+          if (typeof onProgress === 'function') onProgress(progress)
+        },
+        { timeoutMs: 30 * 60 * 1000 },
+      )
+      localReleases.value = Array.isArray(data?.versions) ? data.versions : localReleases.value
+      localNotice.value = `已导入 ${data?.release?.version || bundleFile.name}，尚未安装；确认无误后再点「应用此版本」。`
+      return data?.release || null
+    } catch (err) {
+      localError.value = localFailureMessage(err, '导入本地发行包失败')
+      return null
+    } finally {
+      localUploading.value = false
+      localProgress.value = null
+    }
+  }
+
+  /** 应用已导入版本：只提交意图并启动作业，真正切换在 oneshot 里完成。 */
+  async function applyLocalRelease(version, { peakOverride = false, discardLocalChanges = false } = {}) {
+    if (localApplying.value) return false
+    localError.value = ''
+    localNotice.value = ''
+    localApplying.value = true
+    try {
+      const data = await api.post('/api/release-update/local/releases/apply', {
+        version,
+        peak_override: !!peakOverride,
+        discard_local_changes: !!discardLocalChanges,
+      })
+      applyJobPayload(data)
+      localNotice.value = `已开始应用 ${version}；可在下方「更新作业进度」查看结果。`
+      startPolling()
+      void loadLocalReleases({ quiet: true })
+      return true
+    } catch (err) {
+      localError.value = localFailureMessage(err, '应用本地发行包失败')
+      return false
+    } finally {
+      localApplying.value = false
+    }
+  }
+
+  async function deleteLocalRelease(version) {
+    if (localDeleting.value) return false
+    localError.value = ''
+    localNotice.value = ''
+    localDeleting.value = version
+    try {
+      const data = await api.delete(
+        `/api/release-update/local/releases/${encodeURIComponent(version)}`,
+      )
+      localReleases.value = Array.isArray(data?.versions) ? data.versions : []
+      localNotice.value = `已删除本机版本 ${version}`
+      return true
+    } catch (err) {
+      localError.value = localFailureMessage(err, '删除本地发行包失败')
+      return false
+    } finally {
+      localDeleting.value = ''
+    }
+  }
+
   async function cancelJob() {
     if (!canCancelJob.value) return
     clearAlert()
@@ -690,6 +807,20 @@ export function useSystemUpdate({
     historyLoading,
     historyError,
     loadHistory,
+    // 本机离线发行包（上传只入库，应用另点一次）
+    localReleases,
+    localMeta,
+    localLoading,
+    localUploading,
+    localProgress,
+    localError,
+    localNotice,
+    localApplying,
+    localDeleting,
+    loadLocalReleases,
+    importLocalRelease,
+    applyLocalRelease,
+    deleteLocalRelease,
     lastSuccessEntry,
     failureCount,
     stageLabel,

@@ -10,10 +10,12 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from services.release_update.job_adapters import (
     BUNDLE_ASSET,
     CHECKSUMS_ASSET,
+    LocalReleaseBundleInstallAdapter,
     ReleaseBundleInstallAdapter,
     _safe_extract_bundle,
     sha256_file,
@@ -59,6 +61,36 @@ def _make_bundle_archive(tmp: Path, *, tag: str, fingerprint: str, marker: str) 
     return archive
 
 
+def _make_local_release(
+    tmp: Path, *, tag: str, version: str, fingerprint: str, marker: str
+) -> SimpleNamespace:
+    """本地版本库里的一个版本：版本化文件名 + 对应 SHA256SUMS。"""
+    archive = _make_bundle_archive(
+        tmp, tag=tag, fingerprint=fingerprint, marker=marker
+    )
+    versioned = tmp / f"luyun-release-bundle-{version}.tar.gz"
+    archive.replace(versioned)
+    sums = tmp / CHECKSUMS_ASSET
+    sums.write_text(
+        f"{sha256_file(versioned)}  {versioned.name}\n", encoding="utf-8"
+    )
+    return SimpleNamespace(
+        filename=versioned.name,
+        bundle_path=versioned,
+        checksums_path=sums,
+    )
+
+
+class _FakeLocalStore:
+    def __init__(self, release) -> None:
+        self.release = release
+        self.requested = []
+
+    def get_release(self, version: str, *, verify_hash: bool = False):
+        self.requested.append((version, verify_hash))
+        return self.release
+
+
 class VerifyBundleChecksumTest(unittest.TestCase):
     def test_mismatch_hard_fails(self):
         import tempfile
@@ -98,6 +130,70 @@ class VerifyBundleChecksumTest(unittest.TestCase):
 
 
 class ReleaseBundleInstallAdapterTest(unittest.TestCase):
+    def test_local_adapter_verifies_versioned_name_and_activates(self):
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw)
+            live = base / "luyun"
+            live.mkdir()
+            _write_bundle_tree(
+                live, tag="v0.10.0", fingerprint="sha256:old", marker="old-app"
+            )
+
+            stage = base / "local"
+            stage.mkdir()
+            release = _make_local_release(
+                stage,
+                tag="v0.10.1",
+                version="0.10.1",
+                fingerprint="sha256:new",
+                marker="new-app",
+            )
+            store = _FakeLocalStore(release)
+            adapter = LocalReleaseBundleInstallAdapter(live, store=store)
+
+            adapter.fetch_bundle("v0.10.1")
+
+            self.assertEqual(store.requested, [("0.10.1", True)])
+            self.assertEqual(adapter._verified_bundle.name, release.filename)
+            self.assertEqual(
+                sha256_file(adapter._verified_bundle),
+                sha256_file(release.bundle_path),
+            )
+
+            result = adapter.activate_bundle("v0.10.1")
+            self.assertEqual(result.requirements_fingerprint, "sha256:new")
+            self.assertEqual((live / "APP_MARKER").read_text(encoding="utf-8"), "new-app\n")
+            prev = live.with_name(live.name + ".prev")
+            self.assertEqual((prev / "APP_MARKER").read_text(encoding="utf-8"), "old-app\n")
+
+    def test_local_adapter_tampered_bundle_fails_before_activate(self):
+        with tempfile.TemporaryDirectory() as raw:
+            base = Path(raw)
+            live = base / "luyun"
+            live.mkdir()
+            _write_bundle_tree(
+                live, tag="v0.10.0", fingerprint="sha256:old", marker="old-app"
+            )
+
+            stage = base / "local"
+            stage.mkdir()
+            release = _make_local_release(
+                stage,
+                tag="v0.10.1",
+                version="0.10.1",
+                fingerprint="sha256:new",
+                marker="new-app",
+            )
+            release.bundle_path.write_bytes(b"tampered-after-import")
+            adapter = LocalReleaseBundleInstallAdapter(live, store=_FakeLocalStore(release))
+
+            with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
+                adapter.fetch_bundle("v0.10.1")
+
+            self.assertIsNone(adapter._verified_bundle)
+            self.assertEqual((live / "APP_MARKER").read_text(encoding="utf-8"), "old-app\n")
+            self.assertFalse(live.with_name(live.name + ".prev").exists())
+
     def test_activate_failure_before_switch_leaves_live_data(self):
         import tempfile
 

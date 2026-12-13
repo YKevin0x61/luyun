@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Protocol, Sequence, Tuple
 import time
 
 from database import CHINA_TZ
+from services.release_update.local_store import LocalReleaseError, LocalReleaseStore
 
 logger = logging.getLogger(__name__)
 
@@ -163,6 +164,9 @@ class UpdateJobState:
 
     stage: str
     target_tag: Optional[str] = None
+    # 发行包来源：github（旧在线通道）或 local（本地导入）。旧状态文件没有
+    # 这个字段时按 github 处理，避免升级瞬间把进行中的作业判错。
+    source: str = "github"
     previous_ref: Optional[str] = None
     # 「回到上一版本」只能对正式发行 tag 再走一次 apply；本机若没有 tag 身份
     # （只有 commit），previous_ref 会带上 commit 供排查，但这里置空表示不可回退。
@@ -250,7 +254,7 @@ class PeakHoursPort(Protocol):
 
 
 class PreflightEnvPort(Protocol):
-    def inspect_env(self) -> PreflightEnv: ...
+    def inspect_env(self, *, require_credentials: bool = True) -> PreflightEnv: ...
 
 
 class ReadinessPort(Protocol):
@@ -323,6 +327,7 @@ def _build_preflight(
     *,
     job_idle: bool,
     last_failure: Optional[dict] = None,
+    require_credentials: bool = True,
 ) -> UpdatePreflight:
     """Aggregate env + job facts into Admin-facing Update Preflight lights."""
     dirty = bool(env.dirty_tree)
@@ -342,6 +347,7 @@ def _build_preflight(
                 "更新会执行 pip sync，满盘可能写坏 .venv，请先清理磁盘"
             )
         )
+    credentials_ok = bool(env.credentials_ready) if require_credentials else True
     checks = [
         PreflightCheck(
             code=PREFLIGHT_RESTART,
@@ -354,11 +360,15 @@ def _build_preflight(
         ),
         PreflightCheck(
             code=PREFLIGHT_CREDENTIALS,
-            ok=bool(env.credentials_ready),
+            ok=credentials_ok,
             message=(
-                "可访问 GitHub Releases（公开仓无需 PAT）"
-                if env.credentials_ready
-                else "无法访问 GitHub Releases（检查仓库配置、网络或 API 限流）"
+                "本地发行包无需访问 GitHub Releases"
+                if not require_credentials
+                else (
+                    "可访问 GitHub Releases（公开仓无需 PAT）"
+                    if env.credentials_ready
+                    else "无法访问 GitHub Releases（检查仓库配置、网络或 API 限流）"
+                )
             ),
         ),
         PreflightCheck(
@@ -423,7 +433,7 @@ def _build_preflight(
                 ),
             )
         )
-    healthy_runtime = bool(env.restart_ready and env.credentials_ready)
+    healthy_runtime = bool(env.restart_ready and credentials_ok)
     # Restart + credentials + idle job + free disk + Redis **配置**是硬门禁；dirty 可以
     # 被显式确认覆盖。只拦「REDIS_URL 没配」——配了但此刻连不上只提示不拦：应用会
     # 退避重连，一次抖动不该挡住更新（与 database_ok 只提示同一原则）。
@@ -457,6 +467,7 @@ class ReleaseUpdate:
         preflight_env: Optional[PreflightEnvPort] = None,
         readiness: Optional[ReadinessPort] = None,
         history: Optional[UpdateHistoryPort] = None,
+        local_store: Optional[LocalReleaseStore] = None,
     ) -> None:
         self._installed = installed
         self._github = github
@@ -468,11 +479,12 @@ class ReleaseUpdate:
         self._preflight_env = preflight_env
         self._readiness = readiness
         self._history = history
+        self._local_store = local_store
 
-    def _inspect_preflight_env(self) -> PreflightEnv:
+    def _inspect_preflight_env(self, *, require_credentials: bool = True) -> PreflightEnv:
         if self._preflight_env is None:
             return _default_preflight_env()
-        return self._preflight_env.inspect_env()
+        return self._preflight_env.inspect_env(require_credentials=require_credentials)
 
     def _job_is_idle(self) -> bool:
         if self._job_store is None:
@@ -871,4 +883,127 @@ class ReleaseUpdate:
             )
             raise
         # Re-read so file-store defaults (log_path) are visible to the caller.
+        return ApplyResult(accepted=True, job=self._job_store.read())
+
+    # ── 本地发行包（离线导入） ──────────────────────────────────────────
+
+    @property
+    def local_store(self) -> Optional[LocalReleaseStore]:
+        return self._local_store
+
+    def _current_version(self) -> str:
+        identity = self._installed.inspect_installed()
+        tag = (identity.tag or "").strip()
+        if tag[:1] in ("v", "V"):
+            tag = tag[1:]
+        return tag or (self._app_version or "").strip()
+
+    def local_versions(self) -> List[Dict[str, Any]]:
+        """本地已导入版本列表；当前运行版本与作业目标会额外标出。"""
+        if self._local_store is None:
+            return []
+        current_version = self._current_version()
+        target_version = ""
+        if self._job_store is not None:
+            job = self._job_store.read()
+            if job.stage in IN_PROGRESS_STAGES and job.target_tag:
+                target_version = job.target_tag.strip().lstrip("vV")
+        result: List[Dict[str, Any]] = []
+        for release in self._local_store.list_releases():
+            item = release.to_dict()
+            item["is_current"] = bool(current_version) and release.version == current_version
+            item["is_job_target"] = bool(target_version) and release.version == target_version
+            item["is_applicable"] = release.valid and not item["is_current"]
+            result.append(item)
+        return result
+
+    def delete_local(self, version: str) -> None:
+        """删除一个本地版本；当前运行版本与进行中作业目标受保护。"""
+        if self._local_store is None:
+            raise LocalReleaseError("not_configured", "本地发行包存储未配置", status_code=503)
+        current = self._job_store.read() if self._job_store is not None else None
+        if current is not None and current.stage in IN_PROGRESS_STAGES:
+            raise LocalReleaseError("busy", "有更新作业正在进行，暂不能删除版本", status_code=409)
+        protected = {self._current_version()}
+        if current is not None and current.target_tag:
+            protected.add(current.target_tag.strip().lstrip("vV"))
+        self._local_store.delete_version(version.strip().lstrip("vV"), protect_versions=protected)
+
+    def apply_local(
+        self,
+        version: str,
+        *,
+        peak_override: bool = False,
+        discard_local_changes: bool = False,
+    ) -> ApplyResult:
+        """应用一个已导入的本地版本：只记录意图并启动 oneshot 作业。"""
+        if self._job_store is None or self._oneshot is None:
+            raise RuntimeError("Apply Update adapters are not configured")
+        if self._local_store is None:
+            raise RuntimeError("Local Release Bundle store is not configured")
+
+        current = self._job_store.read()
+        if current.stage in IN_PROGRESS_STAGES:
+            return ApplyResult(accepted=False, reason=REASON_BUSY, job=current)
+
+        env = self._inspect_preflight_env(require_credentials=False)
+        preflight = _build_preflight(
+            env, job_idle=True, require_credentials=False
+        )
+        if not preflight.healthy_runtime:
+            return ApplyResult(accepted=False, reason=REASON_PREFLIGHT)
+        if preflight.dirty_tree and not discard_local_changes:
+            return ApplyResult(accepted=False, reason=REASON_DIRTY_TREE)
+
+        target_version = (version or "").strip()
+        if target_version[:1] in ("v", "V"):
+            target_version = target_version[1:]
+        try:
+            self._local_store.get_release(target_version, verify_hash=True)
+        except LocalReleaseError:
+            return ApplyResult(accepted=False, reason=REASON_INVALID_TARGET)
+
+        if (
+            self._peak_hours is not None
+            and self._peak_hours.is_peak()
+            and not peak_override
+        ):
+            return ApplyResult(accepted=False, reason=REASON_PEAK_HOURS)
+
+        from services.release_update.job_state import clear_cancel
+
+        clear_cancel()
+
+        identity = self._installed.inspect_installed()
+        previous_ref = identity.tag or identity.commit
+        previous_tag = identity.tag
+        prior = current if current.log_path else None
+        tag = f"v{target_version}"
+        job = UpdateJobState(
+            stage=STAGE_QUEUED,
+            target_tag=tag,
+            source="local",
+            previous_ref=previous_ref,
+            previous_tag=previous_tag,
+            message="Update Job queued (local Release Bundle)",
+            log_path=prior.log_path if prior else None,
+            cancel_requested=False,
+        )
+        self._job_store.write(job)
+        try:
+            self._oneshot.start()
+        except Exception:
+            self._job_store.write(
+                UpdateJobState(
+                    stage=STAGE_FAILED,
+                    target_tag=tag,
+                    source="local",
+                    previous_ref=previous_ref,
+                    previous_tag=previous_tag,
+                    message="Failed to start Update Job oneshot",
+                    error="oneshot start failed",
+                    log_path=prior.log_path if prior else None,
+                )
+            )
+            raise
         return ApplyResult(accepted=True, job=self._job_store.read())

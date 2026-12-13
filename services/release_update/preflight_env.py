@@ -118,13 +118,17 @@ class DefaultPreflightEnvAdapter:
     def __init__(self, deploy_dir: Path) -> None:
         self._deploy_dir = Path(deploy_dir)
 
-    def inspect_env(self) -> PreflightEnv:
+    def inspect_env(self, *, require_credentials: bool = True) -> PreflightEnv:
         disk_ok, disk_free_mb = self._disk_state()
         database_ok, database_detail = self._database_state()
         redis_configured, redis_reachable, redis_detail = self._redis_state()
         return PreflightEnv(
             restart_ready=self._restart_ready(),
-            credentials_ready=self._credentials_ready(),
+            # 本地发行包不走 GitHub；跳过这个网络探测，既省一次超时，也让离线
+            # 环境下仍能应用已导入的包。
+            credentials_ready=(
+                self._credentials_ready() if require_credentials else True
+            ),
             dirty_tree=self._deploy_tree_dirty(),
             disk_ok=disk_ok,
             disk_free_mb=disk_free_mb,

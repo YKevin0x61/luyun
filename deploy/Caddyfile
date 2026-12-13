@@ -41,10 +41,12 @@ your-domain.example.com {
 	# 备份恢复（/api/backup/import/*）传的是整包 .luyunbak（整库 pg_dump + 凭据
 	# + 配方 + 两类卫生照片，几十~几百 MB），单独放宽到 512MiB，对齐
 	# deploy/nginx.conf 的同名上限。
+	# 本机发行包导入（/api/release-update/local/releases/import）要传整包 tar.gz，
+	# 上限对齐 RELEASE_LOCAL_MAX_UPLOAD_MB（默认 512MiB），也必须先于 @api。
 	# 视频上传（教学视频库 / 培训实操视频）没有业务体积上限，走下面的
 	# @video_upload，不声明 request_body（即不缓冲、不设限）；这是第三档，
 	# 也是最宽的一档，所以路径必须精确限定。
-	# Caddy 的 handle 块按声明顺序匹配、第一个命中的生效，所以这两条大体积
+	# Caddy 的 handle 块按声明顺序匹配、第一个命中的生效，所以这几条大体积
 	# 通道都必须排在 @api 之前。若你此前显式配置过更小的
 	# `request_body { max_size ... }`，请确保其值 ≥ 最大上传体积（否则会 413）。
 	# 另注意：若域名走了 Cloudflare 等 CDN，上传还受 CDN 自身上限约束
@@ -53,6 +55,15 @@ your-domain.example.com {
 	# ── 大体积上传：备份恢复整包导入（必须先于 @api 匹配）──
 	@backup_import path /api/backup/import/*
 	handle @backup_import {
+		request_body {
+			max_size 512MiB
+		}
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# ── 大体积上传：本机发行包导入（必须先于 @api 匹配）──
+	@local_release_import path /api/release-update/local/releases/import
+	handle @local_release_import {
 		request_body {
 			max_size 512MiB
 		}

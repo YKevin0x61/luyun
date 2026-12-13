@@ -66,6 +66,18 @@ class FakeOneshot:
 
 
 @dataclass
+class FakeLocalStore:
+    releases: dict = field(default_factory=dict)
+
+    def get_release(self, version: str, *, verify_hash: bool = False):
+        if version not in self.releases:
+            from services.release_update.local_store import LocalReleaseError
+
+            raise LocalReleaseError("not_found", f"本地没有版本 {version}", status_code=404)
+        return self.releases[version]
+
+
+@dataclass
 class FakeStopper:
     stopped: bool = False
 
@@ -87,7 +99,7 @@ class FakePreflightEnv:
     credentials_ready: bool = True
     dirty_tree: bool = False
 
-    def inspect_env(self) -> PreflightEnv:
+    def inspect_env(self, *, require_credentials: bool = True) -> PreflightEnv:
         return PreflightEnv(
             restart_ready=self.restart_ready,
             credentials_ready=self.credentials_ready,
@@ -165,6 +177,7 @@ def _build(
     preflight_env: Optional[FakePreflightEnv] = None,
     readiness: Optional[FakeReadiness] = None,
     history: Optional[FakeHistory] = None,
+    local_store=None,
     tag: str = "v0.1.0",
 ) -> tuple[ReleaseUpdate, FakeJobStore, FakeOneshot]:
     store = job_store or FakeJobStore()
@@ -182,11 +195,30 @@ def _build(
         preflight_env=preflight_env or FakePreflightEnv(),
         readiness=readiness,
         history=history,
+        local_store=local_store,
     )
     return ru, store, starter
 
 
 class ApplyUpdateTest(unittest.TestCase):
+    def test_apply_local_ignores_github_credentials_gate(self):
+        store = FakeJobStore()
+        oneshot = FakeOneshot()
+        local = FakeLocalStore({"0.10.1": mock.Mock()})
+        ru, _, _ = _build(
+            job_store=store,
+            oneshot=oneshot,
+            preflight_env=FakePreflightEnv(credentials_ready=False),
+            local_store=local,
+        )
+
+        result = ru.apply_local("0.10.1")
+
+        self.assertTrue(result.accepted)
+        self.assertTrue(oneshot.started)
+        self.assertEqual(store.state.source, "local")
+        self.assertEqual(store.state.target_tag, "v0.10.1")
+
     def test_apply_rejected_when_job_in_progress(self):
         store = FakeJobStore(
             UpdateJobState(

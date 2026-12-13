@@ -150,10 +150,15 @@ class UpdateJobRunner:
             base = replace(self._store.read(), snapshot_ts=snapshot_ts)
 
             self._raise_if_cancelled()
+            fetch_message = (
+                f"Verifying local Release Bundle for {base.target_tag}"
+                if getattr(base, "source", "github") == "local"
+                else f"Downloading and verifying Release Bundle for {base.target_tag}"
+            )
             self._set(
                 base,
                 STAGE_FETCHING_BUNDLE,
-                f"Downloading and verifying Release Bundle for {base.target_tag}",
+                fetch_message,
             )
             self._bundle.fetch_bundle(base.target_tag or "")
             base = self._store.read()

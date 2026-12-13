@@ -4,11 +4,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import shutil
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
@@ -34,6 +37,12 @@ from services.release_update import (
 from services.release_update.job_state import read_log_tail
 from services.release_update.factory import build_release_update
 from services.release_update.github_releases import GitHubReleasesError
+from services.release_update.local_store import (
+    BUNDLE_RE,
+    CHECKSUMS_ASSET,
+    CHECKSUMS_MAX_BYTES,
+    LocalReleaseError,
+)
 from services.release_update.peak_hours import BusinessHoursPeakAdapter
 
 logger = logging.getLogger(__name__)
@@ -57,6 +66,12 @@ class GitHubConfigIn(BaseModel):
         description="New PAT; omit or blank to keep the existing token",
     )
     clear_token: bool = False
+
+
+class LocalApplyIn(BaseModel):
+    version: str = Field(..., min_length=1)
+    peak_override: bool = False
+    discard_local_changes: bool = False
 
 
 async def get_release_update(
@@ -140,6 +155,178 @@ async def _migration_hint(db: DatabaseManager) -> dict[str, Any]:
 def _job_payload(job: UpdateJobState) -> dict[str, Any]:
     return asdict(job)
 
+
+def _raise_local_error(exc: LocalReleaseError) -> None:
+    raise HTTPException(
+        status_code=exc.status_code,
+        detail={"code": exc.code, "message": str(exc)},
+    ) from exc
+
+
+def _upload_basename(name: Optional[str]) -> str:
+    """只保留文件名本身，同时兼容浏览器/Windows 可能带来的反斜杠路径。"""
+    return (name or "").replace("\\", "/").rsplit("/", 1)[-1]
+
+
+def _audit_actor(session_id: str) -> str:
+    """审计只记会话哈希前缀，不把 cookie / App access 原文写进磁盘。"""
+    prefix = "app:" if session_id.startswith("app:") else "session:"
+    digest = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16]
+    return prefix + digest
+
+
+def _local_store_or_503(release_update: ReleaseUpdate):
+    store = release_update.local_store
+    if store is None:
+        raise HTTPException(status_code=503, detail="本地发行包存储未配置")
+    return store
+
+
+@router.get("/local/releases")
+async def list_local_releases(
+    release_update: ReleaseUpdate = Depends(get_release_update),
+) -> dict[str, Any]:
+    """列出本机已导入的发行包；损坏目录也会以 valid=false 显示。"""
+    store = _local_store_or_503(release_update)
+    versions = await run_in_threadpool(release_update.local_versions)
+    current_version = next(
+        (item["version"] for item in versions if item.get("is_current")),
+        "",
+    )
+    return {
+        "success": True,
+        "store_dir": str(store.root),
+        "keep_versions": store.keep_versions,
+        "max_upload_mb": store.max_upload_bytes // (1024 * 1024),
+        "max_extract_mb": store.max_extract_bytes // (1024 * 1024),
+        "current_version": current_version,
+        "versions": versions,
+    }
+
+
+@router.post("/local/releases/import")
+async def import_local_release(
+    bundle: UploadFile = File(..., description="luyun-release-bundle-<version>.tar.gz"),
+    checksums: UploadFile = File(..., description="SHA256SUMS"),
+    release_update: ReleaseUpdate = Depends(get_release_update),
+    session_id: str = Depends(require_session),
+) -> dict[str, Any]:
+    """上传并完整校验一个本地发行包；上传成功不等于应用更新。"""
+    store = _local_store_or_503(release_update)
+    bundle_name = _upload_basename(bundle.filename)
+    checksums_name = _upload_basename(checksums.filename)
+    if not BUNDLE_RE.match(bundle_name):
+        raise HTTPException(
+            status_code=415,
+            detail={"code": "invalid_filename", "message": "发行包文件名必须为 luyun-release-bundle-<版本>.tar.gz"},
+        )
+    if checksums_name != CHECKSUMS_ASSET:
+        raise HTTPException(
+            status_code=415,
+            detail={"code": "invalid_checksums_name", "message": f"校验文件名必须为 {CHECKSUMS_ASSET}"},
+        )
+
+    temp_dir = await run_in_threadpool(store.staging_dir)
+    bundle_tmp = Path(temp_dir) / bundle_name
+    checksums_tmp = Path(temp_dir) / CHECKSUMS_ASSET
+    try:
+        total = 0
+        with bundle_tmp.open("wb") as out:
+            while True:
+                chunk = await bundle.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > store.max_upload_bytes:
+                    raise LocalReleaseError(
+                        "too_large",
+                        f"发行包超过上限 {store.max_upload_bytes // (1024 * 1024)} MiB",
+                        status_code=413,
+                    )
+                out.write(chunk)
+        if total <= 0:
+            raise LocalReleaseError("invalid_upload", "发行包为空")
+        with bundle_tmp.open("rb") as fh:
+            if fh.read(2) != b"\x1f\x8b":
+                raise LocalReleaseError(
+                    "invalid_format",
+                    "发行包不是 gzip 压缩包（应为 .tar.gz）",
+                    status_code=415,
+                )
+
+        checksum_bytes = await checksums.read(CHECKSUMS_MAX_BYTES + 1)
+        if len(checksum_bytes) > CHECKSUMS_MAX_BYTES:
+            raise LocalReleaseError("too_large", "SHA256SUMS 过大", status_code=413)
+        if not checksum_bytes.strip():
+            raise LocalReleaseError("invalid_checksums", "SHA256SUMS 为空")
+        checksums_tmp.write_bytes(checksum_bytes)
+
+        release = await run_in_threadpool(
+            store.import_bundle,
+            bundle_path=bundle_tmp,
+            checksums_path=checksums_tmp,
+            bundle_filename=bundle_name,
+            checksums_filename=checksums_name,
+            uploaded_by=_audit_actor(session_id),
+            original_bundle_name=bundle_name,
+        )
+    except LocalReleaseError as exc:
+        _raise_local_error(exc)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("导入本地发行包失败: %s", exc)
+        raise HTTPException(status_code=500, detail="导入本地发行包失败") from exc
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        await bundle.close()
+        await checksums.close()
+
+    versions = await run_in_threadpool(release_update.local_versions)
+    return {"success": True, "release": release.to_dict(), "versions": versions}
+
+
+@router.post("/local/releases/apply")
+async def apply_local_release(
+    payload: LocalApplyIn,
+    release_update: ReleaseUpdate = Depends(get_release_update),
+    _session_id: str = Depends(require_session),
+) -> dict[str, Any]:
+    """应用一个已导入的本地版本（只记录意图并启动作业，不在这里切换代码）。"""
+    try:
+        result = await run_in_threadpool(
+            release_update.apply_local,
+            payload.version,
+            peak_override=payload.peak_override,
+            discard_local_changes=payload.discard_local_changes,
+        )
+    except LocalReleaseError as exc:
+        _raise_local_error(exc)
+    except RuntimeError as exc:
+        logger.error("Apply local Release Bundle failed to start oneshot: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Apply local Release Bundle failed: %s", exc)
+        raise HTTPException(status_code=500, detail="应用本地发行包失败") from exc
+    return _apply_response(result)
+
+
+@router.delete("/local/releases/{version}")
+async def delete_local_release(
+    version: str,
+    release_update: ReleaseUpdate = Depends(get_release_update),
+    _session_id: str = Depends(require_session),
+) -> dict[str, Any]:
+    """删除一个本地版本；当前运行版本和进行中的作业目标不可删。"""
+    try:
+        await run_in_threadpool(release_update.delete_local, version)
+    except LocalReleaseError as exc:
+        _raise_local_error(exc)
+    except Exception as exc:
+        logger.exception("Delete local Release Bundle failed: %s", exc)
+        raise HTTPException(status_code=500, detail="删除本地发行包失败") from exc
+    versions = await run_in_threadpool(release_update.local_versions)
+    return {"success": True, "version": version.lstrip("vV"), "versions": versions}
 
 @router.get("/github-config")
 async def get_github_config() -> dict[str, Any]:

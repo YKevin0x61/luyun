@@ -38,6 +38,7 @@ from services.playwright_env import (
 from services.release_update.job_runner import BundleInstallResult, MigrationApplyOutcome
 from services.release_update.job_state import is_cancel_requested, job_log_path
 from services.release_update.manifest_identity import MANIFEST_NAME
+from services.release_update.local_store import LocalReleaseStore
 
 PIP_SYNC_TIMEOUT_SECONDS = 1800
 PIP_POLL_SECONDS = 0.5
@@ -459,8 +460,14 @@ class ReleaseBundleInstallAdapter:
         ) from last_exc
 
 
-def verify_bundle_checksum(bundle_path: Path, sums_path: Path) -> None:
+def verify_bundle_checksum(
+    bundle_path: Path,
+    sums_path: Path,
+    *,
+    expected_name: Optional[str] = None,
+) -> None:
     """Hard-fail when SHA256SUMS is missing/unusable or the digest mismatches."""
+    target_name = expected_name or BUNDLE_ASSET
     if not sums_path.is_file():
         raise RuntimeError(f"missing integrity file {CHECKSUMS_ASSET}")
     try:
@@ -479,17 +486,51 @@ def verify_bundle_checksum(bundle_path: Path, sums_path: Path) -> None:
         digest, filename = parts[0], parts[-1]
         # sha256sum may prefix filename with "./"
         base = Path(filename).name
-        if base == BUNDLE_ASSET and len(digest) == 64:
+        if base == target_name and len(digest) == 64:
             expected = digest.lower()
             break
     if not expected:
         raise RuntimeError(
-            f"{CHECKSUMS_ASSET} missing digest entry for {BUNDLE_ASSET}"
+            f"{CHECKSUMS_ASSET} missing digest entry for {target_name}"
         )
 
     actual = sha256_file(bundle_path)
     if actual != expected:
-        raise RuntimeError(f"checksum mismatch for {BUNDLE_ASSET}")
+        raise RuntimeError(f"checksum mismatch for {target_name}")
+
+
+class LocalReleaseBundleInstallAdapter(ReleaseBundleInstallAdapter):
+    """Apply an already-imported local Release Bundle through the same switch path.
+
+    本地包在上传时已经完整校验过；这里重新按当前 SHA256SUMS / manifest 校验一次，
+    然后复制到临时目录再交给父类的 activate_bundle。用临时副本是为了和 GitHub
+    下载路径保持完全相同的「先校验、后切换」边界，也避免用户在上传后手动改包。
+    """
+
+    def __init__(self, deploy_dir: Path, *, store: LocalReleaseStore) -> None:
+        super().__init__(deploy_dir, github_repo="", token=None)
+        self._local_store = store
+
+    def fetch_bundle(self, tag: str) -> None:
+        self._cleanup_staging()
+        version = (tag or "").strip()
+        if version[:1] in ("v", "V"):
+            version = version[1:]
+        release = self._local_store.get_release(version, verify_hash=True)
+        staging = tempfile.TemporaryDirectory(prefix="luyun-bundle-")
+        stage_path = Path(staging.name)
+        bundle_path = stage_path / release.filename
+        sums_path = stage_path / CHECKSUMS_ASSET
+        try:
+            shutil.copyfile(release.bundle_path, bundle_path)
+            shutil.copyfile(release.checksums_path, sums_path)
+            verify_bundle_checksum(bundle_path, sums_path, expected_name=release.filename)
+        except Exception:
+            staging.cleanup()
+            raise
+        self._staging = staging
+        self._verified_bundle = bundle_path
+        logger.info("Verified local Release Bundle %s (%s)", version, release.filename)
 
 
 def sha256_file(path: Path) -> str:
