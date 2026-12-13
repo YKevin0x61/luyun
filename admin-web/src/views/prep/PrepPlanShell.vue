@@ -1,5 +1,5 @@
 <script setup>
-// 备货计划的模块壳（2026-11-17 用户裁定）：计划 / 备货品 / 换算规则 / 复盘 四个子页
+// 备货计划的模块壳（2026-11-17 用户裁定）：计划 / 备货品 / 换算规则 / 复盘 / 状态 五个子页
 // 共用一条模块 tab。
 //
 // 为什么把 tab 放在这里而不是四个页面各画一遍：这四个地址本来就是同一件事的分面
@@ -20,7 +20,7 @@ import { useWorkbenchIdentityStore } from '../../stores/workbenchIdentity'
 import { pageVisibleFor, workbenchAudienceFor } from '../../utils/workbenchNav'
 import { PREP_PLAN_PATH, PREP_REVIEW_PATH } from '../../utils/prepPlanPaths'
 import { PREP_RULES_PATH } from '../../utils/prepRulePaths'
-import { PREP_ITEMS_PATH } from '../../utils/prepItemPaths'
+import { PREP_ITEMS_PATH, PREP_STATUS_PATH } from '../../utils/prepItemPaths'
 
 const identityStore = useWorkbenchIdentityStore()
 const audience = computed(() => workbenchAudienceFor(identityStore.identity))
@@ -33,6 +33,8 @@ const ALL_TABS = [
   { to: PREP_ITEMS_PATH, label: '备货品' },
   { to: PREP_RULES_PATH, label: '换算规则' },
   { to: PREP_REVIEW_PATH, label: '复盘' },
+  // 2026-12-12 新增：把移动银台的沽清 / 限量收进工作台。员工要 `sellout` 能力才看到。
+  { to: PREP_STATUS_PATH, label: '状态' },
 ]
 
 const tabs = computed(() =>

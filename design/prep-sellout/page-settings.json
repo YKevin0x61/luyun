@@ -1,0 +1,11 @@
+{
+  "screens": {
+    "prep-plan.html": {
+      "original": {
+        "kind": "web",
+        "size": "1440x900"
+      }
+    }
+  },
+  "format": "dsh-design-studio/page-settings@1"
+}

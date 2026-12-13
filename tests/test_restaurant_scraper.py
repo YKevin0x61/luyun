@@ -37,6 +37,8 @@ class RestaurantScraperCycleTests(unittest.IsolatedAsyncioTestCase):
         scraper.session = MagicMock()
         scraper.session.consecutive_login_failures = 0
         scraper.session.http = _ApiFailureCounter()
+        # 生产里 yintai 模式另有独立的退单会话；这里复用主会话，跳过 ensure_ready。
+        scraper._refund_session = scraper.session
         scraper.tables = MagicMock()
         scraper.delivery = MagicMock()
         scraper.delivery.last_delivery_cancel_count = 0
@@ -83,6 +85,7 @@ class RestaurantScraperCycleTests(unittest.IsolatedAsyncioTestCase):
         scraper.session = MagicMock()
         scraper.session.consecutive_login_failures = 0
         scraper.session.http = MagicMock(api_failures=0)
+        scraper._refund_session = scraper.session
         scraper.tables = MagicMock()
         scraper.delivery = MagicMock()
         scraper.delivery.last_delivery_cancel_count = 0

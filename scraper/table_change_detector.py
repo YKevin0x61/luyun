@@ -353,10 +353,15 @@ class TableChangeDetector:
                     pending[dish_key] = miss
                 miss["miss_count"] += 1
 
+                # 金额佐证：整桌金额相对「首次缺份时」至少要少掉这道菜的钱。
+                # 旧条件 `current_amount < baseline_amount` 要求整桌跌破基线，同桌一加菜
+                # 就永远不成立（茶位那 2.5 万条告警就是它刷出来的）；这里改成比「差额」，
+                # 加菜把差额吃掉时仍判不确认（保守，宁可漏判也不误退）。
+                shortfall = (miss["baseline_amount"] - current_amount)
                 confirmed = (
                     orders is not None
                     and miss["miss_count"] >= DINE_IN_CANCEL_MISS_THRESHOLD
-                    and current_amount < miss["baseline_amount"]
+                    and shortfall >= price * reduced_quantity * 0.9
                 )
                 if confirmed:
                     affected = await orders.cancel_dine_in_portions(
@@ -373,7 +378,9 @@ class TableChangeDetector:
                         current_amount,
                         port_available=orders is not None,
                     )
-                    # 未确认的缺份留在快照里，下一轮继续复核
+                    # 未确认的缺份：用「原行模板 + 缺的份数」补回快照，保证快照总份数
+                    # 仍等于 previous_qty —— 下一轮才能接着检出同一个缺份，菜真回来时
+                    # current_qty == previous_qty 走 pending.pop（判定无变化），不会重复插行。
                     pending_rows.append(
                         self._pending_snapshot_row(
                             previous_rows_by_key[dish_key][0], reduced_quantity, price

@@ -12,10 +12,10 @@ import {
  * 花名册的「管理权限」（2026-10 改版：动作搬进编辑抽屉）。
  *
  * 三件事在这一组里压死：
- * 1. **管理权限可勾的只有员工端真有执行点的九项**（厨房采购单独一勾）；只读那七项
+ * 1. **管理权限可勾的只有员工端真有执行点的十项**（厨房采购单独一勾）；只读那七项
  *    **整块不渲染** —— 名字、说明、连 `title` 都不给（design §3.4）。页面不显示 ≠ 键可以抹掉，
  *    见第 4 条。
- * 2. **「管理权限」是开关**（2026-11-17 用户裁定）：关着时下面九项灰掉不可勾，关掉会
+ * 2. **「管理权限」是开关**（2026-11-17 用户裁定）：关着时下面十项灰掉不可勾，关掉会
  *    清空已勾的项；厨房采购是独立的一勾，普通员工也能直接勾，不受这个开关管（ADR 0158）。
  *    开关只活在草稿里，页面仍不 PATCH `permission`（服务端按 admin_caps 派生标签）。
  * 3. **勾选不发请求**：点「保存」才发**一次** PATCH，`admin_caps` 是整组（归一化成契约顺序），
@@ -112,7 +112,7 @@ function saveButton(wrapper) {
 }
 
 describe('花名册 · 管理权限（抽屉）', () => {
-  it('可勾的管理权限是员工端真正生效的九项；厨房采购单独一勾，普通员工也能直接勾', async () => {
+  it('可勾的管理权限是员工端真正生效的十项；厨房采购单独一勾，普通员工也能直接勾', async () => {
     const wrapper = await mountRoster()
     await openDrawer(wrapper)
 
@@ -133,7 +133,7 @@ describe('花名册 · 管理权限（抽屉）', () => {
     expect(wrapper.text()).toContain('管理员')
     expect(wrapper.findAll('.roster-cap').map((node) => node.text()))
       .toEqual(MANAGEMENT_DEFS.map((item) => item.label))
-    expect(capBoxes(wrapper)).toHaveLength(9)
+    expect(capBoxes(wrapper)).toHaveLength(10)
     expect(capBoxes(wrapper).every((box) => box.attributes('disabled') === undefined)).toBe(true)
     // 只是打开开关、一项没勾：提示出来（这种草稿保存后仍是普通员工）。
     expect(wrapper.text()).toContain('勾一项才算管理员')
@@ -223,7 +223,7 @@ describe('花名册 · 管理权限（抽屉）', () => {
     await openDrawer(wrapper)
 
     // 界面上看不见 data / boards 的勾。
-    expect(capBoxes(wrapper)).toHaveLength(9)
+    expect(capBoxes(wrapper)).toHaveLength(10)
 
     // 再加一项「专项验收」，然后保存。
     await capBoxes(wrapper)[1].trigger('click')
@@ -271,7 +271,7 @@ describe('花名册 · 管理权限（抽屉）', () => {
     wrapper.unmount()
   })
 
-  it('行内标签的项数只数员工端真正生效的九项（超管专属七项不计入）', async () => {
+  it('行内标签的项数只数员工端真正生效的十项（超管专属七项不计入）', async () => {
     rows = [serverRow({
       permission: '管理员',
       admin_caps: ['daily_review', 'fix', 'data', 'boards'],

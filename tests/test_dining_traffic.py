@@ -197,6 +197,8 @@ class RunCycleWiringTests(unittest.IsolatedAsyncioTestCase):
         scraper.session = MagicMock()
         scraper.session.consecutive_login_failures = 0
         scraper.session.http = MagicMock(api_failures=0)
+        # 退单会话与主会话同一个对象时 run_cycle 不会再走 ensure_ready。
+        scraper._refund_session = scraper.session
         scraper.tables = MagicMock()
         scraper.tables.last_dine_in_port_updates = 0
         scraper.delivery = MagicMock()

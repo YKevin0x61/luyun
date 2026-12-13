@@ -21,12 +21,17 @@ from typing import Any, Dict, List, Optional
 
 from scraper._common import CHINA_TZ
 from scraper.order_parse import parse_api_order_response
-from scraper.yintai_auth import YintaiSession as YintaiAuthSession, login_yintai
+from scraper.yintai_auth import YintaiSession as YintaiAuthSession
 from scraper.yintai_client import (
     YintaiAuthError,
     YintaiClient,
     YintaiCredentials,
     YintaiError,
+)
+from scraper.yintai_gateway import (
+    credentials_from_session,
+    get_gateway,
+    has_login_params,
 )
 
 logger_ = logging.getLogger(__name__)
@@ -111,17 +116,24 @@ class YintaiSession:
         self._creds = None
         self._client: Optional[YintaiClient] = None
         self._session: Optional[YintaiAuthSession] = None
+        # 业务会话由进程级网关统一维护：多个采集会话 / 菜品状态 API 共用一次登录
+        self._gateway = get_gateway()
         self._point_index: Dict[str, Dict[str, Any]] = {}
         self._no_credentials = True
         self.paused = False
         self.last_auth_error: str = ""
         self._consecutive_failures = 0
+        # 与 PosSession 对齐：构造期就把磁盘上的凭据读进来，否则第一轮
+        # 采集循环会因为 _no_credentials 为 True 直接进待机
+        self._load_credentials_sync()
 
     # ---------------------------------------------------------------- lifecycle
     def inject_credentials(self, bundle) -> None:
         self._creds = bundle
         self._no_credentials = bundle is None
         self._client = None
+        # 旧会话对应的可能是旧账号，必须作废；下次 ensure_ready 重新登录
+        self._session = None
         self._point_index.clear()
 
     @property
@@ -172,6 +184,26 @@ class YintaiSession:
             self.logger.warning("移动银台：读取凭据失败 %s", exc)
             return
         self.inject_credentials(bundle)
+
+    def _load_credentials_sync(self) -> None:
+        """构造期首次加载凭据（对应 PosSession 的同名逻辑）。
+
+        少了这一步，``__init__`` 走完 ``_no_credentials`` 仍是 True，
+        采集循环会一直停在「无登录凭据」待机 —— 2026-12-13 就是这样
+        明明凭据齐全却不动、还要等一轮 ``load_credentials_sync()`` 才醒。
+        """
+        bundle = None
+        try:
+            from services import credentials_store
+
+            bundle = credentials_store.get_credentials()
+        except Exception as exc:  # noqa: BLE001 - 读不到按未配置处理
+            self.logger.warning("移动银台：读取凭据失败 %s", exc)
+        self.inject_credentials(bundle)
+        if bundle is None:
+            self.logger.warning(
+                "移动银台：尚未配置登录凭据，请访问 /settings 页面填写后再启动爬取"
+            )
 
     async def reload_credentials(self) -> bool:
         """凭据被外部更新后调用：刷新缓存并作废当前会话，下次 ensure_ready 重登。"""
@@ -286,7 +318,12 @@ class YintaiSession:
         return self._client
 
     async def ensure_ready(self, *, ignore_pause: bool = False) -> bool:
-        """确保已有可用会话；必要时用账号密码走一遍完整登录。"""
+        """确保已有可用会话；有门店账号时走完整登录重建业务会话。
+
+        2026-12-13 起完整登录是**必需**的：``getaccesstokenforinside`` 换票
+        只拿到设备票据，``querypointlist`` 仍会回「请先登录」。只有三件套
+        （没有账号密码）时退回换票模式，此时接口报登录态问题无法自愈。
+        """
         if self._client is not None:
             self._consecutive_failures = 0
             return True
@@ -299,27 +336,21 @@ class YintaiSession:
         if bundle is None:
             self.logger.warning("⚠️ 移动银台：尚未配置凭据")
             return False
-        try:
-            self._client = self._ensure_client()
-            return True
-        except YintaiAuthError:
-            pass  # 没有现成 accesskey，走登录
 
-        extra = (getattr(bundle, "extra", None) or {}).get("yintai") or {}
-        base_url = str(extra.get("base_url") or "").rstrip("/")
-        user_name = str(extra.get("user_name") or getattr(bundle, "phone", "") or "")
-        password = str(extra.get("password") or getattr(bundle, "password", "") or "")
-        if not base_url or not user_name or not password:
-            self.last_auth_error = "缺少 base_url / user_name / password"
-            self._consecutive_failures += 1
-            self.logger.error("❌ 移动银台登录参数不全：%s", self.last_auth_error)
-            return False
-        # 复用已登记的 devId：每次登录都新注册一个设备会让门店设备号无限增长
-        saved_dev_id = str(extra.get("dev_id") or "").strip() or None
+        # 没有账号密码：只能换票（旧版行为）。换票拿不到业务会话，
+        # 业务接口回「请先登录」时客户端会抛 YintaiNeedLoginError，无法自愈。
+        if not has_login_params(bundle):
+            try:
+                self._client = self._ensure_client()
+                return True
+            except YintaiAuthError as exc:
+                self.last_auth_error = str(exc)
+                self._consecutive_failures += 1
+                self.logger.error("❌ 移动银台凭据不可用：%s", exc)
+                return False
+
         try:
-            session = await login_yintai(
-                base_url, user_name=user_name, password=password, dev_id=saved_dev_id
-            )
+            session = await self._gateway.session_for(bundle)
         except Exception as exc:  # noqa: BLE001 - 登录失败一律按取材失败处理
             self.last_auth_error = str(exc)
             self._consecutive_failures += 1
@@ -329,21 +360,38 @@ class YintaiSession:
             return False
 
         self._session = session
+        # 复用已登记的 devId：每次登录都新注册一个设备会让门店设备号无限增长
+        extra = (getattr(bundle, "extra", None) or {}).get("yintai")
         if isinstance(extra, dict) and session.dev_id:
             extra["dev_id"] = session.dev_id
         self._client = YintaiClient(
-            YintaiCredentials(
-                base_url=session.base_url,
-                dev_id=session.dev_id,
-                access_key=session.access_key,
-                access_token=session.access_token,
-                dev_code=session.dev_code,
-                user_id=session.user_id,
-            )
+            credentials_from_session(session),
+            relogin=self._relogin,
         )
         self._consecutive_failures = 0
         self.logger.info("✅ 移动银台登录成功：%s（devCode=%s）", session.user_name, session.dev_code)
         return True
+
+    async def _relogin(self) -> YintaiCredentials:
+        """业务会话失效时强制重登（``YintaiClient`` 的 ``relogin`` 回调）。"""
+        if self._creds is None:
+            raise YintaiAuthError("未注入移动银台凭据，无法重登")
+        session = await self._gateway.session_for(self._creds, force=True)
+        self._session = session
+        extra = (getattr(self._creds, "extra", None) or {}).get("yintai")
+        if isinstance(extra, dict) and session.dev_id:
+            extra["dev_id"] = session.dev_id
+        return credentials_from_session(session)
+
+    async def _reset_client(self) -> None:
+        """丢弃当前客户端；下一轮 ``ensure_ready`` 重新走网关（带失败冷却）。"""
+        client, self._client = self._client, None
+        self._session = None
+        if client is not None:
+            try:
+                await client.aclose()
+            except Exception:  # noqa: BLE001 - 关闭失败不影响重登
+                pass
 
     async def close(self) -> None:
         if self._client is not None:
@@ -360,6 +408,7 @@ class YintaiSession:
         except YintaiAuthError as exc:
             self.last_auth_error = str(exc)
             self.logger.error("❌ 移动银台鉴权失效：%s", exc)
+            await self._reset_client()
             return None
         except YintaiError as exc:
             self.logger.error("❌ 移动银台餐桌取材失败：%s", exc)
@@ -416,6 +465,7 @@ class YintaiSession:
         except YintaiAuthError as exc:
             self.last_auth_error = str(exc)
             self.logger.error("❌ 移动银台鉴权失效（明细）：%s", exc)
+            await self._reset_client()
             return None
         except YintaiError as exc:
             self.logger.error("❌ 餐桌 %s 点菜明细失败：%s", table_number, exc)

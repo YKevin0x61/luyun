@@ -25,6 +25,11 @@ export function usePosCredentials({ showAlert, clearAlert }) {
     yintaiUserName: '',
     yintaiPassword: '',
     yintaiPosId: '',
+    // 设备三件套来自 App 抓包：移动银台鉴权不认账号密码，只认这些
+    yintaiDevId: '',
+    yintaiAccessKey: '',
+    yintaiDevCode: '',
+    yintaiUserId: '',
   })
   const phonePlaceholder = ref('11 位手机号')
   const showPassword = ref(false)
@@ -67,6 +72,10 @@ export function usePosCredentials({ showAlert, clearAlert }) {
     credForm.yintaiUserName = yintai.user_name || ''
     credForm.yintaiPassword = ''
     credForm.yintaiPosId = yintai.pos_id || ''
+    credForm.yintaiDevId = yintai.dev_id || ''
+    credForm.yintaiAccessKey = ''
+    credForm.yintaiDevCode = yintai.dev_code || ''
+    credForm.yintaiUserId = yintai.user_id || ''
   }
 
   function resetCredForm() {
@@ -82,6 +91,10 @@ export function usePosCredentials({ showAlert, clearAlert }) {
     credForm.yintaiUserName = ''
     credForm.yintaiPassword = ''
     credForm.yintaiPosId = ''
+    credForm.yintaiDevId = ''
+    credForm.yintaiAccessKey = ''
+    credForm.yintaiDevCode = ''
+    credForm.yintaiUserId = ''
   }
 
   async function fetchCredentialsMeta() {
@@ -286,6 +299,11 @@ export function usePosCredentials({ showAlert, clearAlert }) {
         user_name: credForm.yintaiUserName.trim() || null,
         password: credForm.yintaiPassword || null,
         pos_id: credForm.yintaiPosId.trim() || null,
+        dev_id: credForm.yintaiDevId.trim() || null,
+        // 留空 = 沿用已保存的 accesskey（与密码同一套约定）
+        access_key: credForm.yintaiAccessKey || null,
+        dev_code: credForm.yintaiDevCode.trim() || null,
+        user_id: credForm.yintaiUserId.trim() || null,
       },
     }
 

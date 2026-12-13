@@ -158,6 +158,8 @@ describe('两套一级导航表（2026-10-19 信息架构重排第二层）', ()
       '/workbench/kitchen/prep-plan/items',
       '/workbench/kitchen/prep-plan/rules',
       '/workbench/kitchen/prep-plan/review',
+      // 2026-12-12：「状态」页也是备货计划模块 tab 的一个分面（不在导航一级入口里）。
+      '/workbench/kitchen/prep-plan/status',
       // 损耗分析（从 worktool2 那个小程序搬过来）：只给管理端（`audience: admin`）。
       '/workbench/kitchen/loss',
       // 员工餐采购（ADR 0135）：2026-11-11 起 `audience: both`，员工也直接看得见。

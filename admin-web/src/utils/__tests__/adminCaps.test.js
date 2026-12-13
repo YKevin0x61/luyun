@@ -20,7 +20,7 @@ function readView(name) {
   return readFileSync(join(here, `../../views/hygiene/${name}.vue`), 'utf8')
 }
 
-// 这十七行是**契约本身**：与 `services/identity/capabilities.py` 的 `CAPABILITIES` 逐字同序。
+// 这十八行是**契约本身**：与 `services/identity/capabilities.py` 的 `CAPABILITIES` 逐字同序。
 // 在这里再抄一遍是有意的 —— 两边任何一侧改了键名或顺序，这个用例（或后端那份
 // `tests/test_hygiene_admin_caps.py`）就会红，而不是等到线上判据悄悄失效。
 const CONTRACT_KEYS = [
@@ -31,6 +31,8 @@ const CONTRACT_KEYS = [
   'wastage',
   'purchase',
   'prep_review',
+  // 2026-12-12：备货计划「状态」页把移动银台的沽清 / 限量收进工作台（员工有执行点）。
+  'sellout',
   'recipe_qr',
   'task',
   'training',
@@ -44,22 +46,26 @@ const CONTRACT_KEYS = [
 ]
 
 describe('adminCaps · 前后端契约', () => {
-  it('十七项键名与顺序逐字等于后端 CAPABILITIES', () => {
+  it('十八项键名与顺序逐字等于后端 CAPABILITIES', () => {
     expect(ADMIN_CAPABILITIES).toEqual(CONTRACT_KEYS)
     expect(ADMIN_CAP_DEFS.map((item) => item.key)).toEqual(CONTRACT_KEYS)
   })
 
-  it('可勾的十项 = 员工端有执行点的那十项，其余七项只读（两组不重不漏）', () => {
-    // 这九项与后端 `STAFF_SIDE_CAPABILITIES` 同义：三项在员工手机端「卫生」页生效，
+  it('可勾的十一项 = 员工端有执行点的那十一项，其余七项只读（两组不重不漏）', () => {
+    // 这十一项与后端 `STAFF_SIDE_CAPABILITIES` 同义：三项在员工手机端「卫生」页生效，
     // `schedule` 在人事组四页并在「加班与补钟」页审批（2026-11-03 把原来那项
     // `overtime` 并了进来），`wastage` 在后勤组的损耗分析页，`prep_review` / `recipe_qr`
     // 在后勤组两个只读页，`task` 在员工端「我的任务」（2026-11-11）；`purchase` 在后勤组
-    // 厨房采购下单页（2026-11-21）；`training` 在员工端「我的培训」与章节学习页（2026-11-29）。
+    // 厨房采购下单页（2026-11-21）；`training` 在员工端「我的培训」与章节学习页（2026-11-29）；
+    // `sellout` 在备货计划的「状态」页（2026-12-12）。
     expect(ADMIN_CAP_STAFF_DEFS.map((item) => item.key))
-      .toEqual(['daily_review', 'deep_review', 'fix', 'schedule', 'wastage', 'purchase', 'prep_review', 'recipe_qr', 'task', 'training'])
+      .toEqual([
+        'daily_review', 'deep_review', 'fix', 'schedule', 'wastage', 'purchase', 'prep_review',
+        'sellout', 'recipe_qr', 'task', 'training',
+      ])
     expect(ADMIN_CAP_SUPERVISOR_ONLY_KEYS)
       .toEqual(['attire', 'standard', 'zone', 'roster', 'boards', 'clock', 'data'])
-    // 两组刚好分完十七项：多一个少一个都会让"可勾面 == 生效面"这个前提失效。
+    // 两组刚好分完十八项：多一个少一个都会让"可勾面 == 生效面"这个前提失效。
     expect([...ADMIN_CAP_STAFF_DEFS.map((item) => item.key), ...ADMIN_CAP_SUPERVISOR_ONLY_KEYS])
       .toEqual(CONTRACT_KEYS)
   })
@@ -157,7 +163,7 @@ describe('判据收敛：两个页面只按开关判，不按 permission 档位'
     // 抽屉里没有任何下拉（「卫生权限」原来是唯一一个 `<select>`）。
     expect(src).not.toMatch(/<select/)
     expect(src).not.toMatch(/permission\s*===/)
-    // 厨房采购是开关之外的独立一勾；管理权限按契约顺序渲染其余八项。草稿进页归一化，
+    // 厨房采购是开关之外的独立一勾；管理权限按契约顺序渲染其余九项。草稿进页归一化，
     // PATCH 时把**只读七项已有的值原样带回**（它们没有可勾的界面，整组替换若漏掉就是静默删权限）。
     expect(src).toMatch(/v-model="draft\.purchase_enabled"/)
     expect(src).toMatch(/v-for="cap in ADMIN_CAP_MANAGEMENT_DEFS"/)

@@ -223,6 +223,12 @@ const routes = [
         component: () => import('../views/PrepReviewView.vue'),
         meta: pageMeta('/workbench/kitchen/prep-plan/review'),
       },
+      {
+        path: '/workbench/kitchen/prep-plan/status',
+        name: 'prep-plan-status',
+        component: () => import('../views/prep/PrepStatusView.vue'),
+        meta: pageMeta('/workbench/kitchen/prep-plan/status'),
+      },
     ],
   },
   // 损耗分析（从 worktool2 那个小程序搬过来）：后勤组的第三页 —— 店长按月看损耗的

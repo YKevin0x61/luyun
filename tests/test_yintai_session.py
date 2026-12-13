@@ -3,7 +3,7 @@
 """YintaiSession：取材语义（None vs []）、形状转换、桌号→pointId 映射。"""
 
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from scraper.yintai_client import YintaiAuthError, YintaiCredentials
 from scraper.yintai_session import (
@@ -130,7 +130,10 @@ class ScrapeTableDataTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("解密失败", session.last_auth_error)
 
     async def test_no_credentials_returns_none(self):
-        session = YintaiSession(dish_catalog=_FakeCatalog())
+        # 构造期会把磁盘上的凭据读进来；开发机上有真凭据时这个用例会真去登录，
+        # 这里禁掉读盘，保证「没有凭据」这个前提在本机/CI 都成立。
+        with patch.object(YintaiSession, "_load_credentials_sync"):
+            session = YintaiSession(dish_catalog=_FakeCatalog())
         self.assertIsNone(await session.scrape_table_data())
         self.assertFalse(session.no_credentials is False)
 
@@ -190,6 +193,109 @@ class FetchTableOrdersTest(unittest.IsolatedAsyncioTestCase):
         await session.scrape_table_data()
 
         self.assertIsNone(await session.fetch_table_orders("2", "p2"))
+
+
+class _LoginBundle:
+    """带账号密码的凭据：``ensure_ready`` 必须走 gateway 完整登录。"""
+
+    def __init__(self):
+        self.extra = {
+            "yintai": {
+                "base_url": CREDS.base_url,
+                "user_name": "u-1",
+                "password": "p-1",
+                "dev_id": CREDS.dev_id,
+                "access_key": CREDS.access_key,
+                "access_token": "",
+                "dev_code": CREDS.dev_code,
+                "user_id": CREDS.user_id,
+            }
+        }
+
+
+class _FakeGateway:
+    """记录调用并返回固定登录会话的网关替身。"""
+
+    def __init__(self, sessions):
+        self._sessions = list(sessions)
+        self.calls = []
+
+    async def session_for(self, bundle, *, force=False):
+        self.calls.append(force)
+        return self._sessions.pop(0)
+
+
+class EnsureReadyLoginTest(unittest.IsolatedAsyncioTestCase):
+    async def test_login_params_use_gateway_and_bind_relogin(self):
+        from types import SimpleNamespace
+
+        login_session = SimpleNamespace(
+            base_url=CREDS.base_url,
+            dev_id="dev-new",
+            dev_code=CREDS.dev_code,
+            access_key=CREDS.access_key,
+            access_token="at-1",
+            user_id=CREDS.user_id,
+            user_name="u-1",
+        )
+        gateway = _FakeGateway([login_session])
+        session = YintaiSession(
+            dish_catalog=_FakeCatalog(), logger=__import__("logging").getLogger("t")
+        )
+        session.inject_credentials(_LoginBundle())
+        session._gateway = gateway
+
+        self.assertTrue(await session.ensure_ready(ignore_pause=True))
+        self.assertIs(session._session, login_session)
+        self.assertEqual(gateway.calls, [False])
+        self.assertEqual(session._creds.extra["yintai"]["dev_id"], "dev-new")
+        self.assertIsNotNone(session._client)
+        self.assertIsNotNone(session._client._relogin)
+
+    async def test_relogin_forces_gateway_relogin(self):
+        from types import SimpleNamespace
+
+        first = SimpleNamespace(
+            base_url=CREDS.base_url,
+            dev_id="dev-1",
+            dev_code=CREDS.dev_code,
+            access_key=CREDS.access_key,
+            access_token="at-1",
+            user_id=CREDS.user_id,
+            user_name="u-1",
+        )
+        second = SimpleNamespace(
+            base_url=CREDS.base_url,
+            dev_id="dev-1",
+            dev_code=CREDS.dev_code,
+            access_key=CREDS.access_key,
+            access_token="at-2",
+            user_id=CREDS.user_id,
+            user_name="u-1",
+        )
+        gateway = _FakeGateway([first, second])
+        session = YintaiSession(
+            dish_catalog=_FakeCatalog(), logger=__import__("logging").getLogger("t")
+        )
+        session.inject_credentials(_LoginBundle())
+        session._gateway = gateway
+        await session.ensure_ready(ignore_pause=True)
+
+        creds = await session._relogin()
+
+        self.assertEqual(gateway.calls, [False, True])
+        self.assertEqual(creds.access_token, "at-2")
+        self.assertIs(session._session, second)
+
+    async def test_triple_only_bundle_keeps_token_refresh_path(self):
+        session = YintaiSession(
+            dish_catalog=_FakeCatalog(), logger=__import__("logging").getLogger("t")
+        )
+        session.inject_credentials(_Bundle())
+
+        self.assertTrue(await session.ensure_ready(ignore_pause=True))
+        self.assertIsNotNone(session._client)
+        self.assertIsNone(session._session)
 
 
 if __name__ == "__main__":

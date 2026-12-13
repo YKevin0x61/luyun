@@ -156,5 +156,72 @@ class AtomicStateFileTest(unittest.TestCase):
             self.assertEqual(data["table_states"], {})
 
 
+class PosSourceSwitchTest(unittest.TestCase):
+    """A1：切数据源必须清空桌台快照。
+
+    两套数据源的 ``bs_code`` 口径不同（cy7mm 是营业流水号、移动银台是账单 id），
+    拿旧快照差分会把在座整桌当成新增重放（12-12 现场 53 号桌因此留了两份）。
+    """
+
+    def _store(self, tmp):
+        return ScraperStateStore(
+            table_state_file=str(Path(tmp) / "table_state.json"),
+            delivery_bills_file=str(Path(tmp) / "delivery_bills.json"),
+        )
+
+    def test_switch_source_clears_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = self._store(tmp)
+            first.check_pos_source("cy7mm")
+            first.previous_tables_state = {"53": 214.0}
+            first.previous_table_orders = {"53": [{"dish_name": "胎菊", "quantity": 1}]}
+            first.is_first_run = False
+            first.save_table_state()
+
+            second = self._store(tmp)
+            second.check_pos_source("yintai")
+
+            self.assertEqual(second.previous_tables_state, {})
+            self.assertEqual(second.previous_table_orders, {})
+            self.assertTrue(second.is_first_run)
+
+    def test_same_source_keeps_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = self._store(tmp)
+            first.check_pos_source("yintai")
+            first.previous_tables_state = {"53": 214.0}
+            first.is_first_run = False
+            first.save_table_state()
+
+            second = self._store(tmp)
+            second.check_pos_source("yintai")
+
+            self.assertEqual(second.previous_tables_state, {"53": 214.0})
+            self.assertFalse(second.is_first_run)
+
+    def test_legacy_file_without_pos_source_is_kept(self):
+        """老状态文件没有 pos_source 字段 → 不清空（上线首轮不能重放在座桌台）。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            seed = self._store(tmp)
+            path = Path(tmp) / "table_state.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "biz_date": seed.current_biz_date(),
+                        "table_states": {"53": 214.0},
+                        "table_orders": {},
+                        "is_first_run": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            store = self._store(tmp)
+            store.check_pos_source("yintai")
+
+            self.assertEqual(store.previous_tables_state, {"53": 214.0})
+            self.assertFalse(store.is_first_run)
+
+
 if __name__ == "__main__":
     unittest.main()

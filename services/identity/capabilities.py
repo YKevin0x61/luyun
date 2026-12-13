@@ -11,7 +11,7 @@
 
 ## 契约
 
-**能力键名是前后端契约**：这里十七项，前端 `admin-web/src/utils/adminCaps.js` 一份，
+**能力键名是前后端契约**：这里十八项，前端 `admin-web/src/utils/adminCaps.js` 一份，
 两边键名与顺序必须逐字相同；`tests/test_hygiene_admin_caps.py` 会读前端那份文件比对。
 **线上只走键名**（英文下划线风格），中文标签只用于界面显示。
 
@@ -32,7 +32,7 @@ from __future__ import annotations
 import json
 from typing import Iterable, Optional
 
-# ── 十七项能力（键名 = 契约，顺序 = 花名册里的显示顺序）──────────────────────────
+# ── 十八项能力（键名 = 契约，顺序 = 花名册里的显示顺序）──────────────────────────
 # 2026-10-07 曾加过第 11 项 `overtime`（加班与补钟审批），但它与「人事管理」是同一批
 # 店长在员工端做的同一类事，两项并排只会让人勾错一项（用户 2026-11-03 裁定：并入
 # `schedule`）。**键删除、判据改看 `schedule`、迁移 `0045` 把库里的 `overtime` 换成
@@ -52,6 +52,9 @@ CAP_SCHEDULE = "schedule"  # 人事管理：排班 / 班次表 / 考勤表，外
 CAP_WASTAGE = "wastage"  # 损耗分析：看全店损耗统计与明细（含谁记的）
 CAP_PURCHASE = "purchase"  # 厨房采购：下单、看全店采购单与汇总（2026-11-21 新增）
 CAP_PREP_REVIEW = "prep_review"  # 备货复盘：只读看偏差、分组对比与多备代价
+# 2026-12-12 用户裁定：备货计划「状态」页把移动银台的菜品沽清 / 限量收进工作台，
+# 员工端有执行点（判据见 `api/pos_menu.py` 的 `_require_menu_operator`），所以同进「可勾」组。
+CAP_SELLOUT = "sellout"  # 菜品状态：员工可在备货计划「状态」页沽清 / 限量菜品与做法
 CAP_RECIPE_QR = "recipe_qr"  # 岗位二维码：只读查看 / 打印岗位码
 CAP_TASK = "task"  # 任务管理：发布 / 验收 / 改派工作任务
 CAP_TRAINING = "training"  # 培训管理：建课 / 指派 / 看档案 / 签核实操 / 看培训数据
@@ -71,6 +74,7 @@ CAPABILITIES: tuple[str, ...] = (
     CAP_WASTAGE,
     CAP_PURCHASE,
     CAP_PREP_REVIEW,
+    CAP_SELLOUT,
     CAP_RECIPE_QR,
     CAP_TASK,
     CAP_TRAINING,
@@ -91,6 +95,7 @@ CAPABILITY_LABELS: dict[str, str] = {
     CAP_WASTAGE: "损耗分析",
     CAP_PURCHASE: "厨房采购",
     CAP_PREP_REVIEW: "备货复盘",
+    CAP_SELLOUT: "菜品状态",
     CAP_RECIPE_QR: "岗位二维码",
     CAP_TASK: "任务管理",
     CAP_TRAINING: "培训管理",
@@ -111,6 +116,7 @@ CAPABILITY_NOTES: dict[str, str] = {
     CAP_WASTAGE: "看全店损耗统计与明细，含「谁记的」",
     CAP_PURCHASE: "按岗位下单、看全店采购单与今日汇总；管理页与改单仍只认管理端",
     CAP_PREP_REVIEW: "只读看备货复盘：偏差口径、分组对比与多备代价",
+    CAP_SELLOUT: "菜品状态：员工可在备货计划「状态」页沽清 / 限量菜品与做法",
     CAP_RECIPE_QR: "只读查看并打印各岗位二维码",
     CAP_TASK: "发布、验收与改派工作任务",
     CAP_TRAINING: "建课、指派学习、看培训档案、签核实操、看培训数据",
@@ -126,7 +132,7 @@ CAPABILITY_NOTES: dict[str, str] = {
 #: 升级前那个「管理员」档位等于这三项 —— 迁移 `0015` 的回填值就是它，改这里要同步改迁移。
 LEGACY_ADMIN_CAPABILITIES: tuple[str, ...] = (CAP_DAILY_REVIEW, CAP_DEEP_REVIEW, CAP_FIX)
 
-#: **员工端有执行点的**能力：这十项在员工端（手机或电脑上的员工会话）真正生效 —— 日常验收 / 专项验收 /
+#: **员工端有执行点的**能力：这十一项在员工端（手机或电脑上的员工会话）真正生效 —— 日常验收 / 专项验收 /
 #: 整改单在「卫生」页（判据见 `services/hygiene/work.py` 的 `_require_reviewer` /
 #: `_require_fix_*`），**人事管理**在人事组四页与「加班与补钟」页（判据见
 #: `api/scheduling.py` / `api/attendance.py` 的 `_require_scheduler`，以及
@@ -150,6 +156,7 @@ STAFF_SIDE_CAPABILITIES: tuple[str, ...] = (
     CAP_WASTAGE,
     CAP_PURCHASE,
     CAP_PREP_REVIEW,
+    CAP_SELLOUT,
     CAP_RECIPE_QR,
     CAP_TASK,
     CAP_TRAINING,
@@ -183,7 +190,7 @@ SUPERVISOR_ONLY_CAPABILITIES: tuple[str, ...] = (
     CAP_DATA,
 )
 
-#: 两组必须刚好把十七项分完，且顺序与 `CAPABILITIES` 一致 —— 由 `tests/test_hygiene_admin_caps.py` 钉住。
+#: 两组必须刚好把十八项分完，且顺序与 `CAPABILITIES` 一致 —— 由 `tests/test_hygiene_admin_caps.py` 钉住。
 assert set(STAFF_SIDE_CAPABILITIES) | set(SUPERVISOR_ONLY_CAPABILITIES) == set(CAPABILITIES)
 assert tuple(k for k in CAPABILITIES if k in set(STAFF_SIDE_CAPABILITIES)) == STAFF_SIDE_CAPABILITIES
 

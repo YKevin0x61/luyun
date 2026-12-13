@@ -96,13 +96,15 @@ describe('页面清单（唯一来源）', () => {
     expect(aliases.filter((alias) => paths.includes(alias))).toEqual([])
   })
 
-  it('staffCap 只标在这些页上：采购三页是 both 能力页，其余仍是 admin 第四维', () => {
+  it('staffCap 只标在这些页上：采购三页与备货状态页是 both 能力页，其余仍是 admin 第四维', () => {
     // 2026-10-14 用户裁定：排班三页（人事组）与损耗分析（后勤组）对「勾了对应能力的员工」
     // 也开。audience 仍是 admin —— 管理端会话照旧直接放行，员工身份再要那一项能力。
     // 2026-10-31 用户裁定：考勤表页并进同一项（`schedule`，显示名改成「人事管理」）。
     // 2026-11-03 用户裁定：加班补钟审批拆成独立页，同样归 `schedule`。
     // 2026-11-22 用户裁定：厨房采购的下单/采购单/详情不是管理页，audience 改成 both；
     // 员工这一档仍要 purchase，管理端不要求。
+    // 2026-12-12 用户裁定：备货计划「状态」页同样 both + staffCap（sellout）——
+    // 勾了这项能力的员工在 tab 栏里看到它，页面里的写操作也按它判。
     const withCap = PAGE_ROUTES.filter((row) => row.staffCap)
     expect(withCap.map((row) => [row.path, row.staffCap])).toEqual([
       ['/workbench/hr/scheduling', 'schedule'],
@@ -114,6 +116,7 @@ describe('页面清单（唯一来源）', () => {
       ['/workbench/hr/attendance', 'schedule'],
       ['/workbench/kitchen/recipe/qr', 'recipe_qr'],
       ['/workbench/kitchen/prep-plan/review', 'prep_review'],
+      ['/workbench/kitchen/prep-plan/status', 'sellout'],
       ['/workbench/kitchen/loss', 'wastage'],
       // 厨房采购（从 worktool2 搬过来）：下单、采购单、单据详情三页都对
       // 「勾了 purchase 的员工」开；商品目录与采购分析仍只给管理端。
@@ -121,17 +124,21 @@ describe('页面清单（唯一来源）', () => {
       ['/workbench/kitchen/purchase/orders', 'purchase'],
       ['/workbench/kitchen/purchase/order', 'purchase'],
     ])
-    const purchaseCapPaths = [
+    const bothAudienceCapPaths = [
+      '/workbench/kitchen/prep-plan/status',
       '/workbench/kitchen/purchase',
       '/workbench/kitchen/purchase/orders',
       '/workbench/kitchen/purchase/order',
     ]
     expect(withCap.filter((row) => row.audience === 'both').map((row) => row.path))
-      .toEqual(purchaseCapPaths)
+      .toEqual(bothAudienceCapPaths)
     for (const row of withCap) {
-      if (purchaseCapPaths.includes(row.path)) continue
+      if (bothAudienceCapPaths.includes(row.path)) continue
       expect(row.audience, row.path).toBe('admin')
     }
+    // 「状态」页两种身份都进（管理端直接进，员工要 sellout）；清单值由 meta 透出。
+    expect(pageMeta('/workbench/kitchen/prep-plan/status').audience).toBe('both')
+    expect(pageMeta('/workbench/kitchen/prep-plan/status').staffCap).toBe('sellout')
     // meta 透出同一个值；没有这一项的页给 null（守卫与导航都按「不额外要求」处理）。
     expect(pageMeta('/workbench/kitchen/purchase').audience).toBe('both')
     expect(pageMeta('/workbench/kitchen/purchase').staffCap).toBe('purchase')
@@ -194,6 +201,8 @@ describe('页面清单（唯一来源）', () => {
       '/workbench/kitchen/prep-plan/items',
       '/workbench/kitchen/prep-plan/rules',
       '/workbench/kitchen/prep-plan/review',
+      // 2026-12-12：备货计划的第五个 tab「状态」（沽清 / 限量），同套工作台外壳。
+      '/workbench/kitchen/prep-plan/status',
       // 2026-11-17：备货品 / 换算规则 / 复盘收进备货计划的模块 tab（父路由同一个外壳）。
       // 损耗分析（从 worktool2 那个小程序搬过来）：后勤组的第三页，同套工作台外壳。
       '/workbench/kitchen/loss',
@@ -327,6 +336,8 @@ describe('401 兜底豁免也从清单派生（票 10）', () => {
     expect(skipsAdminLoginRedirect('/workbench/kitchen/loss')).toBe(true)
     // 2026-11-10 用户裁定：备货复盘与岗位二维码开只读给勾了对应能力的管理员。
     expect(skipsAdminLoginRedirect('/workbench/kitchen/prep-plan/review')).toBe(true)
+    // 2026-12-12：状态页是 both + staffCap，员工会话过期该回员工登录那一栏。
+    expect(skipsAdminLoginRedirect('/workbench/kitchen/prep-plan/status')).toBe(true)
     expect(skipsAdminLoginRedirect('/workbench/kitchen/recipe/qr')).toBe(true)
     // 花名册没有 staffCap（身份证明细与底薪不下发员工端）：仍按管理端那一档跳登录。
     expect(skipsAdminLoginRedirect('/workbench/hr/employees')).toBe(false)

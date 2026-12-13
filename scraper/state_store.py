@@ -67,6 +67,12 @@ class ScraperStateStore:
         self.previous_table_orders: Dict = {}
         self.is_first_run = True
 
+        # 当前采集数据源（cy7mm / yintai），由调用方在 state 建好后通过
+        # check_pos_source() 写入；持久化到 table_state.json 用于切源检测。
+        self.pos_source: str = ""
+        # 从状态文件里读出来的那个数据源，check_pos_source() 拿它跟当前值比对。
+        self._loaded_pos_source: str = ""
+
         self.delivery_bill_state: dict = {}
         self.collected_delivery_bills: set = set()
         self.last_prev_day_cancel_sweep_biz_date: str = ""
@@ -106,6 +112,7 @@ class ScraperStateStore:
             self.previous_tables_state = data.get("table_states", {})
             self.previous_table_orders = data.get("table_orders", {})
             self.is_first_run = data.get("is_first_run", False)
+            self._loaded_pos_source = str(data.get("pos_source") or "")
             self.logger.info(
                 f"📂 加载餐桌状态: {len(self.previous_tables_state)} 张桌, "
                 f"is_first_run={self.is_first_run}"
@@ -120,10 +127,36 @@ class ScraperStateStore:
                 f"❌ 加载餐桌状态失败（按状态丢失处理，不重放全量）: {e}"
             )
 
+    def check_pos_source(self, pos_source: str) -> None:
+        """记录当前数据源；与状态文件里那个不同就当「切换了数据源」清空快照。
+
+        为什么必须清空：cy7mm 的 ``bs_code`` 是营业流水号（``YY001301-261212-0120``），
+        移动银台的是账单 id（纯数字 ``16676810000478198``），两者拼出的
+        ``business_flow_id`` 前缀完全不同。不清空就会把同一桌的菜当成「新增」
+        再插一遍（12-12 现场 53 号桌因此留下 30 行 + 31 行两份）。
+
+        只在两个值都非空且不相等时清；首次运行（文件里没记过）不动，
+        老状态文件（没有 pos_source 字段）也不动 —— 它们本来就该继续用。
+        """
+        if pos_source:
+            self.pos_source = pos_source
+        saved = self._loaded_pos_source
+        if saved and self.pos_source and saved != self.pos_source:
+            self.logger.warning(
+                f"🔀 采集数据源变更（{saved} → {self.pos_source}），"
+                "清空餐桌快照后重新采集（避免整桌被当成新增重放）"
+            )
+            self.previous_tables_state = {}
+            self.previous_table_orders = {}
+            self.is_first_run = True
+
     def save_table_state(self) -> None:
         try:
             data = {
                 "biz_date": self.current_biz_date(),
+                # 记下这份快照是哪个数据源采的：切源后两套 bs_code 口径不同，
+                # 拿旧快照去差分只会把整桌当新增重放（A1）。
+                "pos_source": self.pos_source,
                 "table_states": self.previous_tables_state,
                 "table_orders": self.previous_table_orders,
                 # 读不出来过就别把"首次运行"写进文件：这个标志是给下一轮的重放判据用的。

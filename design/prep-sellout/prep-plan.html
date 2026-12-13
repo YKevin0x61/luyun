@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-state="default">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="dsh-design" content="web 1440x900">
+<meta name="dsh-states" content="default:有状态, empty:全部在售, picking:沽清确认">
+<title>状态 · 备货计划 · 厨务管家</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="components.css">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    line-height: 1.6;
+  }
+  .page { max-width: 1440px; margin: 0 auto; padding: var(--space-5) var(--space-6) var(--space-6); }
+
+  /* ---- 页头 ---- */
+  .head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-5); }
+  .head h1 { margin: 0 0 var(--space-1); font-size: var(--text-xl); font-weight: 600; letter-spacing: -0.02em; }
+  .head .sub { color: var(--color-muted); font-size: var(--text-xs); }
+  .date-nav { display: flex; align-items: center; gap: var(--space-2); }
+  .date-nav .day { min-width: 128px; text-align: center; font-variant-numeric: tabular-nums; }
+  .icon-btn {
+    width: 30px; height: 30px; display: grid; place-items: center;
+    background: var(--color-surface-2); color: var(--color-muted);
+    border: 1px solid var(--color-line); border-radius: 8px; font-size: 13px; cursor: pointer;
+  }
+  .icon-btn:hover { color: var(--color-text); }
+
+  /* ---- 模块 tab 栏 ---- */
+  .module-tabs {
+    display: flex; align-items: center; gap: var(--space-1);
+    margin: var(--space-4) 0 0; padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--color-line);
+  }
+  .module-tabs a {
+    padding: 6px 14px; border-radius: 8px;
+    color: var(--color-muted); text-decoration: none; font-size: var(--text-sm); cursor: pointer;
+  }
+  .module-tabs a:hover { color: var(--color-text); background: var(--color-surface-2); }
+  .module-tabs a[aria-current="page"] {
+    color: var(--color-primary); background: var(--color-primary-soft); font-weight: 600;
+  }
+
+  /* ---- 筛选行 ---- */
+  .filters {
+    display: flex; align-items: center; gap: var(--space-2);
+    margin: var(--space-4) 0 var(--space-4);
+  }
+  .chip {
+    padding: 5px 12px; border-radius: 999px;
+    background: var(--color-surface-2); color: var(--color-muted);
+    border: 1px solid var(--color-line); font-size: var(--text-xs); cursor: pointer;
+  }
+  .chip[data-on] { background: var(--color-primary-soft); color: var(--color-primary); border-color: transparent; }
+  .filters .spacer { flex: 1; }
+  .filters .hint { color: var(--color-muted); font-size: var(--text-xs); }
+
+  /* ---- 统计条 ---- */
+  .summary {
+    display: flex; align-items: center; gap: var(--space-5);
+    padding: var(--space-3) var(--space-4);
+    margin-bottom: var(--space-4);
+    background: var(--color-surface-2);
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    font-size: var(--text-xs);
+  }
+  .summary b { font-variant-numeric: tabular-nums; font-weight: 600; margin-left: 4px; }
+  .summary .s-sellout b { color: #ff9081; }
+  .summary .s-limit b { color: var(--color-primary); }
+  .summary .s-ok b { color: var(--color-text); }
+
+  /* ---- 菜品列表（横向长条卡） ---- */
+  .grid {
+    display: flex; flex-direction: column;
+    gap: var(--space-2);
+  }
+  .dish {
+    background: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: 10px;
+    padding: var(--space-3) var(--space-4);
+    display: flex; align-items: center; gap: var(--space-4);
+  }
+  .dish[data-s="sellout"] { border-color: color-mix(in oklch, #ff9081 45%, var(--color-line)); }
+  .dish[data-s="limit"] { border-color: color-mix(in oklch, var(--color-primary) 40%, var(--color-line)); }
+
+  .dish .top { display: flex; align-items: baseline; gap: var(--space-3); min-width: 340px; }
+  .dish .name { font-size: var(--text-sm); font-weight: 500; }
+  .dish .code { color: var(--color-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+
+  .state-pill {
+    flex: none;
+    padding: 2px 9px; border-radius: 999px;
+    font-size: var(--text-xs); font-weight: 600;
+    background: var(--color-surface-2); color: var(--color-muted);
+    border: 1px solid var(--color-line);
+  }
+  .state-pill.sellout { background: rgb(255 144 129 / 0.13); color: #ff9081; border-color: transparent; }
+  .state-pill.limit { background: var(--color-primary-soft); color: var(--color-primary); border-color: transparent; }
+
+  .dish .meta {
+    color: var(--color-muted); font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+    display: flex; align-items: center; gap: 6px;
+    min-width: 190px;
+  }
+  .dish .meta .dot { opacity: 1; }
+  .dish .meta .permanent { color: #ff9081; font-weight: 600; }
+
+  .dish .acts { display: flex; gap: var(--space-2); margin-left: auto; flex: none; }
+  .act {
+    min-width: 76px; padding: 6px 14px; border-radius: 7px; cursor: pointer;
+    font-size: var(--text-xs); text-align: center;
+    border: 1px solid var(--color-line); background: transparent; color: var(--color-text);
+  }
+  .act:hover { background: var(--color-surface-2); }
+  .act:active { transform: scale(0.98); }
+  .act.primary { background: var(--color-primary); color: var(--color-primary-ink); border-color: transparent; font-weight: 600; }
+  .act.danger { color: #ff9081; border-color: color-mix(in oklch, #ff9081 35%, var(--color-line)); }
+  .act:disabled { opacity: .38; cursor: not-allowed; }
+
+  /* ---- 做法区 ---- */
+  .sub-head {
+    display: flex; align-items: baseline; gap: var(--space-2);
+    margin: var(--space-6) 0 var(--space-3);
+  }
+  .sub-head h2 { margin: 0; font-size: var(--text-md); font-weight: 600; }
+  .sub-head span { color: var(--color-muted); font-size: var(--text-xs); }
+
+  .opt-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2); }
+  .opt {
+    background: var(--color-surface-2);
+    border: 1px solid var(--color-line);
+    border-radius: 9px; padding: var(--space-3);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .opt[data-s="sellout"] { border-color: color-mix(in oklch, #ff9081 40%, var(--color-line)); }
+  .opt .o-top { display: flex; align-items: center; gap: var(--space-2); }
+  .opt .o-name { font-size: var(--text-sm); }
+  .opt .o-code { color: var(--color-muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+  .opt .o-acts { display: flex; gap: 6px; }
+  .opt .o-acts .act { padding: 4px 0; }
+
+  /* ---- 沽清确认弹层 ---- */
+  .modal-mask {
+    position: fixed; inset: 0; background: rgb(0 0 0 / 0.58);
+    display: none; place-items: center; z-index: 9;
+  }
+  .modal {
+    width: 440px; background: var(--color-surface);
+    border: 1px solid var(--color-line); border-radius: 12px;
+    overflow: hidden;
+  }
+  .modal header {
+    display: flex; align-items: center; gap: var(--space-2);
+    padding: var(--space-4); border-bottom: 1px solid var(--color-line);
+  }
+  .modal header h3 { margin: 0; font-size: var(--text-md); font-weight: 600; }
+  .modal header .close {
+    margin-left: auto; position: relative;
+    width: 28px; height: 28px; padding: 0;
+    display: grid; place-items: center;
+    background: none; border: 0; border-radius: 6px; cursor: pointer; color: var(--color-muted);
+  }
+  .modal header .close::before, .modal header .close::after {
+    content: ""; position: absolute; left: 50%; top: 50%;
+    width: 13px; height: 1.5px; background: currentColor; border-radius: 1px;
+  }
+  .modal header .close::before { transform: translate(-50%, -50%) rotate(45deg); }
+  .modal header .close::after { transform: translate(-50%, -50%) rotate(-45deg); }
+  .modal .body { padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-4); }
+  .field label { display: block; color: var(--color-muted); font-size: var(--text-xs); margin-bottom: 6px; }
+  .seg { display: flex; gap: var(--space-2); }
+  .seg button {
+    flex: 1; padding: 9px 0; border-radius: 8px; cursor: pointer;
+    background: var(--color-surface-2); color: var(--color-muted);
+    border: 1px solid var(--color-line); font-size: var(--text-xs);
+  }
+  .seg button[data-on] { background: var(--color-primary-soft); color: var(--color-primary); border-color: transparent; font-weight: 600; }
+  .modal footer {
+    display: flex; gap: var(--space-2); justify-content: flex-end;
+    padding: var(--space-3) var(--space-4); border-top: 1px solid var(--color-line);
+  }
+  .btn-ghost {
+    padding: 7px 14px; border-radius: 8px; cursor: pointer;
+    background: transparent; color: var(--color-text);
+    border: 1px solid var(--color-line); font-size: var(--text-xs);
+  }
+  .btn-primary {
+    padding: 7px 16px; border-radius: 8px; cursor: pointer;
+    background: var(--color-primary); color: var(--color-primary-ink);
+    border: 0; font-size: var(--text-xs); font-weight: 600;
+  }
+
+  /* ---- 状态切换 ---- */
+  html[data-state="empty"] .dish[data-s="sellout"],
+  html[data-state="empty"] .dish[data-s="limit"] { display: none; }
+  html[data-state="picking"] .modal-mask { display: grid; }
+  .state-bar {
+    position: fixed; right: var(--space-5); bottom: var(--space-5);
+    display: flex; gap: var(--space-2); padding: var(--space-2);
+    background: var(--color-surface); border: 1px solid var(--color-line);
+    border-radius: 10px; z-index: 20;
+  }
+  .state-bar button {
+    padding: 5px 10px; border-radius: 7px; cursor: pointer;
+    background: transparent; color: var(--color-muted);
+    border: 1px solid transparent; font-size: var(--text-xs);
+  }
+  .state-bar button[aria-pressed="true"] {
+    background: var(--color-surface-2); color: var(--color-text); border-color: var(--color-line);
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="head">
+    <div>
+      <h1>备货计划</h1>
+      <div class="sub">猎德店 · 熟笼档</div>
+    </div>
+    <nav class="date-nav">
+      <button class="icon-btn" aria-label="前一天">←</button>
+      <div class="day">2026-12-12 周六</div>
+      <button class="icon-btn" aria-label="后一天">→</button>
+    </nav>
+  </header>
+
+  <nav class="module-tabs" aria-label="备货">
+    <a href="#">计划</a>
+    <a href="#">备货品</a>
+    <a href="#">换算规则</a>
+    <a href="#">复盘</a>
+    <a href="#" aria-current="page">状态</a>
+  </nav>
+
+  <div class="filters">
+    <button class="chip" data-on>熟笼</button>
+    <button class="chip">明档一</button>
+    <button class="chip">明档二</button>
+    <button class="chip">肠粉</button>
+    <button class="chip">煎炸</button>
+    <button class="chip">西饼</button>
+    <button class="chip">楼面杂项</button>
+    <div class="spacer"></div>
+    <span class="hint">本档口 12 道菜</span>
+  </div>
+
+  <div class="summary">
+    <span class="s-sellout">已沽清 <b>2</b></span>
+    <span class="s-limit">已限量 <b>3</b></span>
+    <span class="s-ok">在售 <b>7</b></span>
+  </div>
+
+  <!-- 菜品卡 -->
+  <div class="grid">
+
+    <article class="dish" data-s="sellout">
+      <div class="top"><span class="name">四色时蔬水晶饺</span><span class="code">3008 · ¥28</span></div>
+      <span class="state-pill sellout">已沽清</span>
+      <div class="meta"><span class="permanent">永久</span><span class="dot">·</span>售罄</div>
+      <div class="acts">
+        <button class="act" type="button">修改</button>
+        <button class="act danger" type="button">解除</button>
+      </div>
+    </article>
+
+    <article class="dish" data-s="sellout">
+      <div class="top"><span class="name">大良双皮奶</span><span class="code">3046 · ¥16</span></div>
+      <span class="state-pill sellout">已沽清</span>
+      <div class="meta">当前市别<span class="dot">·</span>售罄</div>
+      <div class="acts">
+        <button class="act" type="button">修改</button>
+        <button class="act danger" type="button">解除</button>
+      </div>
+    </article>
+
+    <article class="dish" data-s="limit">
+      <div class="top"><span class="name">金牌禄运虾饺皇</span><span class="code">3009 · ¥30</span></div>
+      <span class="state-pill limit">限量</span>
+      <div class="meta">剩 <b style="color:var(--color-primary)">3</b> 份<span class="dot">·</span>当前营业日</div>
+      <div class="acts">
+        <button class="act" type="button">改份数</button>
+        <button class="act danger" type="button">解除</button>
+      </div>
+    </article>
+
+    <article class="dish" data-s="limit">
+      <div class="top"><span class="name">黑松露叉烧酥皮包</span><span class="code">3011 · ¥26</span></div>
+      <span class="state-pill limit">限量</span>
+      <div class="meta">剩 <b style="color:var(--color-primary)">5</b> 份<span class="dot">·</span>每天生效</div>
+      <div class="acts">
+        <button class="act" type="button">改份数</button>
+        <button class="act danger" type="button">解除</button>
+      </div>
+    </article>
+
+    <article class="dish" data-s="limit">
+      <div class="top"><span class="name">五指毛桃肉汁汤包</span><span class="code">3026 · ¥26</span></div>
+      <span class="state-pill limit">限量</span>
+      <div class="meta">剩 <b style="color:var(--color-primary)">8</b> 份<span class="dot">·</span>当前营业日</div>
+      <div class="acts">
+        <button class="act" type="button">改份数</button>
+        <button class="act danger" type="button">解除</button>
+      </div>
+    </article>
+
+    <article class="dish">
+      <div class="top"><span class="name">剥皮传统叉烧包</span><span class="code">3033 · ¥20</span></div>
+      <span class="state-pill">在售</span>
+      <div class="meta">日常 25 份<span class="dot">·</span>无限制</div>
+      <div class="acts">
+        <button class="act primary" type="button">沽清</button>
+        <button class="act" type="button">限量</button>
+      </div>
+    </article>
+
+    <article class="dish">
+      <div class="top"><span class="name">古法松软马拉糕</span><span class="code">3034 · ¥18</span></div>
+      <span class="state-pill">在售</span>
+      <div class="meta">日常 30 份<span class="dot">·</span>无限制</div>
+      <div class="acts">
+        <button class="act primary" type="button">沽清</button>
+        <button class="act" type="button">限量</button>
+      </div>
+    </article>
+
+    <article class="dish">
+      <div class="top"><span class="name">反斗马拉盏</span><span class="code">3047 · ¥22</span></div>
+      <span class="state-pill">在售</span>
+      <div class="meta">日常 20 份<span class="dot">·</span>无限制</div>
+      <div class="acts">
+        <button class="act primary" type="button">沽清</button>
+        <button class="act" type="button">限量</button>
+      </div>
+    </article>
+
+    <article class="dish">
+      <div class="top"><span class="name">手工红糖圆馒头</span><span class="code">3051 · ¥12</span></div>
+      <span class="state-pill">在售</span>
+      <div class="meta">日常 40 份<span class="dot">·</span>无限制</div>
+      <div class="acts">
+        <button class="act primary" type="button">沽清</button>
+        <button class="act" type="button">限量</button>
+      </div>
+    </article>
+
+    <article class="dish">
+      <div class="top"><span class="name">手工蟹黄灌汤包</span><span class="code">3052 · ¥32</span></div>
+      <span class="state-pill">在售</span>
+      <div class="meta">日常 15 份<span class="dot">·</span>无限制</div>
+      <div class="acts">
+        <button class="act primary" type="button">沽清</button>
+        <button class="act" type="button">限量</button>
+      </div>
+    </article>
+
+    <article class="dish">
+      <div class="top"><span class="name">姜葱腐乳牛百叶</span><span class="code">3053 · ¥24</span></div>
+      <span class="state-pill">在售</span>
+      <div class="meta">日常 18 份<span class="dot">·</span>无限制</div>
+      <div class="acts">
+        <button class="act primary" type="button">沽清</button>
+        <button class="act" type="button">限量</button>
+      </div>
+    </article>
+
+    <article class="dish">
+      <div class="top"><span class="name">排骨凤爪蒸饭</span><span class="code">3054 · ¥26</span></div>
+      <span class="state-pill">在售</span>
+      <div class="meta">日常 22 份<span class="dot">·</span>无限制</div>
+      <div class="acts">
+        <button class="act primary" type="button">沽清</button>
+        <button class="act" type="button">限量</button>
+      </div>
+    </article>
+
+  </div>
+
+  <!-- 做法 -->
+  <div class="sub-head">
+    <h2>做法</h2>
+    <span>整店生效 · 3 项已沽清</span>
+  </div>
+  <div class="opt-grid">
+    <article class="opt" data-s="sellout">
+      <div class="o-top">
+        <span class="o-name">免葱</span>
+        <span class="state-pill sellout" style="margin-left:auto">已沽清</span>
+      </div>
+      <div class="o-code">永久</div>
+      <div class="o-acts">
+        <button class="act" type="button">修改</button>
+        <button class="act danger" type="button">解除</button>
+      </div>
+    </article>
+    <article class="opt" data-s="sellout">
+      <div class="o-top">
+        <span class="o-name">免香菜</span>
+        <span class="state-pill sellout" style="margin-left:auto">已沽清</span>
+      </div>
+      <div class="o-code">当前营业日</div>
+      <div class="o-acts">
+        <button class="act" type="button">修改</button>
+        <button class="act danger" type="button">解除</button>
+      </div>
+    </article>
+    <article class="opt" data-s="sellout">
+      <div class="o-top">
+        <span class="o-name">双拼</span>
+        <span class="state-pill sellout" style="margin-left:auto">已沽清</span>
+      </div>
+      <div class="o-code">当前市别</div>
+      <div class="o-acts">
+        <button class="act" type="button">修改</button>
+        <button class="act danger" type="button">解除</button>
+      </div>
+    </article>
+    <article class="opt">
+      <div class="o-top">
+        <span class="o-name">打包</span>
+        <span class="state-pill" style="margin-left:auto">可用</span>
+      </div>
+      <div class="o-code">001</div>
+      <div class="o-acts">
+        <button class="act primary" type="button">沽清</button>
+      </div>
+    </article>
+    <article class="opt">
+      <div class="o-top">
+        <span class="o-name">免辣</span>
+        <span class="state-pill" style="margin-left:auto">可用</span>
+      </div>
+      <div class="o-code">014</div>
+      <div class="o-acts">
+        <button class="act primary" type="button">沽清</button>
+      </div>
+    </article>
+  </div>
+
+</div>
+
+<!-- 沽清确认弹层 -->
+<div class="modal-mask">
+  <div class="modal" role="dialog" aria-label="沽清菜品">
+    <header>
+      <h3>沽清 · 四色时蔬水晶饺</h3>
+      <button class="close" type="button" aria-label="关闭"></button>
+    </header>
+    <div class="body">
+      <div class="field">
+        <label>沽清时长</label>
+        <div class="seg">
+          <button data-on type="button">当前营业日</button>
+          <button type="button">当前市别</button>
+          <button type="button">永久</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>沽清原因</label>
+        <div class="seg">
+          <button data-on type="button">售罄</button>
+        </div>
+      </div>
+    </div>
+    <footer>
+      <button class="btn-ghost" type="button">取消</button>
+      <button class="btn-primary" type="button">确定沽清</button>
+    </footer>
+  </div>
+</div>
+
+<!-- 原型状态切换（交付时会删掉） -->
+<script>
+  const bar = document.createElement('div');
+  bar.className = 'state-bar';
+  bar.innerHTML = `
+    <button data-s="default" aria-pressed="true">有状态</button>
+    <button data-s="empty">全部在售</button>
+    <button data-s="picking">沽清确认</button>`;
+  document.body.appendChild(bar);
+  bar.addEventListener('click', (e) => {
+    const s = e.target.dataset.s;
+    if (!s) return;
+    document.documentElement.dataset.state = s;
+    bar.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.s === s)));
+  });
+</script>
+</body>
+</html>

@@ -59,13 +59,15 @@ const KITCHEN_PAGES = [
   ['/workbench/kitchen/recipe/qr', 'RecipeQrView.vue'],
 ]
 
-// 备货计划（2026-11-17）：一个父路由 + 四个子页。父路由套 `PrepPlanShell`（模块 tab），
+// 备货计划（2026-11-17）：一个父路由 + 五个子页（2026-12-12 加了「状态」）。父路由套 `PrepPlanShell`（模块 tab），
 // 子页用绝对路径登记；旧的三条独立地址已删除（自然 404）。
 const PREP_PLAN_CHILDREN = [
   "import('../views/PrepPlanView.vue')",
   "import('../views/prep/PrepItemsView.vue')",
   "import('../views/prep/PrepRulesView.vue')",
   "import('../views/PrepReviewView.vue')",
+  // 2026-12-12：把移动银台的沽清 / 限量收进工作台，员工要 `sellout` 能力才看到这一页。
+  "import('../views/prep/PrepStatusView.vue')",
 ]
 
 const PAGES = [
@@ -91,7 +93,7 @@ describe('工作台路由（票 05 按分组落位之后）', () => {
       expect(line, `${path} 没注册`).toBeTruthy()
       expect(line).toContain(view)
     }
-    // 备货计划：父路由挂模块壳，四个子页由子路由承载（不再是一行 `workbenchKitchenPage`）。
+    // 备货计划：父路由挂模块壳，五个子页由子路由承载（不再是一行 `workbenchKitchenPage`）。
     expect(router).toContain('component: PrepPlanShell')
     for (const view of PREP_PLAN_CHILDREN) {
       expect(router, `备货计划的子页没注册：${view}`).toContain(view)

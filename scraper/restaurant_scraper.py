@@ -16,12 +16,19 @@ from typing import Any, Dict, List, Optional
 from scraper._common import CHINA_TZ, ScraperSessionError
 from scraper.delivery_bill_tracker import DeliveryBillTracker
 from scraper.pos_session import PosSession
-from scraper.refund_tracker import RefundTracker, _DisabledRefunds
+from scraper.refund_tracker import RefundTracker
 from scraper.state_store import ScraperStateStore
 from scraper.table_change_detector import TableChangeDetector
 from scraper.yintai_session import YintaiSession
 
 logger = logging.getLogger(__name__)
+
+
+class _RefundSessionNotReady(Exception):
+    """移动银台下退单专用的 cy7mm 会话尚未就绪（未登录 / 非营业时段）。
+
+    只用于 ``run_cycle`` 内部：就绪失败直接跳过本轮退单同步，不按异常上报。
+    """
 
 
 class _DisabledDelivery:
@@ -103,14 +110,23 @@ class RestaurantScraper:
 
         self.state = ScraperStateStore(logger_=self.logger)
         self.pos_source = self._resolve_pos_source()
+        # 数据源跟上次落盘的不一致 → 清空桌台快照（A1：两套 bs_code 口径不同，
+        # 拿旧快照差分会把整桌当新增重放）。
+        self.state.check_pos_source(self.pos_source)
         if self.pos_source == "yintai":
             self.session = YintaiSession(dish_catalog, logger=self.logger)
             # 外卖/已结账单仍绑定 cy7mm 会话，移动银台下用占位实现（第一步范围）
             self.delivery = _DisabledDelivery(self.logger)
-            self.refunds = _DisabledRefunds(self.logger)
-            self.logger.info("🔌 采集数据源：移动银台 Pro（HTTP，无浏览器；外卖暂未接入）")
+            # 退单明细（份数 / 金额 / 原因 / 操作人）只有 cy7mm 的
+            # exceptiondetail/getexceptionco 给得到 —— 移动银台 270 个接口里退单类
+            # 全是写操作，没有任何查询接口。这里单独挂一个懒加载的 cy7mm 会话，
+            # 只给退单同步用：不动主采集链路，浏览器也只在真正退单同步时才拉起。
+            self._refund_session = PosSession(dish_catalog, logger_=self.logger)
+            self.refunds = RefundTracker(self._refund_session, logger_=self.logger)
+            self.logger.info("🔌 采集数据源：移动银台 Pro（HTTP，无浏览器；退单明细仍走 cy7mm）")
         else:
             self.session = PosSession(dish_catalog, logger_=self.logger)
+            self._refund_session = self.session
             self.delivery = DeliveryBillTracker(self.session, self.state, logger_=self.logger)
             self.refunds = RefundTracker(self.session, logger_=self.logger)
             self.logger.info("🔌 采集数据源：cy7mm（Playwright）")
@@ -359,7 +375,15 @@ class RestaurantScraper:
         # 退菜明细（cy7mm 异常汇总-退单）：自己按 5 分钟节流，失败只记日志 ——
         # 这是报表的一手数据，不是 KDS 的实时链路，不能因为它拖停采集。
         try:
+            # 移动银台下退单走独立的 cy7mm 会话，必须先登录（会拉起 Playwright）。
+            # 就绪失败（非营业时段 / 登录失败）时直接跳过本轮，别让 _post_page
+            # 逐页抛「浏览器页面未就绪」刷满日志。
+            if self._refund_session is not self.session:
+                if not await self._refund_session.ensure_ready():
+                    raise _RefundSessionNotReady()
             await self.refunds.sync(db)
+        except _RefundSessionNotReady:
+            self.logger.info("ℹ️ 退单会话尚未就绪，本轮跳过退单同步")
         except Exception as exc:  # noqa: BLE001 - 退菜同步失败不影响本轮采集
             self.logger.warning("⚠️ 退菜明细同步失败（不影响采集）: %s", exc)
 

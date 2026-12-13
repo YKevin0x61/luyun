@@ -25,6 +25,7 @@ import LuyunTimePicker from '../../components/ui/LuyunTimePicker.vue'
 import { usePosCredentials } from '../../composables/usePosCredentials'
 import { useRuntimeSettings } from '../../composables/useRuntimeSettings'
 import { formatTs } from '../../utils/backupProgress'
+import MenuStatusPanel from './MenuStatusPanel.vue'
 import { SETTINGS_MODAL_HOST } from './sectionContract'
 
 const props = defineProps({
@@ -415,6 +416,55 @@ watch(() => props.refreshKey, () => {
             >
           </div>
         </div>
+        <div class="yintai-device">
+          <h4>设备凭据（抓包得到，用于远程沽清 / 限量）</h4>
+          <p class="hint">抓包抄这四项</p>
+          <div class="grid">
+            <div>
+              <label for="yintaiDevId">设备 ID（devid）</label>
+              <input
+                class="input"
+                id="yintaiDevId"
+                v-model="credForm.yintaiDevId"
+                type="text"
+                placeholder="32 位十六进制"
+              >
+            </div>
+            <div>
+              <label for="yintaiAccessKey">accesskey</label>
+              <input
+                class="input"
+                id="yintaiAccessKey"
+                v-model="credForm.yintaiAccessKey"
+                type="password"
+                autocomplete="new-password"
+                placeholder="留空则沿用已保存"
+              >
+            </div>
+            <div>
+              <label for="yintaiDevCode">设备编号（devCode）</label>
+              <input
+                class="input"
+                id="yintaiDevCode"
+                v-model="credForm.yintaiDevCode"
+                type="text"
+                placeholder="如 161"
+              >
+            </div>
+            <div>
+              <label for="yintaiUserId">userId</label>
+              <input
+                class="input"
+                id="yintaiUserId"
+                v-model="credForm.yintaiUserId"
+                type="text"
+                inputmode="numeric"
+                placeholder="登录用户的服务端 id"
+              >
+            </div>
+          </div>
+        </div>
+        <MenuStatusPanel v-if="credForm.posSource === 'yintai'" />
       </fieldset>
 
       <details class="section-help">
@@ -618,5 +668,4 @@ label { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 
     display: inline-flex; align-items: center; justify-content: center;
     min-height: 40px; padding: 0 8px;
   }
-}
-</style>
+}</style>

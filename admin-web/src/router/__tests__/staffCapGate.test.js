@@ -113,6 +113,21 @@ describe('守卫：员工会话 + staffCap', () => {
     }
   }, 15000)
 
+  it('勾了「菜品状态」的员工进得去备货计划的「状态」页（2026-12-12）', async () => {
+    staffEmployee = { id: 7, name: '张三', admin_caps: ['sellout'] }
+    const router = await freshRouter()
+    await router.push('/workbench/kitchen/prep-plan/status')
+    expect(router.currentRoute.value.path).toBe('/workbench/kitchen/prep-plan/status')
+  })
+
+  it('没勾「菜品状态」的员工进不去状态页（both 不是无条件可见）', async () => {
+    staffEmployee = { id: 7, name: '张三', admin_caps: [] }
+    const router = await freshRouter()
+    await router.push('/workbench/kitchen/prep-plan/status')
+    expect(router.currentRoute.value.path).toBe('/workbench/forbidden')
+    expect(router.currentRoute.value.query.next).toBe('/workbench/kitchen/prep-plan/status')
+  })
+
   it('没勾「厨房采购」的员工进不去（both 不是无条件可见）', async () => {
     staffEmployee = { id: 7, name: '张三', admin_caps: [] }
     const router = await freshRouter()

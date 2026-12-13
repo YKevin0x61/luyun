@@ -24,6 +24,7 @@ from database import DatabaseManager
 from db_core.backend.pg import DatabaseUnavailable
 from db_core.business_day import business_day_window
 from api import orders, dishes, dish_stations, semi_rules, report_dishes, prep_plan, wecom_push
+from api.pos_menu import router as pos_menu_router
 from api.admin import router as admin_router
 # 菜品教学视频（ADR 0160 / 0161）：读面（列表 / 播放 / 埋点）自己带 require_any_identity_session，
 # 注册处不挂管理员凭据；管理面（上传 / 换版本 / 数据页）在注册处统一挂 verify_admin_token。
@@ -1365,6 +1366,12 @@ app.include_router(dishes.router, dependencies=[Depends(verify_admin_token)])
 app.include_router(dish_stations.router, dependencies=[Depends(verify_admin_token)])
 app.include_router(semi_rules.router, dependencies=[Depends(verify_admin_token)])
 app.include_router(report_dishes.router, dependencies=[Depends(verify_admin_token)])
+# 移动银台菜品沽清 / 限量 / 做法沽清：鉴权在**端点级**（`api/pos_menu.py` 的
+# `_require_menu_operator`）——管理端放行，员工端要有 `sellout` 能力（ADR 0092：
+# 进工作台不自动扩权，员工能被放开的只有花名册里勾过的那几项）。
+# 因此这一层**不能再挂** `verify_admin_token`：那会把员工会话先拒成 401，
+# 端点里的能力判断根本没机会跑。`tests/test_pos_menu_items.py` 盯住三态。
+app.include_router(pos_menu_router)
 # 备货计划的**写面**（与上面的 reader_router 同一个前缀、分工见 api/prep_plan.py 开头）：
 # 票 08 把读端点开成「任一身份」之后，写端点仍只认管理端 —— ADR 0092 那一条：
 # 它进工作台只是换位置与统一导航，不扩权。
@@ -1610,6 +1617,10 @@ SPA_PAGE_ROUTES = (
     "/workbench/kitchen/prep-plan/rules",
     # 备货复盘（ADR 0123）：每小时参考值快照 vs 实际销量，管理端只读。
     "/workbench/kitchen/prep-plan/review",
+    # 2026-12-12：移动银台「菜品状态」收进备货计划的模块 tab（第 5 个）。
+    # 一页列出本档口全部菜 + 做法，可沽清/限量/解除；管理端直接可用，
+    # 员工端要开了 `sellout` 能力（页面清单里的 `staffCap`）。
+    "/workbench/kitchen/prep-plan/status",
     # 日常损耗登记（从 worktool2 那个小程序搬过来）：分析与明细在后勤组
     # （`/workbench/kitchen/loss`）：管理端会话直接进，开了「损耗分析」能力的员工会话也进
     # （2026-10-14，页面清单里的 `staffCap: wastage`）；员工端的登记页在「我的」组
