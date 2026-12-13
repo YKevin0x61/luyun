@@ -184,6 +184,20 @@ async def _verify_dsn_connects(dsn: str) -> None:
         await conn.close()
 
 
+async def _restore_password_on_rollback(
+    *, user: str, old_password: str, new_dsn: str, old_dsn: str
+) -> None:
+    """用新密码连进去把角色密码改回旧值，并确认旧 DSN 真的能连上。"""
+    from db_core.backend.pg import connect_ephemeral
+
+    conn = await connect_ephemeral(new_dsn, timeout=15)
+    try:
+        await _apply_password(conn, user, old_password)
+    finally:
+        await conn.close()
+    await _verify_dsn_connects(old_dsn)
+
+
 def _write_env_production(dsn: str) -> Path:
     path = env_production_path()
     if not path.exists():
@@ -257,12 +271,35 @@ async def reset_database_password(*, actor: str, restart: bool = True) -> dict:
         if not conn.is_closed():
             await conn.close()
 
+    old_dsn = parts.to_dsn()
     try:
         env_path = _write_env_production(new_dsn)
-    except PasswordResetError:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        raise PasswordResetError("env_write_failed", f"写回 env.production 失败：{exc}") from exc
+    except Exception as exc:  # noqa: BLE001 - 写文件失败必须把数据库密码退回去
+        # 文件是原子写（tmp + os.replace）：这里失败时 env.production 仍是旧 DSN，
+        # 但数据库密码已经被改掉。不回滚的话，下一次重启就连不上库了。
+        try:
+            await _restore_password_on_rollback(
+                user=parts.user,
+                old_password=parts.password,
+                new_dsn=new_dsn,
+                old_dsn=old_dsn,
+            )
+        except Exception as rollback_exc:  # noqa: BLE001
+            logger.critical(
+                "写回 env.production 失败且数据库密码回滚失败，需人工介入: %s",
+                rollback_exc,
+                exc_info=True,
+            )
+            raise PasswordResetError(
+                "env_write_rollback_failed",
+                f"写回 env.production 失败（{exc}），且数据库密码回滚失败：数据库现在用的是本次新生成的密码，"
+                f"而 env.production 里还是旧密码。请立即用新密码更新 {env_production_path()}，"
+                "或由数据库管理员重置该角色密码。",
+            ) from exc
+        logger.error("写回 env.production 失败，已把数据库密码回滚为原值: %s", exc)
+        raise PasswordResetError(
+            "env_write_failed", f"写回 env.production 失败，已把数据库密码回滚为原密码：{exc}"
+        ) from exc
 
     logger.info(
         "数据库密码已重置 actor=%s user=%s host=%s db=%s env=%s",

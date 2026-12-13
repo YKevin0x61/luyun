@@ -37,8 +37,13 @@ CHINA_TZ = timezone(timedelta(hours=8))
 # —— 备份/迁移（口令加密整包）——
 BACKUP_VERSION = 1
 BACKUP_KDF_ITERATIONS = 200_000
+# 解开旧包时按包内 header 的迭代数派生密钥，所以这个值必须有上下界：
+# 下界不能让伪造的 header 把 KDF 降到几轮（等价于明文加密），
+# 上界不能让一个坏包用 10 亿轮把单 worker 卡死。
+BACKUP_KDF_ITERATIONS_MIN = 100_000
+BACKUP_KDF_ITERATIONS_MAX = 1_000_000
 BACKUP_SALT_BYTES = 16
-BACKUP_PASSPHRASE_MIN_LENGTH = 6
+BACKUP_PASSPHRASE_MIN_LENGTH = 12
 
 # 文件位置基于本文件，不受 cwd 影响
 _BASE_DIR = Path(__file__).resolve().parent.parent
@@ -133,6 +138,11 @@ class CredentialBundle:
                 "user_name": yintai.get("user_name") or "",
                 "password_set": bool(yintai.get("password")),
                 "pos_id": yintai.get("pos_id") or "",
+                # 设备三件套同样只回「是否已设置」，accesskey 等同密钥不回明文
+                "dev_id": yintai.get("dev_id") or "",
+                "dev_code": yintai.get("dev_code") or "",
+                "user_id": yintai.get("user_id") or "",
+                "access_key_set": bool(yintai.get("access_key")),
             },
         }
 
@@ -209,6 +219,19 @@ def _fernet() -> Fernet:
     return Fernet(_load_or_create_key())
 
 
+def encrypt_staging_json(payload: dict) -> bytes:
+    """加密导入暂存里的凭据副本。
+
+    暂存目录会活到 TTL 结束，里面那份 POS 明文密码不该躺在磁盘上；
+    用与正式凭据同一把 Fernet 密钥加密，apply 时再解开。
+    """
+    return _fernet().encrypt(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+
+
+def decrypt_staging_json(token: bytes) -> dict:
+    return json.loads(_fernet().decrypt(token).decode("utf-8"))
+
+
 def _write_encrypted(payload: dict) -> None:
     _ensure_data_dir()
     token = _fernet().encrypt(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
@@ -264,6 +287,36 @@ def _looks_like_base64_encoded_password(value: str) -> bool:
     except Exception:
         return False
     return all(32 <= ord(c) < 127 for c in decoded)
+
+
+# 明显是占位/演示用途的口令，绝不能当真实密码存下来
+_PLACEHOLDER_PASSWORDS = frozenset(
+    {
+        "placeholder",
+        "password",
+        "passwd",
+        "123456",
+        "12345678",
+        "111111",
+        "000000",
+        "admin",
+        "test",
+        "changeme",
+        "secret",
+    }
+)
+
+
+def is_placeholder_password(value: str) -> bool:
+    """判断口令是否是占位值（表单占位、演示口令、空串等）。
+
+    这类值一旦写进凭据，之后所有「留空沿用原密码」的验证都会拿它去登录，
+    表现为满屏「用户名密码错误」，必须挡在入口。
+    """
+    v = (value or "").strip()
+    if not v:
+        return True
+    return v.lower() in _PLACEHOLDER_PASSWORDS
 
 
 def _normalize_password(value: str) -> str:
@@ -380,6 +433,8 @@ def _bundle_from_payload(payload: dict) -> CredentialBundle:
 
     phone = str(payload["phone"]).strip()
     password = _normalize_password(str(payload["password"]))
+    if is_placeholder_password(password):
+        raise ValueError("密码疑似占位值（如 placeholder），请填写真实登录密码")
     shop_id = str(payload["shop_id"]).strip()
     company_id = str(payload["company_id"]).strip()
     shop_name = str(payload["shop_name"]).strip()
@@ -387,6 +442,9 @@ def _bundle_from_payload(payload: dict) -> CredentialBundle:
 
     if not phone.isdigit():
         raise ValueError("账号必须是手机号（纯数字）")
+    # 明显是占位值的号码（如 13800000000）会直接顶掉真号，导致之后再没人能登进 2.0
+    if len(phone) == 11 and phone[3:] == "0" * 8:
+        raise ValueError("账号疑似占位值（后 8 位全为 0），请填写真实手机号")
     if not shop_id.isdigit() or not company_id.isdigit() or not delivery_shop_id.isdigit():
         raise ValueError("shop_id / company_id / delivery_shop_id 必须为纯数字")
 

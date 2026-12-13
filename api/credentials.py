@@ -42,8 +42,18 @@ class YintaiConfigIn(BaseModel):
     user_name: Optional[str] = Field(default=None, description="移动银台登录账号（工号）")
     password: Optional[str] = Field(default=None, description="密码；留空表示沿用已保存")
     pos_id: Optional[str] = Field(default=None, description="绑定的 POS ID")
+    # 下面几项是 App 抓包得到的三件套：移动银台的鉴权不认账号密码，
+    # 只认设备级 accesskey/devid（见 docs/pos/YINTAI_API.md）。
+    dev_id: Optional[str] = Field(default=None, description="设备指纹 devid（32 位十六进制）")
+    access_key: Optional[str] = Field(default=None, description="设备 accesskey；留空表示沿用已保存")
+    dev_code: Optional[str] = Field(default=None, description="服务端分配的设备编号")
+    user_id: Optional[str] = Field(default=None, description="登录用户在服务端的 userId")
 
-    @field_validator("base_url", "user_name", "password", "pos_id", mode="before")
+    @field_validator(
+        "base_url", "user_name", "password", "pos_id",
+        "dev_id", "access_key", "dev_code", "user_id",
+        mode="before",
+    )
     @classmethod
     def _blank_to_none(cls, value: Any) -> Any:
         if isinstance(value, str) and not value.strip():
@@ -135,6 +145,10 @@ async def save_credentials_view(payload: CredentialIn) -> Dict[str, Any]:
         if existing:
             if not data.get("password"):
                 data["password"] = existing.password
+            # 手机号同理：前端表单把未修改的账号渲染成占位值/空串时不能覆盖真号，
+            # 否则一次「只改数据源」的保存就会把 2.0 登录凭据写成假号（2026-12-12 事故）
+            if not (data.get("phone") or "").strip():
+                data["phone"] = existing.phone
             if not (data.get("delivery_shop_id") or "").strip():
                 data["delivery_shop_id"] = existing.delivery_shop_id
         elif not data.get("password"):
@@ -154,6 +168,10 @@ async def save_credentials_view(payload: CredentialIn) -> Dict[str, Any]:
                 "user_name": (yintai_in.get("user_name") or previous_yintai.get("user_name") or "").strip(),
                 "password": yintai_in.get("password") or previous_yintai.get("password") or "",
                 "pos_id": (yintai_in.get("pos_id") or previous_yintai.get("pos_id") or "").strip(),
+                "dev_id": (yintai_in.get("dev_id") or previous_yintai.get("dev_id") or "").strip(),
+                "access_key": yintai_in.get("access_key") or previous_yintai.get("access_key") or "",
+                "dev_code": (yintai_in.get("dev_code") or previous_yintai.get("dev_code") or "").strip(),
+                "user_id": (yintai_in.get("user_id") or previous_yintai.get("user_id") or "").strip(),
             }
             # cy7mm 是默认源，此时不强制校验移动银台字段
             if pos_source == "yintai" or extra.get("pos_source") == "yintai":
@@ -195,7 +213,20 @@ def _resolve_verify_credentials(
 
     if existing:
         phone = phone_in or existing.phone
-        password = password_in if password_in != "" else existing.password
+        if password_in != "":
+            password = password_in
+        else:
+            password = existing.password
+            # 存量凭据里的密码可能是占位值（历史写入事故），此时「留空沿用」会拿
+            # placeholder 去登录并报「用户名密码错误」，必须在这里说清楚
+            if credentials_store.is_placeholder_password(password):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "当前保存的密码不是有效密码（疑似占位值），"
+                        "请在「登录密码」框重新填写真实密码后再验证"
+                    ),
+                )
         shop_id = shop_id_in or existing.shop_id
         company_id = company_id_in or existing.company_id
         shop_name = shop_name_in or existing.shop_name

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -39,6 +40,17 @@ class ResetRequest(BaseModel):
     confirm_password: str = Field(..., min_length=1, max_length=1024)
 
 
+# 最近一次「响应后自动重启」的结果。成功时进程通常已被重启，前端读到的是连接
+# 失败（自然显示「正在重启」）；失败时进程还活着，前端再查一次就能拿到真实原因，
+# 而不是把「已安排重启」当成「重启成功」。
+_RESTART_STATE: dict = {
+    "scheduled_at": None,
+    "finished_at": None,
+    "ok": None,
+    "error": "",
+}
+
+
 async def _restart_after_response() -> None:
     """响应发出去之后再重启。
 
@@ -49,15 +61,25 @@ async def _restart_after_response() -> None:
     from services.release_update.job_adapters import build_main_service_adapter
 
     await asyncio.sleep(1.0)  # 给响应留出 flush 时间
+    _RESTART_STATE["scheduled_at"] = time.time()
     try:
         await asyncio.to_thread(build_main_service_adapter().restart)
     except Exception as exc:  # noqa: BLE001 - 密码已写好，重启失败只需人工补一次
+        _RESTART_STATE.update(finished_at=time.time(), ok=False, error=str(exc))
         logger.error("数据库密码已更新，但自动重启失败，请手动重启应用: %s", exc)
+    else:
+        _RESTART_STATE.update(finished_at=time.time(), ok=True, error="")
 
 
 @router.get("")
 async def get_db_credentials() -> dict:
     return credentials_status()
+
+
+@router.get("/restart-status")
+async def get_restart_status() -> dict:
+    """最近一次重置后的自动重启结果；前端在重置响应后再查一次。"""
+    return dict(_RESTART_STATE)
 
 
 @router.post("/reset")
@@ -73,6 +95,7 @@ async def reset_db_credentials(payload: ResetRequest, background: BackgroundTask
     except PasswordResetError as exc:
         logger.error("数据库密码重置失败 code=%s: %s", exc.code, exc)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _RESTART_STATE.update(scheduled_at=None, finished_at=None, ok=None, error="")
     background.add_task(_restart_after_response)
     result["restart_scheduled"] = True
     return result
